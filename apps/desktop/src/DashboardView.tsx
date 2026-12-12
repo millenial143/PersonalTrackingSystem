@@ -77,7 +77,7 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
                 {task.due && <span>Срок: {task.due.kind === 'date' ? displayDay(task.due.date) : new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone }).format(new Date(task.due.at))}</span>}
                 {!writable && <span>Только чтение</span>}
               </div>
-            </div><span className={styles.status}>{taskCategory(task) === 'inactive' ? `Неактивная · ${statusNames[task.status]}` : statusNames[task.status]}</span>
+            </div><span className={styles.status}>{taskCategory(task) === 'idea' ? `Идея · ${statusNames[task.status]}` : taskCategory(task) === 'inactive' ? `Неактивная · ${statusNames[task.status]}` : statusNames[task.status]}</span>
           </li>;
         })}
       </ul>

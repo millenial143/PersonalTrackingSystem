@@ -10,7 +10,7 @@ import { descendantIds } from './hierarchy';
 import styles from './App.module.css';
 import { requiresUser, UserTaskBadge } from './userTask';
 import { projectTaskPositions } from './TaskList';
-import { isInactive, taskCategory } from './taskActivity';
+import { activityNames, taskActivity, taskCategory, type TaskActivity } from './taskActivity';
 import { DeleteTaskDialog } from './DeleteTaskDialog';
 import controls from './TaskControls.module.css';
 
@@ -30,7 +30,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const [description, setDescription] = useState(view.task.description);
   const [outcome, setOutcome] = useState(view.task.outcome ?? '');
   const [forUser, setForUser] = useState(requiresUser(view.task));
-  const [inactive, setInactive] = useState(isInactive(view.task));
+  const [activity, setActivity] = useState<TaskActivity>(taskActivity(view.task));
   const headingRef = useRef<HTMLHeadingElement>(null);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
   const titleInputRef = useRef<HTMLTextAreaElement>(null);
@@ -74,11 +74,15 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const preservedDatetime = base.task.due?.kind === 'datetime' && !replaceDatetime;
   const patch: TaskPatch = {};
   const forUserChanged = forUser !== requiresUser(base.task);
-  const inactiveChanged = inactive !== isInactive(base.task);
-  if (forUserChanged || inactiveChanged) {
+  const activityChanged = activity !== taskActivity(base.task);
+  if (forUserChanged || activityChanged) {
     patch.extensions = { ...base.task.extensions };
     if (forUserChanged) { patch.extensions['pts.requires_user'] = forUser; if (Object.hasOwn(patch.extensions, 'ltt.requires_user')) patch.extensions['ltt.requires_user'] = forUser; }
-    if (inactiveChanged) { patch.extensions['pts.inactive'] = inactive; if (Object.hasOwn(patch.extensions, 'ltt.inactive')) patch.extensions['ltt.inactive'] = inactive; }
+    if (activityChanged) {
+      patch.extensions['pts.idea'] = activity === 'idea';
+      patch.extensions['pts.inactive'] = activity === 'inactive';
+      if (Object.hasOwn(patch.extensions, 'ltt.inactive')) patch.extensions['ltt.inactive'] = activity === 'inactive';
+    }
   }
   if (title.trim() !== base.task.title) patch.title = title.trim();
   if (description !== base.task.description) patch.description = description;
@@ -105,7 +109,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
 
   function accept(saved: TaskView) {
     setForUser(requiresUser(saved.task));
-    setInactive(isInactive(saved.task));
+    setActivity(taskActivity(saved.task));
     setBase(saved); setTitle(saved.task.title); setDescription(saved.task.description);
     setOutcome(saved.task.outcome ?? '');
     setParentId(saved.task.parent_task_id ?? '');
@@ -208,7 +212,13 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
             </div>
             <div className={styles.taskMetadata}>
               <label className={styles.userTaskCheckbox} title="Требует вашего участия: агент не сможет выполнить её самостоятельно."><input type="checkbox" checked={forUser} disabled={busy || !writable} onChange={event => setForUser(event.target.checked)} />Задача для пользователя</label>
-              <label className={styles.userTaskCheckbox} title="Хранится отдельно от открытых задач и не попадает в Сегодня и Предстоящие. Статус и даты сохраняются."><input type="checkbox" checked={inactive} disabled={busy || !writable} onChange={event => setInactive(event.target.checked)} />Неактивная</label>
+              <div className={styles.taskDeadline}>
+                <label htmlFor="card-activity">Категория задачи</label>
+                <select id="card-activity" className={styles.agentInput} value={activity} disabled={busy || !writable} onChange={event => setActivity(event.target.value as TaskActivity)}>
+                  <option value="active">Активная</option><option value="inactive">Неактивная</option><option value="idea">Идея</option>
+                </select>
+                <p className={styles.agentHint}>Неактивные задачи и идеи хранятся отдельно и не попадают в Сегодня и Предстоящие.</p>
+              </div>
               <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
                 <label htmlFor="card-planned">Плановая дата (необязательно)</label>
                 <div className={styles.dateActions}><input id="card-planned" type="date" className={styles.agentInput} value={plannedOn} disabled={busy || !writable} onChange={event => setPlannedOn(event.target.value)} /><button type="button" className={styles.textButton} disabled={!plannedOn || busy || !writable} onClick={() => setPlannedOn('')}>Убрать плановую дату</button></div>
@@ -248,14 +258,14 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           </div>
           {!valid && <p className={styles.fieldError} role="alert">Укажите название до 300 символов; описание и итог — до 64 КиБ каждый.</p>}
           {error && <div className={styles.error} role="alert"><strong>{error.code === 'CONFLICT' ? 'Задача уже изменилась' : 'Не удалось сохранить'}</strong><p>{error.message}</p><p>Черновик сохранён в карточке.</p>{Object.values(error.field_errors).map((message, index) => <p key={index}>{message}</p>)}{conflictView && <>
-            <div className={styles.conflictCurrent}><strong>Актуальная версия</strong><p>{conflictView.task.title}</p><p className={styles.conflictDescription}>{conflictView.task.description || 'Без описания'}</p><p className={styles.conflictDescription}>Итог: {conflictView.task.outcome || 'не заполнен'}</p><p>Задача для пользователя: {requiresUser(conflictView.task) ? 'да' : 'нет'}</p><p>Неактивная: {isInactive(conflictView.task) ? 'да' : 'нет'}</p><p>Плановая дата: {conflictView.task.planned_on ?? 'не задана'}</p><p>Дедлайн: {conflictView.task.due ? conflictView.task.due.kind === 'date' ? conflictView.task.due.date : `${conflictView.task.due.at} (${conflictView.task.due.timezone})` : 'не задан'}</p></div>
+            <div className={styles.conflictCurrent}><strong>Актуальная версия</strong><p>{conflictView.task.title}</p><p className={styles.conflictDescription}>{conflictView.task.description || 'Без описания'}</p><p className={styles.conflictDescription}>Итог: {conflictView.task.outcome || 'не заполнен'}</p><p>Задача для пользователя: {requiresUser(conflictView.task) ? 'да' : 'нет'}</p><p>Категория: {activityNames[taskActivity(conflictView.task)]}</p><p>Плановая дата: {conflictView.task.planned_on ?? 'не задана'}</p><p>Дедлайн: {conflictView.task.due ? conflictView.task.due.kind === 'date' ? conflictView.task.due.date : `${conflictView.task.due.at} (${conflictView.task.due.timezone})` : 'не задан'}</p></div>
             <button type="button" className={styles.textButton} onClick={() => { accept(conflictView); queryClient.setQueryData(taskKey, conflictView); save.reset(); }}>Загрузить актуальную версию (сбросить черновик)</button>
             <button type="button" className={styles.textButton} onClick={() => {
               const changes = patch;
               accept(conflictView); queryClient.setQueryData(taskKey, conflictView);
               if (changes.title !== undefined) setTitle(changes.title);
               if (forUserChanged) setForUser(forUser);
-              if (inactiveChanged) setInactive(inactive);
+              if (activityChanged) setActivity(activity);
               if (changes.description !== undefined) setDescription(changes.description);
               if (changes.outcome !== undefined) setOutcome(changes.outcome);
               if (changes.parent_task_id !== undefined) setParentId(changes.parent_task_id ?? '');
@@ -276,7 +286,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
         <section className={styles.subtasks} aria-labelledby="subtasks-heading">
           <h3 id="subtasks-heading">Подзадачи ({children.length}{hasMore ? '+' : ''})</h3>
           <p className={styles.agentHint}>Каждая подзадача имеет собственный статус и дедлайн.</p>
-          <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!busy && !(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button type="button" className={styles.cardTaskLink} disabled={busy} onClick={() => navigate(child)}>{child.task.title}{' '}<UserTaskBadge task={child.task} /></button><span className={styles.status}>{taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
+          <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!busy && !(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button type="button" className={styles.cardTaskLink} disabled={busy} onClick={() => navigate(child)}>{child.task.title}{' '}<UserTaskBadge task={child.task} /></button><span className={styles.status}>{taskCategory(child.task) === 'idea' ? 'Идея' : taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
           {!children.length && <p className={styles.agentHint}>{hasMore ? 'Подзадачи могут находиться на следующих страницах.' : 'Подзадач пока нет.'}</p>}
           {hasMore && <button type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё задачи проекта</button>}
           <form onSubmit={submitChild} className={styles.childForm}><label htmlFor="child-title">Новая подзадача</label><div className={styles.pathField}><input id="child-title" value={childTitle} disabled={busy || !writable} onChange={event => setChildTitle(event.target.value)} placeholder="Название подзадачи" /><button type="submit" className={styles.primary} disabled={!childTitle.trim() || Array.from(childTitle.trim()).length > 300 || busy || !writable}>Добавить подзадачу</button></div></form>

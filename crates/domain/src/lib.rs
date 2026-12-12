@@ -784,6 +784,24 @@ impl Task {
                 ));
             }
         }
+        if self
+            .extensions
+            .get("pts.idea")
+            .is_some_and(|value| !value.is_boolean())
+        {
+            return Err(ApiError::field(
+                "extensions.pts.idea",
+                "Пометка «Идея» должна быть boolean",
+            ));
+        }
+        if self.extensions.get("pts.idea").and_then(Value::as_bool) == Some(true)
+            && task_extension_flag(&self.extensions, "inactive") == Some(true)
+        {
+            return Err(ApiError::field(
+                "extensions",
+                "Задача не может одновременно быть неактивной и идеей",
+            ));
+        }
         if serde_json::to_vec(&self.extensions).unwrap().len() > 16384 {
             return Err(ApiError::field("extensions", "Расширения превышают 16 KiB"));
         }
@@ -953,6 +971,28 @@ pub fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ideas_are_boolean_and_exclusive_with_effective_inactivity() {
+        for extensions in [
+            serde_json::json!({"pts.idea": "true"}),
+            serde_json::json!({"pts.idea": null}),
+            serde_json::json!({"pts.idea": true, "pts.inactive": true}),
+            serde_json::json!({"pts.idea": true, "ltt.inactive": true}),
+        ] {
+            let input = decode(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Idea","extensions":extensions})).unwrap();
+            assert!(Task::from_create(input, Uuid::new_v4()).is_err());
+        }
+        for extensions in [
+            serde_json::json!({}),
+            serde_json::json!({"pts.idea": false, "ltt.inactive": true}),
+            serde_json::json!({"pts.idea": true}),
+            serde_json::json!({"pts.idea": true, "ltt.inactive": true, "pts.inactive": false}),
+            serde_json::json!({"pts.idea": true, "pts.inactive": "legacy invalid value"}),
+        ] {
+            let input = decode(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Idea","extensions":extensions})).unwrap();
+            assert!(Task::from_create(input, Uuid::new_v4()).is_ok());
+        }
+    }
     #[test]
     fn legacy_extension_flags_preserve_existing_tasks() {
         let mut flags = serde_json::json!({"ltt.inactive": true, "ltt.requires_user": true})

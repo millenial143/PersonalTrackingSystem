@@ -672,6 +672,31 @@ mod compatibility_tests {
     use super::*;
 
     #[test]
+    fn sync_accepts_ideas_and_rejects_ambiguous_categories() {
+        let project_id = Uuid::new_v4();
+        let create = serde_json::from_value(json!({
+            "project_id":project_id,"request_id":Uuid::new_v4(),"title":"Synced idea",
+            "extensions":{"pts.idea":true,"custom":"keep"}
+        }))
+        .unwrap();
+        let task = pts_domain::Task::from_create(create, Uuid::new_v4()).unwrap();
+        let mut change = Change {
+            kind: "task".into(),
+            id: format!("{project_id}/{}", task.id),
+            base_revision: 0,
+            value: serde_json::to_value(task).unwrap(),
+        };
+        validate_change(&change).unwrap();
+        assert_eq!(change.value["extensions"]["custom"], "keep");
+        change.value["extensions"]["ltt.inactive"] = json!(true);
+        assert!(validate_change(&change).is_err());
+        change.value["extensions"]["pts.inactive"] = json!(false);
+        validate_change(&change).unwrap();
+        change.value["extensions"]["pts.idea"] = json!("true");
+        assert!(validate_change(&change).is_err());
+    }
+
+    #[test]
     fn legacy_recording_migration_preserves_data_and_is_repeatable() {
         let dir = tempfile::tempdir().unwrap();
         let conn = Connection::open(dir.path().join("sync.sqlite3")).unwrap();

@@ -33,15 +33,16 @@ afterEach(() => { vi.unstubAllGlobals(); });
 describe('Inactive task categories', () => {
   it('keeps independent sizes, carries the legacy preference forward, and validates all before writing', async () => {
     localStorage.setItem(TASK_PAGE_SIZE_KEY, '7');
-    for (const category of ['active', 'inactive', 'completed', 'dashboard'] as const) expect(readTaskPageSize(category)).toBe(7);
+    for (const category of ['active', 'inactive', 'idea', 'completed', 'dashboard'] as const) expect(readTaskPageSize(category)).toBe(7);
     localStorage.setItem(TASK_PAGE_SIZES_KEY, '{bad'); expect(readTaskPageSize('inactive')).toBe(7);
     render(<TaskDisplaySettings />);
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Открытые задачи' }), { target: { value: '2' } });
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Неактивные задачи' }), { target: { value: '3' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Идеи' }), { target: { value: '6' } });
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Завершённые задачи' }), { target: { value: '4' } });
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Задачи в обзоре' }), { target: { value: '5' } });
     await userEvent.click(screen.getByRole('button', { name: 'Сохранить количество' }));
-    expect(['active', 'inactive', 'completed', 'dashboard'].map(category => readTaskPageSize(category as 'active'))).toEqual([2, 3, 4, 5]);
+    expect(['active', 'inactive', 'idea', 'completed', 'dashboard'].map(category => readTaskPageSize(category as 'active'))).toEqual([2, 3, 6, 4, 5]);
     const saved = localStorage.getItem(TASK_PAGE_SIZES_KEY);
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Неактивные задачи' }), { target: { value: '1.5' } });
     fireEvent.submit(screen.getByRole('spinbutton', { name: 'Открытые задачи' }).closest('form')!);
@@ -50,12 +51,12 @@ describe('Inactive task categories', () => {
     await act(async () => { saveTaskPageSize(8, 'completed'); });
     expect(readTaskPageSize('active')).toBe(2); expect(readTaskPageSize('inactive')).toBe(3); expect(readTaskPageSize('completed')).toBe(8); expect(readTaskPageSize('dashboard')).toBe(5);
     const storage = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('full'); });
-    expect(() => saveTaskPageSizes({ active: 10, inactive: 20, completed: 30, dashboard: 40 })).toThrow();
+    expect(() => saveTaskPageSizes({ active: 10, inactive: 20, idea: 2, completed: 30, dashboard: 40 })).toThrow();
     expect(readTaskPageSize('active')).toBe(2); expect(readTaskPageSize('completed')).toBe(8); storage.mockRestore();
   });
 
   it('separates inactive roots, gives completed status precedence and paginates categories independently', async () => {
-    saveTaskPageSizes({ active: 1, inactive: 2, completed: 1, dashboard: 4 });
+    saveTaskPageSizes({ active: 1, inactive: 2, idea: 2, completed: 1, dashboard: 4 });
     const active = [task('Активная1'), task('Активная2')], inactive = [task('Пауза1', true), task('Пауза2', true), task('Пауза3', true)], completed = [task('Готовая1', true, true), task('Готовая2', false, true)];
     const child = task('Дочерняя', true); child.task.parent_task_id = inactive[0].task.id;
     api.listTasks.mockResolvedValue(page([...inactive, child, ...active, ...completed]));
@@ -96,7 +97,7 @@ describe('Inactive task categories', () => {
   });
 
   it('refreshes project category membership after the inactive flag changes and keeps the overview limit separate', async () => {
-    saveTaskPageSizes({ active: 1, inactive: 2, completed: 3, dashboard: 4 });
+    saveTaskPageSizes({ active: 1, inactive: 2, idea: 2, completed: 3, dashboard: 4 });
     const item = task('Меняет категорию'); api.listTasks.mockImplementation(async () => page([item]));
     await openProject(); await screen.findByRole('button', { name: item.task.title });
     await waitFor(() => expect(api.getDashboard).toHaveBeenCalledWith(expect.objectContaining({ limit: 4 })));
@@ -113,4 +114,45 @@ describe('Inactive task categories', () => {
     await act(async () => { saveTaskPageSize(8, 'inactive'); });
     expect(readTaskPageSize('dashboard')).toBe(4);
   });
+
+  it('separates ideas with independent limits, stable numbering and completed precedence', async () => {
+    saveTaskPageSizes({ active: 1, inactive: 1, idea: 1, completed: 1, dashboard: 4 });
+    const active = task('Работа'), paused = task('Позже', true), idea = task('Задумка'), second = task('Другая задумка'), done = task('Воплощённая идея', false, true);
+    for (const view of [idea, second, done]) view.task.extensions['pts.idea'] = true;
+    const child = task('Дочерняя идея'); child.task.extensions['pts.idea'] = true; child.task.parent_task_id = idea.task.id;
+    api.listTasks.mockResolvedValue(page([second, paused, child, done, active, idea]));
+    await openProject();
+    await screen.findByRole('button', { name: 'Работа' });
+    expect(screen.queryByRole('button', { name: 'Другая задумка' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Идеи (2)' }));
+    const ideas = screen.getByRole('list', { name: 'Идеи' });
+    expect(within(ideas).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(ideas).getByRole('button', { name: 'Другая задумка' })).toBeVisible();
+    expect(within(ideas).getByLabelText('Номер задачи: 3')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Загрузить следующие идеи' }));
+    expect(within(ideas).getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Дочерняя идея' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Открытые задачи' })).getAllByRole('listitem')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Завершённые (1)' }));
+    expect(within(screen.getByRole('list', { name: 'Завершённые задачи' })).getByLabelText('Номер задачи: 5')).toBeVisible();
+    const positions = projectTaskPositions([second, paused, child, done, active, idea]);
+    expect(positions.get(idea.task.id)).toBe(4); expect(positions.has(child.task.id)).toBe(false);
+    expect(projectTaskPositions([second, active], false).has(second.task.id)).toBe(false);
+  });
+
+  it('loads all raw pages before numbering ideas and retains other category preferences', async () => {
+    saveTaskPageSize(1);
+    const first = task('Первая'), second = task('Вторая'), later = task('Поздняя'), idea = task('Замысел'); idea.task.extensions['pts.idea'] = true;
+    let finish: (value: ReturnType<typeof page>) => void = () => {};
+    api.listTasks.mockImplementation(async (_project: string, cursor?: string) => cursor ? new Promise(resolve => { finish = resolve; }) : page([first, second], 'next'));
+    await openProject(); await screen.findByRole('button', { name: 'Первая' });
+    await userEvent.click(screen.getByRole('button', { name: 'Идеи (0)' }));
+    await screen.findByText('Загружаем идеи…');
+    expect(screen.queryByRole('list', { name: 'Идеи' })).not.toBeInTheDocument();
+    await act(async () => { finish(page([idea, later])); });
+    expect(within(await screen.findByRole('list', { name: 'Идеи' })).getByLabelText('Номер задачи: 4')).toBeVisible();
+    await act(async () => { saveTaskPageSize(8, 'idea'); });
+    expect(readTaskPageSize('active')).toBe(1); expect(readTaskPageSize('inactive')).toBe(1); expect(readTaskPageSize('idea')).toBe(8); expect(readTaskPageSize('dashboard')).toBe(1);
+  });
+
 });

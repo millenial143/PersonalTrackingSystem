@@ -6,3 +6,9 @@ The package version, edition and rust-version are explicit so no parent workspac
 When the shared domain contract changes, copy its committed Cargo.toml and src/lib.rs here, replace inherited package fields with explicit values, then update the server lockfile and validate compatibility. Do not copy unrelated uncommitted changes.
 
 The snapshot is mechanically renamed to `pts-domain` 0.8.0 for Personal Tracking System; task validation accepts both `pts.requires_user` and the legacy `ltt.requires_user` extension. IDs and serialized model versions are unchanged.
+
+Idea category compatibility backport (13 December 2026): copied only the task flag reader,
+`pts.idea` boolean/exclusive-category validation and its regression test from the
+shared domain change in this working tree. This scoped backport deliberately preserves
+the snapshot's existing outcome behavior; it is not a full refresh to the shared crate.
+The repository commit containing this note identifies the exact patch.

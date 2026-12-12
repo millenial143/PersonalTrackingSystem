@@ -7,6 +7,14 @@ use std::collections::{BTreeMap, HashSet};
 use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
+/// Read a PTS task flag with legacy LTT fallback. An explicit PTS value wins.
+pub fn task_extension_flag(extensions: &Map<String, Value>, name: &str) -> Option<bool> {
+    extensions
+        .get(&format!("pts.{name}"))
+        .or_else(|| extensions.get(&format!("ltt.{name}")))
+        .and_then(Value::as_bool)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
@@ -765,6 +773,24 @@ impl Task {
                 ));
             }
         }
+        if self
+            .extensions
+            .get("pts.idea")
+            .is_some_and(|value| !value.is_boolean())
+        {
+            return Err(ApiError::field(
+                "extensions.pts.idea",
+                "Пометка «Идея» должна быть boolean",
+            ));
+        }
+        if self.extensions.get("pts.idea").and_then(Value::as_bool) == Some(true)
+            && task_extension_flag(&self.extensions, "inactive") == Some(true)
+        {
+            return Err(ApiError::field(
+                "extensions",
+                "Задача не может одновременно быть неактивной и идеей",
+            ));
+        }
         if serde_json::to_vec(&self.extensions).unwrap().len() > 16384 {
             return Err(ApiError::field("extensions", "Расширения превышают 16 KiB"));
         }
@@ -918,6 +944,29 @@ pub fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ideas_are_boolean_and_exclusive_with_effective_inactivity() {
+        for extensions in [
+            serde_json::json!({"pts.idea": "true"}),
+            serde_json::json!({"pts.idea": null}),
+            serde_json::json!({"pts.idea": true, "pts.inactive": true}),
+            serde_json::json!({"pts.idea": true, "ltt.inactive": true}),
+        ] {
+            let input = decode(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Idea","extensions":extensions})).unwrap();
+            assert!(Task::from_create(input, Uuid::new_v4()).is_err());
+        }
+        for extensions in [
+            serde_json::json!({}),
+            serde_json::json!({"pts.idea": false, "ltt.inactive": true}),
+            serde_json::json!({"pts.idea": true}),
+            serde_json::json!({"pts.idea": true, "ltt.inactive": true, "pts.inactive": false}),
+            serde_json::json!({"pts.idea": true, "pts.inactive": "legacy invalid value"}),
+        ] {
+            let input = decode(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Idea","extensions":extensions})).unwrap();
+            assert!(Task::from_create(input, Uuid::new_v4()).is_ok());
+        }
+    }
+
     #[test]
     fn duplicate_keys_at_any_depth_and_unknown_fields_rejected() {
         assert!(strict_json(br#"{"extensions":{"a":1,"a":2}}"#).is_err());

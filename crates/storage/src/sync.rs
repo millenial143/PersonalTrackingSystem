@@ -1083,6 +1083,21 @@ mod tests {
         );
     }
     #[test]
+    fn portable_idea_flags_preserve_categories_and_reject_invalid_combinations() {
+        let f = Fixture::new();
+        let task = f.task(f.personal, "Portable idea");
+        let mut value = serde_json::to_value(task.task).unwrap();
+        value["extensions"] = json!({"pts.idea":true,"custom":"preserved"});
+        portable_task(&value).unwrap();
+        assert_eq!(value["extensions"]["custom"], "preserved");
+        value["extensions"]["ltt.inactive"] = json!(true);
+        assert!(portable_task(&value).is_err());
+        value["extensions"]["pts.inactive"] = json!(false);
+        portable_task(&value).unwrap();
+        value["extensions"]["pts.idea"] = json!("true");
+        assert!(portable_task(&value).is_err());
+    }
+    #[test]
     fn portable_validation_preserves_optional_outcome_without_requiring_newer_domain() {
         let f = Fixture::new();
         let task = f.task(f.personal, "Portable");

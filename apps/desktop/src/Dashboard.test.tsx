@@ -116,6 +116,17 @@ describe('P04 common task overview', () => {
     expect(api.getDashboard).toHaveBeenLastCalledWith({ view: 'upcoming', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, limit: 20 });
     expect(screen.queryByRole('checkbox', { name: 'Архивные проекты' })).not.toBeInTheDocument();
   });
+  it('labels ideas in All and shows completed status when an idea is finished', async () => {
+    tasks[0].task.extensions['pts.idea'] = true;
+    tasks[1].task.extensions['pts.idea'] = true; tasks[1].task.status = 'done';
+    const user = userEvent.setup(); mount();
+    await user.click(await screen.findByRole('button', { name: 'Все задачи' }));
+    const idea = (await screen.findByRole('button', { name: 'Личная подготовка' })).closest('li')!;
+    expect(within(idea).getByText('Идея · В работе')).toBeVisible();
+    const done = screen.getByRole('button', { name: 'Работа проекта' }).closest('li')!;
+    expect(within(done).getByText('Готово')).toBeVisible();
+    expect(within(done).queryByText(/Идея/)).not.toBeInTheDocument();
+  });
   it('does not claim there are no tasks when every result is unavailable', async () => {
     api.getDashboard.mockResolvedValue({ ...dashboard([]), partial: true, diagnostics: [{ code: 'IO_ERROR', message: 'Диск недоступен', path: '/tmp/offline' }] });
     mount(); await screen.findByText(/Показана доступная часть/);

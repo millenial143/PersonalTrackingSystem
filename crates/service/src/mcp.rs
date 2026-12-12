@@ -22,6 +22,8 @@ const USER_TASK_NOTICE: &str = "Совместимость: старый клю�
 
 const INACTIVE_TASK_NOTICE: &str = "Совместимость: старый ключ ltt.inactive читается, если pts.inactive отсутствует. task.extensions[\"pts.inactive\"]=true означает «Неактивная»: задача отложена на потом. Не берите её в работу, не переводите в doing, не выполняйте и не снимайте флажок самостоятельно; дождитесь активации пользователем или его явного поручения выполнить эту задачу.";
 
+const IDEA_TASK_NOTICE: &str = "task.extensions[\"pts.idea\"]=true означает «Идея». Категории активная, неактивная и идея взаимоисключающие: pts.idea=true нельзя сочетать с эффективным inactive=true (с учётом ltt.inactive). Для активации установите оба признака false, сохранив остальные extensions; при смене категории согласуйте существующий ltt.inactive. Идеи не берите в работу, не переводите в doing, не выполняйте и не активируйте без явного поручения пользователя.";
+
 fn tool<T: JsonSchema>(
     name: &'static str,
     description: &str,
@@ -39,9 +41,14 @@ fn tool<T: JsonSchema>(
     } else {
         INACTIVE_TASK_NOTICE
     };
+    let idea_notice = if task_notice.is_empty() {
+        ""
+    } else {
+        IDEA_TASK_NOTICE
+    };
     Tool::new(
         name,
-        format!("{description} {task_notice} {inactive_notice} {DATA_NOTICE}"),
+        format!("{description} {task_notice} {inactive_notice} {idea_notice} {DATA_NOTICE}"),
         schema.as_object().expect("object schema").clone(),
     )
     .with_annotations(
@@ -285,8 +292,10 @@ mod tests {
             let description = tool.description.as_deref().unwrap();
             if matches!(tool.name.as_ref(), "pts_list_projects" | "pts_get_project") {
                 assert!(!description.contains(INACTIVE_TASK_NOTICE));
+                assert!(!description.contains(IDEA_TASK_NOTICE));
             } else {
                 assert!(description.contains(INACTIVE_TASK_NOTICE));
+                assert!(description.contains(IDEA_TASK_NOTICE));
             }
         }
     }

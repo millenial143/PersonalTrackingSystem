@@ -26,7 +26,7 @@ export function completedNewestFirst(views: TaskView[]) {
 }
 export function projectTaskPositions(views: TaskView[], complete = true) {
   const roots = projectRootTasks(views, complete);
-  return new Map([...roots.filter(view => taskCategory(view.task) === 'active'), ...(complete ? [...roots.filter(view => taskCategory(view.task) === 'inactive'), ...completedNewestFirst(roots.filter(isCompleted))] : [])].map((view, index) => [view.task.id, index + 1]));
+  return new Map([...roots.filter(view => taskCategory(view.task) === 'active'), ...(complete ? [...roots.filter(view => taskCategory(view.task) === 'inactive'), ...roots.filter(view => taskCategory(view.task) === 'idea'), ...completedNewestFirst(roots.filter(isCompleted))] : [])].map((view, index) => [view.task.id, index + 1]));
 }
 
 export function TaskList({ views, startNumber, label, disabled, openingDisabled, orderEtag, onToggle, onOpen, onMove, onBusyChange }: {
