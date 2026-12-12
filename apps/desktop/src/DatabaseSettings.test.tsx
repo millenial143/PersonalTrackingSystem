@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
-import type { DatabaseInfo, ProjectView, TaskView } from '../../../packages/contracts';
+import type { DatabaseInfo, ProjectView, TaskView, TaskPatch } from '../../../packages/contracts';
 import { Tracker, createQueryClient } from './App';
 import { DatabaseSettings, DatabaseWorkspace } from './DatabaseSettings';
 
-const api = vi.hoisted(() => ({ getDatabase: vi.fn(), adoptDatabaseContext: vi.fn(), chooseDatabaseFile: vi.fn(), changeDatabase: vi.fn(), getInstructions: vi.fn(), bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn() }));
+const api = vi.hoisted(() => ({ getDatabase: vi.fn(), adoptDatabaseContext: vi.fn(), chooseDatabaseFile: vi.fn(), changeDatabase: vi.fn(), getInstructions: vi.fn(), bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), patchTask: vi.fn(), createTask: vi.fn() }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), ...api, isDesktop: true }));
 const db = (id: string): DatabaseInfo => ({ database_id: id, path: `/tmp/${id}.sqlite3`, schema_version: 1, context: `context-${id}`, available: true, message: null });
 const a = db('a'); const b = db('b');
@@ -14,7 +14,7 @@ const stamp = '2026-12-01T10:00:00Z';
 const personalId = 'c0d45116-cba7-4a46-903e-5a6bf80661f4';
 const project: ProjectView = { project_id: personalId, name: 'Личное', canonical_path: '/tmp/personal', availability: 'available', etag: 'project', diagnostics: [], project: { schema_version: 1, id: personalId, name: 'Личное', description: '', created_at: stamp, updated_at: stamp, archived_at: null, revision: 1 } };
 function task(title: string): TaskView { return { task: { schema_version: 2, id: '18a3408b-1e4b-4828-af8a-d3a6e8cd3f30', project_id: personalId, parent_task_id: null, title, description: '', outcome: '', status: 'doing', priority: 'none', planned_on: null, due: null, tags: [], checklist: [], file_links: [], source: null, created_at: stamp, updated_at: stamp, completed_at: null, deleted_at: null, revision: 1, extensions: {} }, etag: 'task', availability: 'available', committed: true, index_pending: false }; }
-let active: DatabaseInfo; let stored: TaskView;
+let active: DatabaseInfo; let stored: TaskView; let createdTasks: TaskView[];
 function mountWorkspace() {
   const client = createQueryClient();
   const ui = render(<QueryClientProvider client={client}><DatabaseWorkspace>{session => <Tracker key={session.database.context} databaseSession={session} />}</DatabaseWorkspace></QueryClientProvider>);
@@ -22,12 +22,21 @@ function mountWorkspace() {
 }
 beforeEach(() => {
   vi.resetAllMocks(); vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-  active = a; stored = task('Задача базы A');
+  active = a; stored = task('Задача базы A'); createdTasks = [];
   api.getDatabase.mockImplementation(async () => active);
   api.bootstrap.mockResolvedValue({ projects: [project], personal_project_id: personalId });
   api.getDashboard.mockImplementation(async () => ({ sections: [{ key: 'doing', tasks: [structuredClone(stored)], count: 1 }], total: 1, partial: false, diagnostics: [], next_cursor: null }));
-  api.listTasks.mockImplementation(async () => ({ tasks: [structuredClone(stored)], diagnostics: [], next_cursor: null, order_etag: 'order' }));
-  api.getTask.mockImplementation(async () => structuredClone(stored));
+  api.listTasks.mockImplementation(async () => ({ tasks: structuredClone([stored, ...createdTasks]), diagnostics: [], next_cursor: null, order_etag: 'order' }));
+  api.getTask.mockImplementation(async (_projectId: string, taskId: string) => structuredClone([stored, ...createdTasks].find(view => view.task.id === taskId) ?? stored));
+  api.createTask.mockImplementation(async (_projectId: string, title: string) => {
+    const created = task(title); created.task.id = crypto.randomUUID(); createdTasks.push(created); return structuredClone(created);
+  });
+  api.patchTask.mockImplementation(async (view: TaskView, patch: TaskPatch) => {
+    const saved = { ...view, etag: 'saved', task: { ...view.task, ...patch, revision: view.task.revision + 1 } } as TaskView;
+    if (stored.task.id === view.task.id) stored = saved;
+    else createdTasks = createdTasks.map(item => item.task.id === view.task.id ? saved : item);
+    return structuredClone(saved);
+  });
   api.getInstructions.mockResolvedValue({ project_id: null, text: 'Общие правила', effective_text: 'Общие правила', inherited: false, etag: 'instructions' });
   api.chooseDatabaseFile.mockResolvedValue('/tmp/b.sqlite3');
   api.changeDatabase.mockImplementation(async mode => { if (mode !== 'export') { active = b; stored = task('Задача базы B'); } return b; });
@@ -47,35 +56,54 @@ describe('portable database workspace', () => {
     expect(screen.queryByRole('button', { name: 'Задача базы A' })).not.toBeInTheDocument();
   });
 
-  it('guards a task-card draft before switching and leaves the old workspace intact when switching fails', async () => {
-    const user = userEvent.setup(); mountWorkspace(); await user.click(await screen.findByRole('button', { name: 'Задача базы A' }));
-    await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Несохранённое');
+  it('saves the task card before switching and leaves the old workspace intact when switching fails', async () => {
+    api.changeDatabase.mockRejectedValueOnce({ code: 'UNSUPPORTED_SCHEMA', message: 'Неизвестный формат базы', retryable: false, field_errors: {}, current: null, request_id: null });
+    const user = userEvent.setup(); const ui = mountWorkspace(); await user.click(await screen.findByRole('button', { name: 'Задача базы A' }));
+    await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Сохранить в базе A');
+    ui.client.setQueryData(['task', 'old-cache'], { keep: true });
     await user.click(screen.getByRole('button', { name: 'Настройки приложения' }));
     await user.click(screen.getByRole('button', { name: 'Открыть базу…' }));
-    expect(api.changeDatabase).not.toHaveBeenCalled();
-    let guard = screen.getByRole('alertdialog'); await user.click(within(guard).getByRole('button', { name: 'Остаться' }));
-    expect(api.changeDatabase).not.toHaveBeenCalled();
-    api.changeDatabase.mockRejectedValueOnce({ code: 'UNSUPPORTED_SCHEMA', message: 'Неизвестный формат базы', retryable: false, field_errors: {}, current: null, request_id: null });
-    await user.click(screen.getByRole('button', { name: 'Открыть базу…' }));
-    guard = screen.getByRole('alertdialog'); await user.click(within(guard).getByRole('button', { name: 'Не сохранять' }));
     await screen.findByText('Неизвестный формат базы');
+    expect(api.patchTask).toHaveBeenCalledWith(expect.objectContaining({ task: expect.objectContaining({ id: stored.task.id }) }), { description: 'Сохранить в базе A' }, expect.any(String));
+    expect(api.patchTask.mock.invocationCallOrder[0]).toBeLessThan(api.changeDatabase.mock.invocationCallOrder[0]);
+    expect(active.context).toBe('context-a'); expect(api.adoptDatabaseContext).toHaveBeenLastCalledWith('context-a');
+    expect(ui.client.getQueryData(['task', 'old-cache'])).toEqual({ keep: true });
     await user.click(screen.getByRole('button', { name: 'Закрыть настройки приложения' }));
     expect(screen.getByRole('heading', { name: 'Задача базы A', level: 1 })).toBeVisible();
-    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Несохранённое');
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Сохранить в базе A');
+    expect(stored.task.description).toBe('Сохранить в базе A');
+  });
+
+  it('keeps the card draft and old database when saving before a switch fails', async () => {
+    api.patchTask.mockRejectedValue({ code: 'IO_ERROR', message: 'Сохранение недоступно', retryable: true, field_errors: {} });
+    const user = userEvent.setup(); mountWorkspace(); await user.click(await screen.findByRole('button', { name: 'Задача базы A' }));
+    await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Не потерять');
+    await user.click(screen.getByRole('button', { name: 'Настройки приложения' }));
+    await user.click(screen.getByRole('button', { name: 'Открыть базу…' }));
+    await screen.findByText('Сохранение недоступно');
+    expect(api.changeDatabase).not.toHaveBeenCalled(); expect(active.context).toBe('context-a');
+    expect(api.adoptDatabaseContext).toHaveBeenLastCalledWith('context-a');
+    await user.click(screen.getByRole('button', { name: 'Закрыть настройки приложения' }));
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Не потерять'); expect(stored.task.description).toBe('');
   });
 
   it('does not silently adopt an external switch or discard the current card draft', async () => {
     const user = userEvent.setup(); mountWorkspace(); await user.click(await screen.findByRole('button', { name: 'Задача базы A' }));
-    await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Мой черновик');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Описание' }), { target: { value: 'Мой черновик' } });
     active = b; fireEvent(window, new Event('focus'));
     await screen.findByText('В другом окне выбрана другая база');
+    const writesBefore = api.patchTask.mock.calls.length;
     expect(api.adoptDatabaseContext).toHaveBeenLastCalledWith('context-a');
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Мой черновик');
-    expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Открыть выбранную базу в этом окне' }));
-    expect(screen.getByRole('alertdialog')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Остаться' }));
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    expect(api.patchTask).toHaveBeenCalledTimes(writesBefore); expect(api.changeDatabase).not.toHaveBeenCalled();
+    expect(api.adoptDatabaseContext).toHaveBeenLastCalledWith('context-a');
+    expect(screen.getByRole('heading', { name: 'Задача базы A', level: 1 })).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Мой черновик');
+    expect(stored.task.description).toBe('');
   });
 
   it('offers create/open recovery for a missing selected file and uses its locator context', async () => {
@@ -89,19 +117,23 @@ describe('portable database workspace', () => {
     expect(api.changeDatabase).toHaveBeenCalledWith('create', '/tmp/b.sqlite3', expect.any(String));
   });
 
-  it('guards quick-add text before switching and keeps export in the existing database', async () => {
+  it('opens a saved generated card by button and keeps export in the existing database', async () => {
+    const original = structuredClone(stored);
     const user = userEvent.setup(); mountWorkspace(); await screen.findByRole('button', { name: 'Задача базы A' });
-    await user.type(screen.getByRole('textbox', { name: 'Название задачи' }), 'Черновик быстрого ввода');
+    expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
+    expect(await screen.findByRole('textbox', { name: 'Название' })).toHaveValue('Задача 1');
+    expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 1', expect.any(String));
+    await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Описание новой задачи');
     await user.click(screen.getByRole('button', { name: 'Настройки приложения' }));
     await user.click(screen.getByRole('button', { name: 'Сохранить копию…' }));
     await screen.findByText(/Копия сохранена/);
-    expect(api.adoptDatabaseContext).toHaveBeenLastCalledWith('context-a');
-    await user.click(screen.getByRole('button', { name: 'Открыть базу…' }));
-    expect(screen.getByRole('alertdialog')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Остаться' }));
-    expect(api.changeDatabase).toHaveBeenCalledTimes(1);
+    expect(api.adoptDatabaseContext).toHaveBeenLastCalledWith('context-a'); expect(active.context).toBe('context-a');
+    expect(api.changeDatabase).toHaveBeenCalledExactlyOnceWith('export', '/tmp/b.sqlite3', expect.any(String));
     await user.click(screen.getByRole('button', { name: 'Закрыть настройки приложения' }));
-    expect(screen.getByRole('textbox', { name: 'Название задачи' })).toHaveValue('Черновик быстрого ввода');
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Описание новой задачи');
+    await waitFor(() => expect(createdTasks[0].task.description).toBe('Описание новой задачи'), { timeout: 2200 });
+    expect(stored).toEqual(original); expect(createdTasks[0].task.project_id).toBe(personalId);
   });
 
   it('reuses the request ID after a lost export response and ignores a cancelled picker', async () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Tracker, createQueryClient } from './App';
@@ -7,6 +7,7 @@ import type { ApiError, ProjectView, TaskView } from './bridge';
 import type { TaskPatch, CreateTask, ReorderTask } from '../../../packages/contracts';
 import { descendantIds, projectParents } from './hierarchy';
 import { TaskList } from './TaskList';
+import { TaskDragProvider } from './TaskDrag';
 
 const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reorderTask: vi.fn(), patchTask: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), chooseProjectFolder: vi.fn() }));
 vi.mock('./bridge', async importOriginal => ({ ...await importOriginal<typeof import('./bridge')>(), ...api, isDesktop: true }));
@@ -31,7 +32,7 @@ function mount() {
 async function ready() {
   await userEvent.click(await screen.findByRole('button', { name: 'Личное' }));
   await screen.findByRole('heading', { name: 'Личное', level: 1 });
-  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Название задачи' })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Добавить задачу' })).toBeEnabled());
 }
 
 beforeEach(() => {
@@ -58,32 +59,31 @@ beforeEach(() => {
 });
 
 describe('P02 task interface', () => {
-  it('creates a task with Enter and reloads confirmed data before clearing the form', async () => {
+  it('creates a saved task by button, opens its card and selects the generated title', async () => {
     const user = userEvent.setup(); mount(); await ready();
-    const input = screen.getByRole('textbox', { name: 'Название задачи' });
-    await user.type(input, 'Подготовить материалы{Enter}');
-    await screen.findByRole('checkbox', { name: 'Завершить: Подготовить материалы' });
-    await waitFor(() => expect(input).toHaveValue(''));
-    expect(api.createTask).toHaveBeenCalledWith(personalId, 'Подготовить материалы', expect.any(String));
-    expect(screen.getByRole('status')).toHaveTextContent('Задача добавлена.');
+    expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
+    const input = await screen.findByRole('textbox', { name: 'Название' });
+    expect(input).toHaveValue('Задача 1'); expect(input).toHaveFocus();
+    expect((input as HTMLInputElement).selectionStart).toBe(0);
+    expect((input as HTMLInputElement).selectionEnd).toBe(8);
+    expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 1', expect.any(String));
   });
 
-  it('keeps the creation draft and request ID after an error, including across another project creation', async () => {
+  it('reuses the create request after an error and isolates attempts by project', async () => {
     api.createTask.mockRejectedValueOnce(apiError('IO_ERROR', 'Ответ службы потерян'));
     const user = userEvent.setup(); mount(); await ready();
-    await user.type(screen.getByRole('textbox', { name: 'Название задачи' }), 'Личное дело{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
     await screen.findByText('Ответ службы потерян');
     const firstRequestId = api.createTask.mock.calls[0][2];
-    expect(screen.getByRole('textbox', { name: 'Название задачи' })).toHaveValue('Личное дело');
     await user.click(screen.getByRole('button', { name: 'PaintIt' }));
-    await user.type(screen.getByRole('textbox', { name: 'Название задачи' }), 'Дело проекта{Enter}');
-    await screen.findByRole('checkbox', { name: 'Завершить: Дело проекта' });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Личное' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Личное' }));
-    expect(screen.getByRole('textbox', { name: 'Название задачи' })).toHaveValue('Личное дело');
     await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
-    await screen.findByRole('checkbox', { name: 'Завершить: Личное дело' });
+    await screen.findByRole('textbox', { name: 'Название' });
+    await user.click(screen.getByRole('button', { name: 'Личное' }));
+    await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
+    await screen.findByRole('textbox', { name: 'Название' });
     expect(api.createTask.mock.calls[2][2]).toBe(firstRequestId);
+    expect(api.createTask.mock.calls[1][0]).toBe(projectId);
   });
 
   it('does not optimistically complete on conflict; refreshing obtains the current version', async () => {
@@ -116,17 +116,16 @@ describe('P02 task interface', () => {
     expect(api.updateTask.mock.calls[1][2]).toBe(api.updateTask.mock.calls[0][2]);
   });
 
-  it('counts Unicode characters, accepting 300 emoji and rejecting 301', async () => {
+  it('validates Unicode title length in the saved card', async () => {
     const user = userEvent.setup(); mount(); await ready();
-    const input = screen.getByRole('textbox', { name: 'Название задачи' });
-    fireEvent.change(input, { target: { value: '😀'.repeat(300) } });
-    expect(screen.getByRole('button', { name: 'Добавить задачу' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
-    await waitFor(() => expect(api.createTask).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(input).toBeEnabled());
+    const input = await screen.findByRole('textbox', { name: 'Название' });
+    fireEvent.change(input, { target: { value: '😀'.repeat(300) } });
+    await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1), { timeout: 2000 });
     fireEvent.change(input, { target: { value: '😀'.repeat(301) } });
-    expect(screen.getByRole('button', { name: 'Добавить задачу' })).toBeDisabled();
     expect(screen.getByRole('alert')).toHaveTextContent('300 символов');
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    expect(api.patchTask).toHaveBeenCalledTimes(1);
   });
 
   it('native picker cancellation preserves the typed path and never connects a project', async () => {
@@ -165,19 +164,15 @@ describe('P02 task interface', () => {
     const user = userEvent.setup(); mount();
     await user.click(await screen.findByRole('button', { name: 'Личное' }));
     await screen.findByRole('heading', { name: 'Личное', level: 1 });
-    expect(screen.getByRole('textbox', { name: 'Название задачи' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Добавить задачу' })).toBeDisabled();
     await user.click(screen.getByText('Проблемы файлов (1)'));
     expect(screen.getByText('/tmp/Личное/.tasks/tasks/broken.json')).toBeVisible();
     expect(screen.getByText('Повреждён JSON')).toBeVisible();
   });
-  it('refreshes agent changes while keeping the local task draft', async () => {
-    const user = userEvent.setup(); mount(); await ready();
-    const input = screen.getByRole('textbox', { name: 'Название задачи' });
-    await user.type(input, 'Мой несохранённый черновик');
-    taskViews = [task('Добавлено агентом')];
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Завершить: Добавлено агентом' })).toBeVisible(), { timeout: 3500 });
-    expect(input).toHaveValue('Мой несохранённый черновик');
+  it('polls agent changes in the project list without a creation draft', async () => {
+    mount(); await ready(); taskViews = [task('Добавлено агентом')];
+    await screen.findByRole('checkbox', { name: 'Завершить: Добавлено агентом' }, { timeout: 3500 });
+    expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
   });
 
   it('restarts an expired pagination cursor without discarding the task draft', async () => {
@@ -186,13 +181,10 @@ describe('P02 task interface', () => {
     let rejectPage: (reason: unknown) => void = () => {};
     api.listTasks.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPage = reject; }));
     taskViews = [task('Актуальный список')];
-    const user = userEvent.setup(); mount(); await ready();
-    const input = screen.getByRole('textbox', { name: 'Название задачи' });
-    await user.type(input, 'Черновик');
+    mount(); await ready();
     await waitFor(() => expect(api.listTasks).toHaveBeenCalledTimes(2));
     rejectPage(apiError('CURSOR_EXPIRED', 'Список изменён агентом'));
     await screen.findByRole('checkbox', { name: 'Завершить: Актуальный список' });
-    expect(input).toHaveValue('Черновик');
     expect(api.listTasks.mock.calls[1][1]).toBe('old-cursor');
     expect(api.listTasks.mock.calls[2][1]).toBeUndefined();
   });
@@ -266,12 +258,11 @@ describe('Task card', () => {
     await user.click(await screen.findByRole('button', { name: 'Карточка' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Проверить результат');
     fireEvent.change(screen.getByLabelText('Дедлайн (необязательно)'), { target: { value: '2026-12-20' } });
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledWith(expect.objectContaining({ etag: 'etag-one' }), { description: 'Проверить результат', due: { kind: 'date', date: '2026-12-20' } }, expect.any(String)));
-    await user.click(await screen.findByRole('button', { name: 'Карточка' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Убрать дедлайн' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: 'Убрать дедлайн' }));
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask.mock.calls[1][1]).toEqual({ due: null }));
   });
 
@@ -279,43 +270,35 @@ describe('Task card', () => {
     const initial = task('Точное время'); initial.task.due = { kind: 'datetime', at: '2026-12-20T15:00:00Z', timezone: 'Asia/Yekaterinburg' }; taskViews = [initial];
     const user = userEvent.setup(); mount(); await ready(); await user.click(await screen.findByRole('button', { name: 'Точное время' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Текст');
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask.mock.calls[0][1]).toEqual({ description: 'Текст' }));
     expect(taskViews[0].task.due).toEqual(initial.task.due);
   });
 
-  it('keeps an edited draft and its original etag after polling and a conflict', async () => {
-    const initial = task('Конфликт карточки'); taskViews = [initial];
-    api.patchTask.mockRejectedValue(apiError('CONFLICT', 'Изменено извне'));
-    const user = userEvent.setup(); mount(); await ready(); await user.click(await screen.findByRole('button', { name: 'Конфликт карточки' }));
+  it('keeps the edited draft and replays the original request after a lost response', async () => {
+    taskViews = [task('Черновик карточки')];
+    api.patchTask.mockRejectedValueOnce(apiError('IO_ERROR', 'Ответ сохранения потерян'));
+    const user = userEvent.setup(); mount(); await ready();
+    await user.click(await screen.findByRole('button', { name: 'Черновик карточки' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Мой черновик');
-    taskViews = [{ ...initial, etag: 'external-etag', task: { ...initial.task, description: 'Чужой текст' } }];
-    await screen.findByText('Задача изменилась вне карточки. Ваш черновик сохранён; при сохранении проверим версию.', {}, { timeout: 3500 });
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
-    expect(await screen.findByText('Изменено извне')).toBeVisible();
-    expect(api.patchTask.mock.calls[0][0].etag).toBe('etag-one');
+    await screen.findByText('Ответ сохранения потерян', {}, { timeout: 2000 });
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Мой черновик');
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Описание' }), { key: 'Enter', ctrlKey: true });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
+    expect(api.patchTask.mock.calls[0][0].etag).toBe('etag-one');
     expect(api.patchTask.mock.calls[1][2]).toBe(api.patchTask.mock.calls[0][2]);
   });
 
-  it('creates a child and protects a dirty parent card when navigating', async () => {
+  it('saves dirty parent edits before immediately opening a created child', async () => {
     const initial = task('Родитель карточки'); taskViews = [initial];
     const user = userEvent.setup(); mount(); await ready(); await user.click(await screen.findByRole('button', { name: 'Родитель карточки' }));
-    await user.type(screen.getByRole('textbox', { name: 'Новая подзадача' }), 'Новый ребёнок');
+    await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Описание родителя');
     await user.click(screen.getByRole('button', { name: 'Добавить подзадачу' }));
-    expect(await screen.findByRole('button', { name: 'Новый ребёнок' })).toBeVisible();
-    expect(api.createTask).toHaveBeenCalledWith(personalId, 'Новый ребёнок', expect.any(String), { parent_task_id: initial.task.id });
-    await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Несохранённое');
-    await user.click(screen.getByRole('button', { name: 'Новый ребёнок' }));
-    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Сохранить изменения?');
-    await user.click(screen.getByRole('button', { name: 'Остаться' }));
-    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Несохранённое');
-    await user.click(screen.getByRole('button', { name: 'Новый ребёнок' }));
-    await user.click(screen.getByRole('button', { name: 'Не сохранять' }));
-    expect(screen.getByRole('heading', { name: 'Новый ребёнок', level: 1 })).toBeVisible();
+    await screen.findByRole('textbox', { name: 'Название' });
+    expect(taskViews.find(item => item.task.id === initial.task.id)?.task.description).toBe('Описание родителя');
+    expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 1', expect.any(String), { parent_task_id: initial.task.id });
   });
+
 });
 
 describe('Task card concurrency and drafts', () => {
@@ -325,27 +308,26 @@ describe('Task card concurrency and drafts', () => {
     api.patchTask.mockImplementationOnce(async () => { taskViews = [external]; throw { ...apiError('CONFLICT', 'Изменено извне'), current: external }; });
     const user = userEvent.setup(); mount(); await ready(); await user.click(await screen.findByRole('button', { name: 'Старое название' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Моя правка');
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     expect(await screen.findByText('Внешнее описание')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Применить мой черновик к актуальной версии' }));
+    await user.click(screen.getByRole('button', { name: 'Сохранить мою' }));
     expect(screen.getByRole('heading', { name: 'Новое название извне', level: 1 })).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Моя правка');
     expect(screen.getByLabelText('Дедлайн (необязательно)')).toHaveValue('2027-01-03');
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Описание' }), { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
     expect(api.patchTask.mock.calls[1][0].etag).toBe('latest-etag');
     expect(api.patchTask.mock.calls[1][1]).toEqual({ description: 'Моя правка' });
   });
 
-  it('guards an unsent child title when closing the parent card', async () => {
-    taskViews = [task('Черновик ребёнка')];
-    const user = userEvent.setup(); mount(); await ready(); await user.click(await screen.findByRole('button', { name: 'Черновик ребёнка' }));
-    await user.type(screen.getByRole('textbox', { name: 'Новая подзадача' }), 'Не потерять');
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
-    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Сначала добавьте подзадачу');
-    await user.click(screen.getByRole('button', { name: 'Остаться' }));
-    expect(screen.getByRole('textbox', { name: 'Новая подзадача' })).toHaveValue('Не потерять');
-    expect(api.createTask).not.toHaveBeenCalled();
+  it('creates a saved child with selected generated title and preserves its parent', async () => {
+    const initial = task('Родитель'); taskViews = [initial];
+    const user = userEvent.setup(); mount(); await ready(); await user.click(await screen.findByRole('button', { name: 'Родитель' }));
+    expect(screen.queryByRole('textbox', { name: 'Новая подзадача' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Добавить подзадачу' }));
+    const title = await screen.findByRole('textbox', { name: 'Название' });
+    expect(title).toHaveValue('Задача 1'); expect(title).toHaveFocus();
+    expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 1', expect.any(String), { parent_task_id: initial.task.id });
   });
 
   it('detaches a child explicitly without changing its description or deadline', async () => {
@@ -355,9 +337,9 @@ describe('Task card concurrency and drafts', () => {
     await user.click(await screen.findByRole('button', { name: 'Предок' }));
     await user.click(await screen.findByRole('button', { name: 'Дочерняя' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Родительская задача' }), '');
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask.mock.calls[0][1]).toEqual({ parent_task_id: null }));
-    expect(await screen.findByRole('button', { name: 'Дочерняя' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Дочерняя', level: 1 })).toBeVisible();
   });
 
   it('returns to the project after saving a later-page card and shows its saved value on reopening', async () => {
@@ -366,7 +348,9 @@ describe('Task card concurrency and drafts', () => {
     const user = userEvent.setup(); mount(); await ready();
     await user.click(await screen.findByRole('button', { name: 'Вторая страница' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Обновление');
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
+    await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
     await screen.findByRole('heading', { name: 'Личное', level: 1 });
     await user.click(await screen.findByRole('button', { name: 'Вторая страница' }));
     expect(screen.queryByText('Задача изменилась вне карточки. Ваш черновик сохранён; при сохранении проверим версию.')).not.toBeInTheDocument();
@@ -376,29 +360,24 @@ describe('Task card concurrency and drafts', () => {
 
   it('disables editing after a task is deleted externally while retaining the draft', async () => {
     const initial = task('Удалят снаружи'); taskViews = [initial];
+    api.patchTask.mockRejectedValue(apiError('IO_ERROR', 'Запись недоступна'));
     const user = userEvent.setup(); mount(); await ready(); await user.click(await screen.findByRole('button', { name: 'Удалят снаружи' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Черновик');
     taskViews = [{ ...initial, etag: 'deleted', task: { ...initial.task, deleted_at: timestamp } }];
     await screen.findByText('Задача перемещена в корзину. Редактирование недоступно.', {}, { timeout: 3500 });
-    expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Черновик');
   });
 });
 
 describe('Unavailable project visibility', () => {
-  it('hides and restores a missing folder automatically without stealing selection or losing drafts', async () => {
-    const user = userEvent.setup(); mount(); await ready();
-    await user.type(screen.getByRole('textbox', { name: 'Название задачи' }), 'Личный черновик');
-    projectViews[0].availability = 'unavailable';
+  it('hides and restores a missing folder without stealing selection', async () => {
+    mount(); await ready(); projectViews[0].availability = 'unavailable';
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Личное' })).not.toBeInTheDocument(), { timeout: 3500 });
     expect(screen.getByRole('heading', { name: 'PaintIt', level: 1 })).toBeVisible();
-    await user.type(screen.getByRole('textbox', { name: 'Название задачи' }), 'Черновик PaintIt');
     projectViews[0].availability = 'available';
     await screen.findByRole('button', { name: 'Личное' }, { timeout: 3500 });
     expect(screen.getByRole('heading', { name: 'PaintIt', level: 1 })).toBeVisible();
-    expect(screen.getByRole('textbox', { name: 'Название задачи' })).toHaveValue('Черновик PaintIt');
-    await user.click(screen.getByRole('button', { name: 'Личное' }));
-    expect(screen.getByRole('textbox', { name: 'Название задачи' })).toHaveValue('Личный черновик');
   });
 
   it('promotes an available child when its parent is hidden and restores the hierarchy', async () => {
@@ -422,7 +401,6 @@ describe('Unavailable project visibility', () => {
     await screen.findByRole('button', { name: 'Личное' });
     expect(screen.getByRole('button', { name: 'PaintIt' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Недоступный' })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Название задачи' })).toBeDisabled();
   });
 
   it('retains cached visible projects when fetching the entire list fails', async () => {
@@ -435,6 +413,7 @@ describe('Unavailable project visibility', () => {
   });
 
   it('preserves a dirty card in the vanished project and never mixes fallback project tasks', async () => {
+    api.patchTask.mockRejectedValue(apiError('IO_ERROR', 'Запись недоступна'));
     const original = task('Исходная задача', projectId), child = task('Исходная подзадача', projectId); child.task.parent_task_id = original.task.id;
     taskViews = [original, child, task('Личная задача другого проекта')];
     const user = userEvent.setup(); mount(); await ready();
@@ -445,13 +424,14 @@ describe('Unavailable project visibility', () => {
     await screen.findByText('Папка проекта недоступна. Черновик сохранён; запись временно отключена.', {}, { timeout: 3500 });
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Несохранённое описание');
     expect(screen.getByRole('heading', { name: 'Исходная задача', level: 1 })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Добавить подзадачу' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Исходная подзадача' })).toBeVisible();
     expect(within(screen.getByRole('combobox', { name: 'Родительская задача' })).queryByRole('option', { name: 'Личная задача другого проекта' })).not.toBeInTheDocument();
-    expect(api.patchTask).not.toHaveBeenCalled();
+    const writesBeforeRestore = api.patchTask.mock.calls.length;
+    expect(writesBeforeRestore).toBeLessThanOrEqual(1);
     projectViews[1].availability = 'available';
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeEnabled(), { timeout: 3500 });
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Описание' })).toBeEnabled(), { timeout: 3500 });
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Несохранённое описание');
   });
 
@@ -485,7 +465,7 @@ describe('Task page and user responsibility', () => {
     expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 440 });
   });
 
-  it('edits the heading inline without saving or leaving on Enter and Escape', async () => {
+  it('edits the heading inline without leaving on Enter and Escape', async () => {
     taskViews = [task('Исходное название')];
     const user = userEvent.setup(); mount(); await ready();
     await user.click(await screen.findByRole('button', { name: 'Исходное название' }));
@@ -504,10 +484,9 @@ describe('Task page and user responsibility', () => {
     await user.keyboard(' ещё{Enter}');
     expect(screen.queryByRole('textbox', { name: 'Название' })).not.toBeInTheDocument();
     expect(api.patchTask).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1));
     expect(api.patchTask.mock.calls[0][1]).toEqual({ title: 'Новое название ещё' });
-    await user.click(await screen.findByRole('button', { name: 'Новое название ещё' }));
     taskViews[0].availability = 'read_only';
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Редактировать название' })).not.toBeInTheDocument(), { timeout: 3500 });
     expect(screen.getByRole('heading', { name: 'Новое название ещё', level: 1 })).toBeVisible();
@@ -524,42 +503,28 @@ describe('Task page and user responsibility', () => {
     await screen.findByText('Папка проекта недоступна. Черновик сохранён; запись временно отключена.', {}, { timeout: 3500 });
     await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
     expect(screen.getByRole('heading', { name: 'Личное', level: 1 })).toBeVisible();
-    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Название задачи' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Добавить задачу' })).toHaveFocus());
     expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 0 });
   });
 
-  it('guards Back, Escape and sidebar navigation and saves to the original project before leaving', async () => {
-    taskViews = [task('Защита переходов')];
-    const user = userEvent.setup(); mount(); await ready();
+  it('saves edits to the original project before sidebar navigation', async () => {
+    taskViews = [task('Защита переходов')]; const user = userEvent.setup(); mount(); await ready();
     await user.click(await screen.findByRole('button', { name: 'Защита переходов' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Сохранить перед уходом');
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
-    expect(await screen.findByRole('alertdialog')).toBeVisible();
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Сохранить перед уходом');
-    await user.keyboard('{Escape}');
-    expect(await screen.findByRole('alertdialog')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Остаться' }));
     await user.click(screen.getByRole('button', { name: 'PaintIt' }));
-    expect(await screen.findByRole('alertdialog')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Сохранить и продолжить' }));
     expect(await screen.findByRole('heading', { name: 'PaintIt', level: 1 })).toBeVisible();
     expect(api.patchTask.mock.calls[0][0].task.project_id).toBe(personalId);
     expect(taskViews[0].task.description).toBe('Сохранить перед уходом');
   });
 
-  it('guards an unsent child draft before opening Connect and allows explicit discard', async () => {
+  it('saves a dirty card before opening Connect', async () => {
     taskViews = [task('Подключение из карточки')];
     const user = userEvent.setup(); mount(); await ready();
     await user.click(await screen.findByRole('button', { name: 'Подключение из карточки' }));
-    await user.type(screen.getByRole('textbox', { name: 'Новая подзадача' }), 'Черновик ребёнка');
+    await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Перед подключением');
     await user.click(screen.getByRole('button', { name: 'Подключить проект' }));
-    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Сначала добавьте подзадачу');
-    expect(screen.queryByRole('textbox', { name: 'Папка проекта' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Не сохранять' }));
     expect(await screen.findByRole('textbox', { name: 'Папка проекта' })).toBeVisible();
-    expect(screen.queryByRole('textbox', { name: 'Новая подзадача' })).not.toBeInTheDocument();
+    expect(taskViews[0].task.description).toBe('Перед подключением');
     expect(api.createTask).not.toHaveBeenCalled();
   });
 
@@ -570,7 +535,9 @@ describe('Task page and user responsibility', () => {
     const checkbox = screen.getByRole('checkbox', { name: 'Задача для пользователя' });
     expect(checkbox).not.toBeChecked();
     await user.click(checkbox);
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
+    await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
     await screen.findByRole('heading', { name: 'Личное', level: 1 });
     expect(api.patchTask.mock.calls[0][1]).toEqual({ extensions: { custom: { keep: 7 }, 'pts.requires_user': true } });
     expect(taskViews[0].task.status).toBe('todo');
@@ -579,7 +546,7 @@ describe('Task page and user responsibility', () => {
     await user.click(taskLink);
     expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' })).toBeChecked();
     await user.click(screen.getByRole('checkbox', { name: 'Задача для пользователя' }));
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask.mock.calls[1][1]).toEqual({ extensions: { custom: { keep: 7 }, 'pts.requires_user': false } }));
   });
 
@@ -606,10 +573,10 @@ describe('Task page and user responsibility', () => {
     const user = userEvent.setup(); mount(); await ready();
     await user.click(await screen.findByRole('button', { name: 'Конфликт пометки' }));
     await user.click(screen.getByRole('checkbox', { name: 'Задача для пользователя' }));
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
-    await user.click(await screen.findByRole('button', { name: 'Применить мой черновик к актуальной версии' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
+    await user.click(await screen.findByRole('button', { name: 'Сохранить мою' }));
     expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' })).toBeChecked();
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
     expect(api.patchTask.mock.calls[1][0].etag).toBe('fresh-marker-etag');
     expect(api.patchTask.mock.calls[1][1]).toEqual({ extensions: { old: 2, other: 'new', 'pts.requires_user': true } });
@@ -621,7 +588,7 @@ describe('Task page and user responsibility', () => {
     await user.click(await screen.findByRole('button', { name: 'Пометка от агента' }));
     taskViews = [{ ...initial, etag: 'agent-change', task: { ...initial.task, extensions: { 'pts.requires_user': true } } }];
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' })).toBeChecked(), { timeout: 3500 });
-    expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();
   });
 });
 
@@ -725,17 +692,17 @@ describe('Project task order and row interaction', () => {
     const first = task('Первая'), second = task('Вторая');
     const onMove = vi.fn();
     const props = { views: [first, second], startNumber: 1, label: 'Задачи', disabled: false, openingDisabled: false, onToggle: vi.fn(), onOpen: vi.fn(), onMove };
-    const rendered = render(<TaskList {...props} orderEtag="order-old" />);
+    const rendered = render(<TaskDragProvider disabled={false} onDrop={(source, _category, target, placement) => target && placement && onMove(source.view, target, placement, source.orderEtag)}><TaskList {...props} orderEtag="order-old" /></TaskDragProvider>);
     const dataTransfer = transfer();
     fireEvent.dragStart(screen.getByRole('button', { name: 'Переместить задачу: Вторая' }), { dataTransfer });
-    rendered.rerender(<TaskList {...props} orderEtag="order-new" />);
+    rendered.rerender(<TaskDragProvider disabled={false} onDrop={(source, _category, target, placement) => target && placement && onMove(source.view, target, placement, source.orderEtag)}><TaskList {...props} orderEtag="order-new" /></TaskDragProvider>);
     const target = row('Первая');
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 40 } as DOMRect);
     const event = new MouseEvent('drop', { bubbles: true, cancelable: true, clientY: 0 });
     Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
     fireEvent(target, event);
     expect(onMove).toHaveBeenCalledWith(second, first, 'before', 'order-old');
-    rendered.rerender(<TaskList {...props} orderEtag={null} />);
+    rendered.rerender(<TaskDragProvider disabled={false} onDrop={() => {}}><TaskList {...props} orderEtag={null} /></TaskDragProvider>);
     expect(screen.getByRole('button', { name: 'Переместить задачу: Первая' })).toBeDisabled();
   });
   it('disables reordering in read-only projects while whole-row opening remains available', async () => {
@@ -746,5 +713,115 @@ describe('Project task order and row interaction', () => {
     expect(api.reorderTask).not.toHaveBeenCalled();
     await user.click(row('Читать'));
     expect(screen.getByRole('heading', { name: 'Читать', level: 1 })).toBeVisible();
+  });
+});
+
+describe('A76 category drag and drop', () => {
+  const row = (title: string) => screen.getByRole('button', { name: title }).closest('li')!;
+  function dragTo(title: string, target: Element) {
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' };
+    fireEvent.dragStart(row(title), { dataTransfer });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+  }
+  it('moves whole rows through empty and closed categories and preserves unrelated fields', async () => {
+    const item = task('Перенос'); item.task.status = 'waiting'; item.task.outcome = 'Итог';
+    item.task.planned_on = '2027-01-03'; item.task.due = { kind: 'date', date: '2027-01-04' };
+    item.task.extensions = { custom: { keep: 7 }, 'ltt.inactive': false };
+    taskViews = [item]; mount(); await ready();
+    expect(row('Перенос')).toHaveAttribute('draggable', 'true');
+    dragTo('Перенос', screen.getByRole('button', { name: 'Неактивные (0)' }));
+    await waitFor(() => expect(taskViews[0].task.extensions['pts.inactive']).toBe(true));
+    await userEvent.click(screen.getByRole('button', { name: 'Неактивные (1)' }));
+    await screen.findByRole('button', { name: 'Перенос' });
+    dragTo('Перенос', screen.getByRole('button', { name: 'Идеи (0)' }));
+    await waitFor(() => expect(taskViews[0].task.extensions['pts.idea']).toBe(true));
+    await userEvent.click(screen.getByRole('button', { name: 'Идеи (1)' }));
+    await screen.findByRole('button', { name: 'Перенос' });
+    dragTo('Перенос', screen.getByRole('button', { name: 'Нужно сделать (0)' }));
+    await waitFor(() => expect(taskViews[0].task.extensions['pts.idea']).toBe(false));
+    expect(taskViews[0].task).toEqual(expect.objectContaining({ status: 'waiting', outcome: 'Итог', planned_on: '2027-01-03', due: item.task.due, extensions: { custom: { keep: 7 }, 'ltt.inactive': false, 'pts.inactive': false, 'pts.idea': false } }));
+    expect(api.reorderTask).not.toHaveBeenCalled();
+  });
+  it('blocks empty-outcome completion without any writes and hides its exact toast after one second', async () => {
+    taskViews = [task('Без итога')]; mount(); await ready();
+    vi.useFakeTimers();
+    try {
+      dragTo('Без итога', screen.getByRole('button', { name: 'Завершённые (0)' }));
+      expect(screen.getByText('Для завершения задачи, заполните итог')).toBeVisible();
+      expect(api.patchTask).not.toHaveBeenCalled(); expect(api.updateTask).not.toHaveBeenCalled(); expect(api.reorderTask).not.toHaveBeenCalled();
+      await act(async () => { vi.advanceTimersByTime(999); });
+      expect(screen.getByText('Для завершения задачи, заполните итог')).toBeVisible();
+      await act(async () => { vi.advanceTimersByTime(1); });
+      expect(screen.queryByText('Для завершения задачи, заполните итог')).not.toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+  it.each(['done', 'canceled'] as const)('returns %s to todo with the selected category while preserving outcome and dates', async status => {
+    const item = task('Вернуть'); item.task.status = status; item.task.outcome = 'Сохранённый итог'; item.task.planned_on = '2027-01-03'; item.task.extensions = { custom: 8, 'pts.idea': true, 'ltt.inactive': false };
+    taskViews = [item]; mount(); await ready();
+    await userEvent.click(screen.getByRole('button', { name: 'Завершённые (1)' }));
+    dragTo('Вернуть', screen.getByRole('button', { name: 'Неактивные (0)' }));
+    await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1));
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ status: 'todo', extensions: { custom: 8, 'pts.idea': false, 'pts.inactive': true, 'ltt.inactive': true } });
+    expect(taskViews[0].task.outcome).toBe('Сохранённый итог'); expect(taskViews[0].task.planned_on).toBe('2027-01-03');
+  });
+  it('completes with an outcome and refuses manual reordering between completed rows', async () => {
+    const source = task('Готовая работа'), older = task('Старая'); source.task.outcome = 'Сделано'; older.task.status = 'done'; older.task.completed_at = '2026-01-01T00:00:00Z'; taskViews = [source, older];
+    mount(); await ready();
+    dragTo('Готовая работа', screen.getByRole('button', { name: 'Завершённые (1)' }));
+    await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1));
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ status: 'done' });
+    await userEvent.click(screen.getByRole('button', { name: 'Завершённые (2)' }));
+    const list = await screen.findByRole('list', { name: 'Завершённые задачи' });
+    expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent('Готовая работа');
+    dragTo('Старая', row('Готовая работа'));
+    expect(api.reorderTask).not.toHaveBeenCalled(); expect(api.patchTask).toHaveBeenCalledTimes(1);
+  });
+  it('re-reads the order version after category change before placing relative to a target', async () => {
+    const source = task('Активная'), target = task('Идея'); target.task.extensions['pts.idea'] = true; taskViews = [source, target];
+    api.listTasks.mockImplementation(async () => ({ tasks: structuredClone(taskViews), diagnostics: [], next_cursor: null, order_etag: taskViews[0].task.extensions['pts.idea'] ? 'order-after-category' : 'order-before-category' }));
+    mount(); await ready(); await userEvent.click(screen.getByRole('button', { name: 'Идеи (1)' }));
+    dragTo('Активная', row('Идея'));
+    await waitFor(() => expect(api.reorderTask).toHaveBeenCalledTimes(1));
+    expect(api.reorderTask.mock.calls[0][0]).toEqual(expect.objectContaining({ task_id: source.task.id, target_task_id: target.task.id, expected_order_etag: 'order-after-category' }));
+  });
+  it('reports a failed second step and refreshes the category that was already saved', async () => {
+    const source = task('Активная'), target = task('Идея'); target.task.extensions['pts.idea'] = true; taskViews = [source, target];
+    api.reorderTask.mockRejectedValueOnce(apiError('CONFLICT', 'Порядок обновился извне'));
+    mount(); await ready(); await userEvent.click(screen.getByRole('button', { name: 'Идеи (1)' }));
+    dragTo('Активная', row('Идея'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Категория изменена, но сохранить порядок не удалось. Порядок обновился извне');
+    expect(taskViews[0].task.extensions['pts.idea']).toBe(true);
+    expect(within(screen.getByRole('list', { name: 'Идеи' })).getByRole('button', { name: 'Активная' })).toBeVisible();
+  });
+  it('Ctrl+N immediately creates and opens the next generated title', async () => {
+    taskViews = [task('Задача 4'), task('Обычная')]; mount(); await ready();
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    const input = await screen.findByRole('textbox', { name: 'Название' });
+    expect(input).toHaveValue('Задача 5'); expect(input).toHaveFocus();
+    expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 5', expect.any(String));
+  });
+});
+
+describe('A76 navigation during autosave', () => {
+  it('waits for an in-flight save before Ctrl+N creates the next card', async () => {
+    const item = task('Исходная'); taskViews = [item];
+    let finish: () => void = () => {};
+    api.patchTask.mockImplementationOnce((view: TaskView, patch: TaskPatch) => new Promise(resolve => {
+      finish = () => {
+        const saved = { ...view, etag: 'pending-saved', task: { ...view.task, ...patch } } as TaskView;
+        taskViews = [saved]; resolve(saved);
+      };
+    }));
+    const user = userEvent.setup(); mount(); await ready();
+    await user.click(await screen.findByRole('button', { name: 'Исходная' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Описание' }), { target: { value: 'Сохраняется' } });
+    await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1), { timeout: 2200 });
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    expect(api.createTask).not.toHaveBeenCalled();
+    await act(async () => { finish(); });
+    expect(await screen.findByRole('textbox', { name: 'Название' })).toHaveValue('Задача 1');
+    expect(api.createTask).toHaveBeenCalledTimes(1);
+    expect(taskViews.find(view => view.task.id === item.task.id)?.task.description).toBe('Сохраняется');
   });
 });

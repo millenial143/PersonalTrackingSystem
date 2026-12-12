@@ -3,5 +3,5 @@
   "identifier": "main",
   "description": "Локальное окно технической проверки; произвольный доступ к файлам и shell не предоставляется.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-destroy"]
 }

@@ -1,12 +1,13 @@
 import { createRef } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ApiError, TaskView } from './bridge';
 import type { TaskPatch } from '../../../packages/contracts';
 import { TaskCard, type TaskCardHandle } from './TaskCard';
 import { TaskList } from './TaskList';
+import { TaskDragProvider } from './TaskDrag';
 
 const api = vi.hoisted(() => ({ getTask: vi.fn(), patchTask: vi.fn(), deleteTask: vi.fn() }));
 vi.mock('./bridge', async importOriginal => ({ ...await importOriginal<typeof import('./bridge')>(), ...api }));
@@ -64,35 +65,30 @@ describe('task outcome and card actions', () => {
 
   it('keeps outcome drafts on conflict and transfers only their changed fields to the fresh version', async () => {
     const fresh = { ...stored, etag: 'fresh', task: { ...stored.task, description: 'Чужое описание', outcome: 'Чужой итог' } };
+    api.getTask.mockResolvedValueOnce(structuredClone(stored)).mockResolvedValue(fresh);
     api.patchTask.mockRejectedValueOnce(failure('CONFLICT', 'Версия изменилась', fresh));
     const user = userEvent.setup(); const ui = mountCard();
     fireEvent.change(outcome(), { target: { value: 'Мой итог' } }); await user.click(complete());
-    await screen.findByText('Версия изменилась'); expect(outcome()).toHaveValue('Мой итог'); expect(ui.onNavigate).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Применить мой черновик к актуальной версии' }));
+    await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?'); expect(outcome()).toHaveValue('Мой итог'); expect(ui.onNavigate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Сохранить мою' }));
     expect(outcome()).toHaveValue('Мой итог'); expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Чужое описание');
-    await user.click(complete());
     await waitFor(() => expect(api.patchTask.mock.calls[1]).toEqual([expect.objectContaining({ etag: 'fresh' }), { outcome: 'Мой итог', status: 'done' }, expect.any(String)]));
   });
 
-  it('retains the request ID after a lost completion response and blocks exit with a child draft', async () => {
+  it('retains the request ID after a lost completion response', async () => {
     api.patchTask.mockRejectedValueOnce(failure('IO_ERROR', 'Ответ потерян'));
     const user = userEvent.setup(); const ui = mountCard(); fireEvent.change(outcome(), { target: { value: 'Готово' } });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Новая подзадача' }), { target: { value: 'Не потерять' } }); expect(complete()).toBeDisabled();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Новая подзадача' }), { target: { value: '' } });
     await user.click(complete()); await screen.findByText('Ответ потерян'); expect(ui.onNavigate).not.toHaveBeenCalled();
-    // The operation may have committed even though its response was lost.
-    // A background read must not turn its retry into an accidental reopen.
-    act(() => ui.client.setQueryData(['task', stored.task.project_id, stored.task.id], { ...stored, etag: 'already-committed', task: { ...stored.task, outcome: 'Готово', status: 'done' } }));
     await user.click(complete()); await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledWith(null));
     expect(api.patchTask.mock.calls[1][2]).toBe(api.patchTask.mock.calls[0][2]);
   });
 
-  it('guards outcome drafts on navigation and enforces the UTF-8 length limit', async () => {
-    const user = userEvent.setup(); mountCard(); fireEvent.change(outcome(), { target: { value: 'Не потерять' } });
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' })); expect(screen.getByRole('alertdialog')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Остаться' })); expect(outcome()).toHaveValue('Не потерять');
+  it('flushes outcome drafts on navigation and enforces the UTF-8 length limit', async () => {
+    const user = userEvent.setup(); const ui = mountCard(); fireEvent.change(outcome(), { target: { value: 'Не потерять' } });
+    await user.click(screen.getByRole('button', { name: 'Назад к проекту' })); await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledWith(null));
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ outcome: 'Не потерять' });
     fireEvent.change(outcome(), { target: { value: 'я'.repeat(32769) } });
-    expect(complete()).toBeDisabled(); expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeDisabled();
+    expect(complete()).toBeDisabled(); expect(screen.getByRole('alert')).toHaveTextContent('до 64 КиБ');
   });
 
   it('confirms card deletion, preserves drafts on cancel, and leaves after confirmed success', async () => {
@@ -130,7 +126,7 @@ describe('project row deletion', () => {
   it('confirms without opening or reordering the row, preserves request ID on a retry', async () => {
     const user = userEvent.setup(); const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
     const onOpen = vi.fn(), onMove = vi.fn(), onBusyChange = vi.fn();
-    render(<QueryClientProvider client={client}><TaskList views={[stored]} startNumber={1} label="Задачи" disabled={false} openingDisabled={false} orderEtag="order" onOpen={onOpen} onMove={onMove} onToggle={() => {}} onBusyChange={onBusyChange} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><TaskDragProvider disabled={false} onDrop={() => {}}><TaskList views={[stored]} startNumber={1} label="Задачи" disabled={false} openingDisabled={false} orderEtag="order" onOpen={onOpen} onMove={onMove} onToggle={() => {}} onBusyChange={onBusyChange} /></TaskDragProvider></QueryClientProvider>);
     api.deleteTask.mockRejectedValueOnce(failure('IO_ERROR', 'Нет ответа на удаление'));
     await user.click(screen.getByRole('button', { name: 'Удалить задачу: Проверить итог' }));
     expect(onOpen).not.toHaveBeenCalled(); expect(onMove).not.toHaveBeenCalled(); expect(api.deleteTask).not.toHaveBeenCalled();

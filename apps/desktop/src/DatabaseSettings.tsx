@@ -9,6 +9,7 @@ import { DiscardDialog, InstructionsEditor } from './ProjectInstructions';
 import styles from './App.module.css';
 import { TaskDisplaySettings } from './TaskDisplaySettings';
 import { SyncSettings } from './SyncSettings';
+import { TooltipSettings } from './TooltipSettings';
 
 export type DatabaseSession = { database: DatabaseInfo; observed: DatabaseInfo | null; error: unknown; adopt: (database: DatabaseInfo) => Promise<void> };
 
@@ -130,6 +131,7 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
       <DatabaseSettings database={database} onChanged={onChanged} beforeSwitch={action => { if (dirty || syncDirty) setPending({ action: () => beforeSwitch(action) }); else beforeSwitch(action); }} onBusyChange={setDatabaseBusy} disabled={editorBusy || syncBusy} />
       <SyncSettings disabled={databaseBusy || editorBusy} onBusyChange={setSyncBusy} onDirtyChange={setSyncDirty} onDatabaseChanged={onChanged} beforeRestore={action => { if (dirty) setPending({ action: () => beforeSwitch(action) }); else beforeSwitch(action); }} />
       <TaskDisplaySettings disabled={busy} />
+      <TooltipSettings disabled={busy} />
       <InstructionsEditor disabled={databaseBusy || syncBusy} onDirtyChange={setDirty} onBusyChange={setEditorBusy} />
     </Dialog.Content></Dialog.Portal></Dialog.Root>
     <DiscardDialog open={Boolean(pending)} onStay={() => setPending(null)} onDiscard={() => { const action = pending?.action; setPending(null); setDirty(false); setSyncDirty(false); action?.(); }} />

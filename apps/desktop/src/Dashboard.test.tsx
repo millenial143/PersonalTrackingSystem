@@ -62,16 +62,13 @@ describe('P04 common task overview', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Сегодня' })).toBeVisible(); expect(api.getTask).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Личная подготовка' })).toBeVisible();
   });
-  it('preserves dirty card while navigating overviews and refreshes dashboard after saving', async () => {
+  it('saves dirty card before navigating overviews and refreshes the dashboard', async () => {
     const user = userEvent.setup(); mount(); await user.click(await screen.findByRole('button', { name: 'Работа проекта' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Мой черновик');
     await user.click(screen.getByRole('button', { name: 'Предстоящие' }));
-    const dialog = screen.getByRole('alertdialog'); await user.click(within(dialog).getByRole('button', { name: 'Остаться' }));
-    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Мой черновик');
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
-    await waitFor(() => expect(api.patchTask).toHaveBeenCalled());
-    expect(await screen.findByRole('heading', { level: 1, name: 'Сегодня' })).toBeVisible();
-    await screen.findByRole('button', { name: 'Работа проекта' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Предстоящие' })).toBeVisible();
+    expect(api.patchTask).toHaveBeenCalled();
+    expect(tasks[1].task.description).toBe('Мой черновик');
     expect(api.getDashboard.mock.calls.length).toBeGreaterThan(1);
   });
   it('shows archived and readonly tasks but disables both row and card writes', async () => {
@@ -83,7 +80,7 @@ describe('P04 common task overview', () => {
     expect(screen.getByRole('checkbox', { name: 'Завершить: Работа проекта' })).toBeDisabled(); expect(screen.getByRole('checkbox', { name: 'Завершить: Личная подготовка' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Работа проекта' }));
     expect(screen.getByRole('textbox', { name: 'Описание' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();
   });
   it('merges section pagination without duplicates and shows partial diagnostics', async () => {
     api.getDashboard.mockImplementation(async (query: DashboardQuery) => query.cursor ? dashboard([tasks[1]]) : { ...dashboard([tasks[0]]), next_cursor: 'page-two', partial: true, diagnostics: [{ code: 'IO_ERROR', message: 'Диск недоступен', path: '/tmp/offline' }] });
@@ -97,10 +94,10 @@ describe('P04 common task overview', () => {
     api.getDashboard.mockImplementation(async () => dashboard(tasks.filter(item => item.task.status === 'doing')));
     api.createTask.mockImplementation(async (owner: string, title: string) => { const created = task(title, owner); created.task.status = 'todo'; tasks.push(created); return structuredClone(created); });
     const user = userEvent.setup(); mount(); await screen.findByRole('button', { name: 'Работа проекта' });
-    await user.type(screen.getByRole('textbox', { name: 'Название задачи' }), 'Новая личная{Enter}');
-    await screen.findByRole('button', { name: 'Открыть добавленную задачу' }); expect(screen.queryByRole('button', { name: 'Новая личная' })).not.toBeInTheDocument(); expect(api.createTask).toHaveBeenCalledWith(personalId, 'Новая личная', expect.any(String));
-    await user.click(screen.getByRole('button', { name: 'Открыть добавленную задачу' }));
-    expect(screen.getByRole('heading', { name: 'Новая личная', level: 1 })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
+    const title = await screen.findByRole('textbox', { name: 'Название' });
+    expect(title).toHaveValue('Задача 1'); expect(title).toHaveFocus();
+    expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 1', expect.any(String));
     await user.click(screen.getByRole('button', { name: 'Назад: Сегодня' }));
     tasks[0].task.title = 'Изменено агентом';
     await screen.findByRole('button', { name: 'Изменено агентом' }, { timeout: 3500 });

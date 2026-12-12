@@ -6,8 +6,9 @@ import { Tracker, createQueryClient } from './App';
 import { ProjectTree } from './ProjectTree';
 import { ProjectDropButton } from './ProjectDropButton';
 import type { ProjectDropEvent, ProjectView, TaskView } from './bridge';
+import type { TaskPatch } from '../../../packages/contracts';
 
-const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), listenProjectDrop: vi.fn(), openProjectFolder: vi.fn(), getInstructionsStatus: vi.fn() }));
+const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), listenProjectDrop: vi.fn(), openProjectFolder: vi.fn(), getInstructionsStatus: vi.fn(), patchTask: vi.fn() }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), ...api, isDesktop: true }));
 let receive: (event: ProjectDropEvent) => void;
 const stop = vi.fn();
@@ -74,28 +75,39 @@ describe('Native folder drop target', () => {
     act(() => receive({ type: 'drop', x: 110, y: 120, paths: ['/tmp/project'] }));
     expect(drop).not.toHaveBeenCalled();
   });
-  it('connects immediately through the ordinary API, keeps quick drafts and retries the same failed operation', async () => {
+  it('saves the card before native connection, preserves its data and retries the same failed operation', async () => {
     const connected = project(id, 'Dropped project');
+    let view: TaskView = { task: { id: crypto.randomUUID(), project_id: personal, schema_version: 2, parent_task_id: null, title: 'Открытая задача', description: '', outcome: '', status: 'todo', priority: 'none', planned_on: null, due: null, tags: [], checklist: [], file_links: [], source: null, created_at: '2026-12-09T10:00:00Z', updated_at: '2026-12-09T10:00:00Z', completed_at: null, deleted_at: null, revision: 1, extensions: { custom: 9 } }, etag: 'etag', availability: 'available', committed: true, index_pending: false };
+    api.getTask.mockImplementation(async () => structuredClone(view));
+    api.listTasks.mockImplementation(async () => ({ tasks: [structuredClone(view)], diagnostics: [], next_cursor: null, order_etag: 'order' }));
+    api.patchTask.mockImplementation(async (_view: TaskView, patch: TaskPatch) => { view = { ...view, etag: 'saved', task: { ...view.task, ...patch } } as TaskView; return structuredClone(view); });
     api.connectProject.mockRejectedValueOnce({ code: 'IO_ERROR', message: 'Не получен ответ', field_errors: {}, retryable: true });
     api.connectProject.mockImplementationOnce(async () => { api.bootstrap.mockResolvedValue({ projects: [project(personal, 'Личное', ''), connected], personal_project_id: personal }); return connected; });
     render(<QueryClientProvider client={createQueryClient()}><Tracker /></QueryClientProvider>);
     await userEvent.click(await screen.findByRole('button', { name: 'Личное' }));
-    await userEvent.type(screen.getByRole('textbox', { name: 'Название задачи' }), 'Мой черновик');
+    await userEvent.click(await screen.findByRole('button', { name: 'Открытая задача' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Описание' }), 'Мой черновик');
     bounds();
     act(() => receive({ type: 'drop', x: 110, y: 120, paths: ['/tmp/Dropped project'] }));
     await screen.findByText('Не получен ответ');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ description: 'Мой черновик' });
+    expect(api.patchTask.mock.invocationCallOrder[0]).toBeLessThan(api.connectProject.mock.invocationCallOrder[0]);
+    expect(view.task.description).toBe('Мой черновик'); expect(view.task.extensions).toEqual({ custom: 9 });
     const requestId = api.connectProject.mock.calls[0][1];
     await waitFor(() => expect(screen.getByRole('button', { name: 'Подключить проект' })).toBeEnabled());
     act(() => receive({ type: 'drop', x: 110, y: 120, paths: ['/tmp/Dropped project'] }));
     await screen.findByRole('heading', { name: 'Dropped project' });
     expect(api.connectProject.mock.calls[1]).toEqual(['/tmp/Dropped project', requestId]);
     await userEvent.click(screen.getByRole('button', { name: 'Личное' }));
-    expect(screen.getByRole('textbox', { name: 'Название задачи' })).toHaveValue('Мой черновик');
+    await userEvent.click(await screen.findByRole('button', { name: 'Открытая задача' }));
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Мой черновик');
+    expect(api.patchTask).toHaveBeenCalledTimes(1);
   });
-  it('does not connect or discard a card draft until the navigation choice is made', async () => {
+  it('does not connect or discard a card draft if the required save fails', async () => {
     const view: TaskView = { task: { id: crypto.randomUUID(), project_id: personal, schema_version: 2, parent_task_id: null, title: 'Открытая задача', description: '', outcome: '', status: 'todo', priority: 'none', planned_on: null, due: null, tags: [], checklist: [], file_links: [], source: null, created_at: '2026-12-09T10:00:00Z', updated_at: '2026-12-09T10:00:00Z', completed_at: null, deleted_at: null, revision: 1, extensions: {} }, etag: 'etag', availability: 'available', committed: false, index_pending: false };
     api.getTask.mockResolvedValue(view);
+    api.patchTask.mockRejectedValue({ code: 'IO_ERROR', message: 'Не удалось сохранить черновик', field_errors: {}, retryable: true });
     api.listTasks.mockResolvedValue({ tasks: [view], diagnostics: [], next_cursor: null, order_etag: 'order' });
     render(<QueryClientProvider client={createQueryClient()}><Tracker /></QueryClientProvider>);
     await userEvent.click(await screen.findByRole('button', { name: 'Личное' }));
@@ -103,9 +115,9 @@ describe('Native folder drop target', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Описание' }), 'Не потерять этот текст');
     bounds();
     act(() => receive({ type: 'drop', x: 110, y: 120, paths: ['/tmp/new'] }));
-    await screen.findByRole('alertdialog');
+    await screen.findByText('Не удалось сохранить черновик');
     expect(api.connectProject).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'Остаться' }));
+    expect(view.task.description).toBe('');
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Не потерять этот текст');
     expect(api.connectProject).not.toHaveBeenCalled();
   });

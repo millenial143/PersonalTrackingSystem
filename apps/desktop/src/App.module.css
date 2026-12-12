@@ -44,7 +44,8 @@
 .empty h3 { font-size: 15px; font-weight: 500; margin: 0 0 7px; }
 .empty p { font-size: 13px; color: var(--muted); }
 .completed { margin-top: 25px; }
-.completedTrigger { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 0; border: 0; background: transparent; color: var(--muted); font-size: 13px; }
+.completedTrigger { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--text); font-size: 16px; font-weight: 600; text-align: left; cursor: pointer; }
+.completedTrigger:hover, .completedTrigger:focus-visible { background: var(--soft); border-color: var(--focus); }
 .chevronClosed { transform: rotate(-90deg); }
 .completedEmpty { font-size: 13px; color: var(--muted); padding: 12px 0; }
 .projectFooter { display: flex; align-items: center; gap: 7px; margin-top: 44px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
@@ -129,15 +130,14 @@
 .editableTitle:hover:not(:disabled) svg { color: var(--accent); }
 .inlineTitleEditor { display: block; width: 100%; min-height: 1.3em; padding: 0; border: 0; border-radius: 0; resize: none; overflow: hidden; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; overflow-wrap: anywhere; }
 .inlineTitleEditor:focus-visible { outline: none; box-shadow: 0 2px var(--accent); }
-.taskMetadata { flex: 0 1 265px; min-width: 0; margin-left: auto; padding-top: 22px; }
-.taskMetadata .userTaskCheckbox { margin-bottom: 18px; }
-.taskDeadline { width: 100%; }
+.taskMetadata { flex: 1 1 100%; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px 20px; margin: 0; padding: 0; }
+.taskMetadata .userTaskCheckbox { align-self: end; margin: 0 0 8px; }
+.taskDeadline { width: 100%; min-width: 0; }
 .taskDeadline .dateActions { gap: 8px; }
 .taskDeadline .dateActions input { min-width: 0; max-width: 100%; }
 @media (max-width: 1040px) {
-  .taskMetadata { flex-basis: 100%; padding-top: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
-  .taskMetadata .userTaskCheckbox { margin: 0; }
-  .taskDeadline { width: auto; }
+  .taskMetadata { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
+  .taskMetadata .userTaskCheckbox { margin: 0 0 8px; }
 }
 .backButton { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; border: 0; padding: 5px 0; color: var(--muted); background: transparent; font-size: 13px; }
 .backButton:hover { color: var(--accent); }
@@ -155,6 +155,12 @@
 .dateActions input { width: auto; }
 .dateActions .agentHint { width: 100%; margin-bottom: 0; }
 .dateActions .textButton { padding: 0; }
+.dateClearButton { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); }
+.dateClearButton:hover:not(:disabled) { background: var(--soft); }
+.dateClearPopulated { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); color: var(--danger); }
+.taskPage .descriptionLabel { font-size: 16px; font-weight: 600; }
+.completionToast { position: fixed; z-index: 120; right: 24px; bottom: 24px; max-width: min(420px, calc(100vw - 32px)); padding: 12px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--text); box-shadow: 0 8px 30px #0003; font-size: 13px; }
+.conflictBanner { position: sticky; top: 0; z-index: 40; padding: 12px 14px; border: 1px solid var(--danger); border-radius: 8px; background: var(--surface); box-shadow: 0 5px 18px #0002; }
 .subtasks { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 20px; }
 .subtasks h3 { font-size: 16px; }
 .childRow { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -191,6 +197,7 @@
 .dashboardMeta span { overflow-wrap: anywhere; }
 
 .settingsDialog { width: min(760px, calc(100vw - 48px)); max-height: calc(100vh - 48px); overflow-y: auto; }
+.settingsDialog input[type="number"] { width: 130px; border: 1px solid var(--line); background: var(--background); color: var(--text); padding: 8px 10px; border-radius: 7px; font-size: 13px; }
 .settingsSection { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 20px; }
 .settingsSection h3, .instructionsEditor h3 { margin-bottom: 12px; font-size: 16px; }
 .databasePath { display: block; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; margin: 8px 0; }
