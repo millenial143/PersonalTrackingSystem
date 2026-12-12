@@ -195,7 +195,7 @@ class Harness:
             raise RuntimeError("Unexpected task pagination in isolated fixture")
         return [view.get("task", view) for view in result["tasks"]]
 
-    def wait_recording(self, recording_id: str) -> dict:
+    def wait_recording(self, recording_id: str, expected: str = "ready") -> dict:
         deadline = time.monotonic() + self.args.timeout
         previous = None
         while time.monotonic() < deadline:
@@ -204,7 +204,7 @@ class Harness:
             if state != previous:
                 print(f"Recording {recording_id}: {state}", flush=True)
                 previous = state
-            if state == "ready":
+            if state == expected:
                 return record
             if state == "failed":
                 raise RuntimeError(f"Processing failed: {(record.get('error') or {}).get('code', 'UNKNOWN')}")
@@ -217,15 +217,15 @@ class Harness:
         if not mobile.get("passed") or mobile.get("recordings", {}).get("project_id") != self.state["project_id"]:
             raise RuntimeError("Android E2E report is missing or belongs to another test project")
         task_record = self.wait_recording(mobile["recordings"]["task_recording_id"])
-        diary_record = self.wait_recording(mobile["recordings"]["diary_recording_id"])
+        diary_record = self.wait_recording(mobile["recordings"]["diary_recording_id"], "transcribed")
         if not task_record.get("transcript") or not diary_record.get("transcript"):
             raise RuntimeError("Synthetic speech produced an empty transcript")
         self.cli("database")
         tasks = self.tasks()
         matches = [task for task in tasks if task["id"] == task_record["task_id"]]
         assert len(matches) == 1, "Audio recording must create exactly one desktop task"
-        assert matches[0]["description"] == task_record["transcript"], "Desktop description must preserve exact ASR text"
-        assert matches[0]["title"] == task_record["result_text"].strip()[:300].strip()
+        assert matches[0]["description"] == task_record["result_description"], "Desktop description must match the validated processor output"
+        assert matches[0]["title"] == task_record["result_title"]
         assert sum(task.get("extensions", {}).get("pts.voice_recording_id", task.get("extensions", {}).get("ltt.voice_recording_id")) == task_record["id"] for task in tasks) == 1
         assert len(tasks) == 2, "Fixture must contain only the original task and one voice task"
         assert matches[0].get("due") is None
@@ -235,50 +235,22 @@ class Harness:
         self.verify_diary(diary_record)
         tls = self.verify_tls()
         report = {"passed": True, "server_id": self.state["server_id"], "database_id": self.state["database_id"], "project_id": self.state["project_id"], "task_id": task_record["task_id"], "task_count_for_recording": 1,
-                  "transcript_sha256": hashlib.sha256(task_record["transcript"].encode()).hexdigest(), "diary_bidirectional_edit_rename_conflict_confirmed_delete": True, "tls": tls,
+                  "transcript_sha256": hashlib.sha256(task_record["transcript"].encode()).hexdigest(), "diary_transcript_retained_without_processing": True, "tls": tls,
                   "desktop_path": "real owner sync coordinator (headless), not visual UI acceptance", "android_report": str(Path(self.args.mobile_report).resolve())}
         write_private(self.root / "result.json", json.dumps(report, indent=2) + "\n")
         print(json.dumps(report, indent=2), flush=True)
 
     def verify_diary(self, recording: dict) -> None:
+        # Diary chains are pending: ASR must finish and retain the transcript,
+        # without publishing invented Markdown or marking a diary recording ready.
+        assert recording["state"] == "transcribed"
+        assert recording.get("result_text") is None
         self.cli("diary")
-        files = [file for file in self.http_json("GET", "/v1/diary/files")["files"] if file["recording_id"] == recording["id"] and not file["deleted"]]
-        assert {file["kind"] for file in files} == {"transcript", "processed"}
-        transcript = next(file for file in files if file["kind"] == "transcript")
-        processed = next(file for file in files if file["kind"] == "processed")
-        assert recording["transcript"] in (self.diary / transcript["name"]).read_text()
-        file_id = processed["id"]
-        local = self.diary / processed["name"]
-        assert recording["result_text"] in local.read_text()
-        marker = self.state["run_id"]
-        local.write_text(local.read_text() + f"\n\nLocal edit {marker}\n")
-        self.cli("diary")
-        current = self.http_json("GET", f"/v1/diary/files/{file_id}")
-        assert f"Local edit {marker}" in current["text"]
-        renamed = self.diary / ("renamed-" + file_id + ".md")
-        local.rename(renamed)
-        self.cli("diary")
-        current = self.http_json("GET", f"/v1/diary/files/{file_id}")
-        assert current["file"]["name"] == renamed.name
-        renamed.write_text(renamed.read_text() + f"\nLocal conflict {marker}\n")
-        remote_text = current["text"] + f"\nServer conflict {marker}\n"
-        self.http_json("PUT", f"/v1/diary/files/{file_id}", {"request_id": identifier(), "base_revision": current["file"]["revision"], "name": current["file"]["name"], "text": remote_text, "deleted": False})
-        self.cli("diary")
-        conflicts = self.cli("conflicts")["files"]
-        assert any(conflict.get("id") == file_id for conflict in conflicts), "Concurrent file edits must surface a conflict"
-        assert f"Local conflict {marker}" in renamed.read_text()
-        assert f"Server conflict {marker}" in self.http_json("GET", f"/v1/diary/files/{file_id}")["text"]
-        assert any(f"Server conflict {marker}" in path.read_text() for path in self.diary.glob("*.md") if path != renamed), "Server conflict copy must be preserved locally"
-        self.cli("diary.resolve", {"id": file_id, "choice": "local"})
-        assert f"Local conflict {marker}" in self.http_json("GET", f"/v1/diary/files/{file_id}")["text"]
-        renamed.unlink()
-        preview = self.cli("diary")
-        assert any(item["id"] == file_id for item in preview["deletions"]), "Deletion requires explicit confirmation"
-        assert self.http_json("GET", f"/v1/diary/files/{file_id}")["file"]["deleted"] is False
-        self.cli("diary", {"confirm_deletions": [file_id]})
-        assert self.http_json("GET", f"/v1/diary/files/{file_id}")["file"]["deleted"] is True
-        assert self.http_json("GET", f"/v1/diary/files/{transcript['id']}")["file"]["deleted"] is False
-        assert self.http_json("GET", f"/v1/recordings/{recording['id']}")["recording"]["transcript"] == recording["transcript"]
+        files = [file for file in self.http_json("GET", "/v1/diary/files")["files"] if file["recording_id"] == recording["id"]]
+        assert files == [], "Unsupported diary processing must not publish files"
+        current = self.http_json("GET", f"/v1/recordings/{recording['id']}")["recording"]
+        assert current["transcript"] == recording["transcript"]
+        assert current["state"] == "transcribed"
 
     def verify_tls(self) -> str:
         if not self.endpoint.startswith("https://"):

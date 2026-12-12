@@ -241,7 +241,9 @@ def generate(args: argparse.Namespace) -> None:
         args.project = deployed or "pts-sync"
         if deployed:
             print(f"Сохранено имя существующего Compose-проекта: {deployed} (его тома данных)")
-    args.llm_protocol = getattr(args, "llm_protocol", None) or "legacy_v1"
+    args.llm_protocol = getattr(args, "llm_protocol", None) or "processor"
+    if args.llm_protocol != "processor":
+        raise ValueError("Прямые LLM-протоколы удалены. Используйте processor: --llm-url задаёт LLM gateway, новый runtime.env подключает внутренний processor. Сохраните прежнее имя Compose-проекта и том данных.")
     args.llm_timeout_seconds = getattr(args, "llm_timeout_seconds", 1800)
     args.gpu_mode = getattr(args, "gpu_mode", "dedicated")
     def field(name, label, validate, prompt=False):
@@ -269,11 +271,9 @@ def generate(args: argparse.Namespace) -> None:
         return value
     field("project", "Имя Compose-проекта", project_name)
     field("asr_url", "Whisper URL, пусто — без распознавания", lambda value: origin(value, args.allow_processing_http) if value.strip() else "", True)
-    field("llm_url", "LLM URL, пусто — без обработки текста", lambda value: origin(value, args.allow_processing_http) if value.strip() else "", True)
-    field("llm_protocol", "Протокол LLM: processor (рекомендуется), v2 (старый прямой API) или legacy_v1", lambda value: choice(value, ("legacy_v1", "v2", "processor")), bool(args.llm_url))
-    use_processor = args.llm_protocol == "processor"
+    field("llm_url", "LLM gateway URL, пусто — без обработки текста", lambda value: gateway_origin(value, args.allow_processing_http) if value.strip() else "", True)
+    use_processor = bool(args.llm_url)
     if use_processor:
-        field("llm_url", "URL LLM gateway (HTTPS без пути)", lambda value: gateway_origin(value, args.allow_processing_http))
         if not (directory / "processor" / "Dockerfile").is_file():
             raise ValueError("Для processor скопируйте всю папку sync-server, включая processor/Dockerfile")
         internal_key = processor_key(directory)
@@ -355,15 +355,13 @@ def generate(args: argparse.Namespace) -> None:
             return
     # format:raw preserves $, # and quotes in tokens. Nothing is interpolated.
     values = {"PTS_ASR_URL": args.asr_url, "PTS_ASR_KEY": asr_key,
-              "PTS_LLM_URL": args.llm_url, "PTS_LLM_KEY": llm_key,
-              "PTS_LLM_PROTOCOL": args.llm_protocol, "PTS_LLM_TIMEOUT_SECONDS": args.llm_timeout_seconds,
+              "PTS_PROCESSOR_URL": "", "PTS_PROCESSOR_KEY": "",
+              "PTS_LLM_TIMEOUT_SECONDS": args.llm_timeout_seconds,
               "PTS_GPU_MODE": args.gpu_mode,
               "PTS_PROCESSING_ALLOW_HTTP": str(args.allow_processing_http).lower(),
-              "PTS_ASR_CA_FILE": "/config/asr-ca.pem" if "asr" in certificates else "",
-              "PTS_LLM_CA_FILE": "/config/llm-ca.pem" if "llm" in certificates else ""}
+              "PTS_ASR_CA_FILE": "/config/asr-ca.pem" if "asr" in certificates else ""}
     if use_processor:
-        values.update({"PTS_PROCESSOR_URL": "http://processor:8000", "PTS_PROCESSOR_KEY": internal_key,
-                       "PTS_LLM_URL": "", "PTS_LLM_KEY": "", "PTS_LLM_CA_FILE": ""})
+        values.update({"PTS_PROCESSOR_URL": "http://processor:8000", "PTS_PROCESSOR_KEY": internal_key})
     env = "".join(f"{key}={value}\n" for key, value in values.items()).encode()
     sync = {"image": "pts-sync-server:local", "build": {"context": ".", "dockerfile": "Dockerfile"},
             "env_file": [{"path": "runtime.env", "format": "raw"}],
@@ -423,7 +421,7 @@ def generate(args: argparse.Namespace) -> None:
     if args.tls == "internal":
         print("Внутренний CA: экспортируйте публичный root.crt и добавьте его в настройки клиентов (см. README.md)")
     if args.asr_url and args.llm_url:
-        print("Обработка подключена; контейнеры Whisper/LLM на этой машине не запускаются")
+        print("Обработка подключена через внутренний processor; Whisper и LLM gateway остаются удалёнными")
     elif args.asr_url:
         print("Предупреждение: LLM не подключена. Whisper сохраняет расшифровки; готовые задачи и файлы дневника ждут подключения LLM. Синхронизация работает.")
     elif args.llm_url:
@@ -443,8 +441,8 @@ def main() -> None:
     parser.add_argument("--project", default=None, help="Стабильное имя Compose-проекта/томов")
     parser.add_argument("--tls", choices=("internal", "public"), default="internal")
     parser.add_argument("--asr-url", default="", help="Базовый HTTPS URL Whisper, без /v1/transcribe")
-    parser.add_argument("--llm-url", default="", help="Базовый HTTPS URL LLM, без /v1/process")
-    parser.add_argument("--llm-protocol", choices=("legacy_v1", "v2", "processor"), default="legacy_v1", help="processor: внутренние цепочки + новый LLM gateway; v2/legacy_v1: прежние API")
+    parser.add_argument("--llm-url", default="", help="HTTPS origin LLM gateway без пути; используется внутренним processor")
+    parser.add_argument("--llm-protocol", choices=("processor",), default="processor", help="Совместимый аргумент; поддерживается только processor")
     parser.add_argument("--llm-timeout-seconds", type=int, default=1800)
     parser.add_argument("--gpu-mode", choices=("shared", "dedicated"), default="dedicated", help="shared: конечный пакет ASR, затем конечный пакет LLM")
     parser.add_argument("--allow-processing-http", action="store_true", help="Разрешить HTTP обработки в доверенной сети")

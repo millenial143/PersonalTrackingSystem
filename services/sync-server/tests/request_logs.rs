@@ -42,6 +42,9 @@ impl Harness {
         let state = State::open(root.clone(), None).unwrap();
         let (_, key) =
             store::issue_key(&state.lock().unwrap(), "isolated log test", "mobile").unwrap();
+        let project_id = Uuid::from_u128(42).to_string();
+        let project = json!({"schema_version":1,"id":project_id,"name":"fixture","created_at":pts_sync_server::now(),"updated_at":pts_sync_server::now(),"archived_at":null,"deleted_at":null,"revision":1});
+        store::put(&state.lock().unwrap(), "project", &project_id, &project).unwrap();
         drop(state);
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -67,8 +70,8 @@ impl Harness {
         }
         if let Some(url) = llm {
             command
-                .env("PTS_LLM_URL", url)
-                .env("PTS_LLM_KEY", "PRIVATE_RECORDING_PAYLOAD_LLM_KEY");
+                .env("PTS_PROCESSOR_URL", url)
+                .env("PTS_PROCESSOR_KEY", "PRIVATE_RECORDING_PAYLOAD_LLM_KEY");
         }
         let mut harness = Self {
             _directory: directory,
@@ -106,7 +109,10 @@ impl Harness {
         let id = Uuid::new_v4();
         let response = self
             .client
-            .put(format!("{}/v1/recordings/{id}?kind=diary", self.base))
+            .put(format!(
+                "{}/v1/recordings/{id}?kind=task&project_id=00000000-0000-0000-0000-00000000002a",
+                self.base
+            ))
             .bearer_auth(&self.key)
             .header("Content-Type", "audio/mpeg")
             .header("X-Audio-SHA256", hash(PRIVATE.as_bytes()))
@@ -310,8 +316,8 @@ async fn stub(reply: Reply) -> (String, tokio::task::JoinHandle<()>) {
             }),
         )
         .route(
-            &format!("{PREFIX}/v1/process"),
-            post(|| async { Json(json!({"text":"PRIVATE_RECORDING_PAYLOAD_PROCESSED"})) }),
+            &format!("{PREFIX}/v2/process"),
+            post(|| async { Json(json!({"mode":"task","title":"PRIVATE_RECORDING_PAYLOAD_TITLE","description":"PRIVATE_RECORDING_PAYLOAD_PROCESSED","model":"fixture","prompt_version":"test","mock":false})) }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}{PREFIX}", listener.local_addr().unwrap());
@@ -330,7 +336,7 @@ async fn request_logs_pair_successful_whisper_and_llm_requests_without_payloads(
     assert_eq!(finished.len(), 2);
     for (stage, service, route) in [
         ("asr", "whisper", "/v1/transcribe"),
-        ("llm", "llm", "/v1/process"),
+        ("llm", "processor", "/v2/process"),
     ] {
         let event = finished.iter().find(|e| e["stage"] == stage).unwrap();
         assert_eq!(event["service"], service);

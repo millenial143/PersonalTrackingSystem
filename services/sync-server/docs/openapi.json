@@ -3,7 +3,7 @@
   "info": {
     "title": "Personal Tracking System Sync API",
     "version": "1.0.0",
-    "description": "Standalone synchronization service. Device keys are issued/revoked only by the local container CLI; there is no public admin API. All external traffic uses HTTPS. Every data operation requires a revocable Bearer device key. /health, /docs and /openapi.json are public technical information. The server stores data and its durable queue; remote Whisper and LLM are optional, separate services. Revisions/CAS and stable recording IDs avoid overwriting concurrent edits or duplicating tasks. Integer revisions are positive signed 64-bit values (base_revision may be zero). Dates are RFC3339 timestamps; created recordings retain the exact supplied timestamp representation for repeat matching. Limits are byte limits for UTF-8.\n\nPTS naming: existing ltt_ device keys remain valid; existing Markdown may use ltt_file_id instead of pts_file_id. IDs and /v1 routes are unchanged."
+    "description": "Standalone synchronization service. Device keys are issued/revoked only by the local container CLI; there is no public admin API. All external traffic uses HTTPS. Every data operation requires a revocable Bearer device key. /health, /docs and /openapi.json are public technical information. The server stores data and its durable queue; remote Whisper and the internal task processor are optional services. Direct legacy LLM adapters require explicit configuration migration; the processor alone owns business prompts and calls a universal model gateway. Revisions/CAS and stable recording IDs avoid overwriting concurrent edits or duplicating tasks. Integer revisions are positive signed 64-bit values (base_revision may be zero). Dates are RFC3339 timestamps; created recordings retain the exact supplied timestamp representation for repeat matching. Limits are byte limits for UTF-8.\n\nPTS naming: existing ltt_ device keys remain valid; existing Markdown may use ltt_file_id instead of pts_file_id. IDs and /v1 routes are unchanged."
   },
   "servers": [
     {
@@ -727,7 +727,7 @@
           "Diary"
         ],
         "summary": "List managed diary files",
-        "description": "Includes tombstones. A ready diary recording produces transcript and processed documents with stable file IDs.\n\nRole: desktop only.",
+        "description": "Includes tombstones and historical transcript/processed documents with stable IDs. New diary recordings retain their transcript without model processing or Markdown publication until a diary chain is implemented.\n\nRole: desktop only.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -1909,22 +1909,22 @@
           "result_title": {
             "type": "string",
             "nullable": true,
-            "description": "Structured v2 LLM result; null for legacy recordings and before successful processing."
+            "description": "Validated processor task result; null for historical recordings and before successful processing."
           },
           "result_description": {
             "type": "string",
             "nullable": true,
-            "description": "Structured v2 LLM result; null for legacy recordings and before successful processing."
+            "description": "Validated processor task result; null for historical recordings and before successful processing."
           },
           "result_model": {
             "type": "string",
             "nullable": true,
-            "description": "Structured v2 LLM result; null for legacy recordings and before successful processing."
+            "description": "Validated processor task result; null for historical recordings and before successful processing."
           },
           "result_prompt_version": {
             "type": "string",
             "nullable": true,
-            "description": "Structured v2 LLM result; null for legacy recordings and before successful processing."
+            "description": "Validated processor task result; null for historical recordings and before successful processing."
           }
         },
         "required": [

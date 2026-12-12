@@ -8,6 +8,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from uuid import uuid4
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -34,21 +35,24 @@ def request(base, path, payload=None, headers=None):
 def check(base, token, *, live=False):
     headers = {"Authorization": "Bearer " + token}
     assert request(base, "/health")[1]["mock"] is True
-    diary = {"mode": "diary", "text": "  Запись   дня.\n\nПродолжение. "}
-    status, body = request(base, "/v1/process", diary, headers)
-    assert status == 200 and body == {"mode": "diary", "text": "# Дневник (мок)\n\nЗапись дня.\n\nПродолжение.", "model": "mock", "mock": True}
-    assert request(base, "/v1/process", {"mode": "task_title", "text": "Купить  молоко"}, headers)[1]["text"] == "[МОК] Купить молоко"
-    assert request(base, "/v1/process", diary)[0] == 401
-    status, body = request(base, "/v1/process", diary, {**headers, "X-Mock-Status": "503"})
+    data = {"request_id": str(uuid4()), "messages": [{"role": "system", "content": "Synthetic prompt."}, {"role": "user", "content": "  Synthetic content.\nKeep spaces. "}], "response_format": {"type": "string"}, "options": {"temperature": 0.0}}
+    status, body = request(base, "/v1/generate", data, headers)
+    expected = os.environ.get("PTS_MOCK_CONTENT", "") if live else ""
+    expected = expected or data["messages"][-1]["content"]
+    assert status == 200 and body == {"request_id": data["request_id"], "content": expected, "model": "mock", "done_reason": "stop", "mock": True}
+    assert request(base, "/v1/generate", data, headers)[1] == body
+    assert request(base, "/v1/process", {"mode": "diary", "text": "sample"}, headers)[0] == 404
+    assert request(base, "/v1/generate", data)[0] == 401
+    status, body = request(base, "/v1/generate", data, {**headers, "X-Mock-Status": "503"})
     assert status == 503 and body["error"]["retryable"] is True
-    assert request(base, "/v1/process", diary, headers)[0] == 200
+    assert request(base, "/v1/generate", data, headers)[0] == 200
     before = time.monotonic()
-    assert request(base, "/v1/process", diary, {**headers, "X-Mock-Delay-Ms": "30"})[0] == 200
+    assert request(base, "/v1/generate", data, {**headers, "X-Mock-Delay-Ms": "30"})[0] == 200
     assert time.monotonic() - before >= 0.025
-    assert request(base, "/v1/process", {"mode": "diary", "text": " "}, headers)[0] == 422
-    assert request(base, "/v1/process", {"mode": "diary", "text": "x" * (128 * 1024)}, headers)[0] == 413
+    assert request(base, "/v1/generate", {**data, "messages": []}, headers)[0] == 422
+    assert request(base, "/v1/generate", {**data, "messages": [{"role": "user", "content": "x" * (512 * 1024)}]}, headers)[0] == 413
     target = "running localhost service" if live else "isolated process"
-    print(f"Mock LLM HTTP smoke: 9 checks passed ({target}, synthetic text).")
+    print(f"Mock gateway HTTP smoke: 10 checks passed ({target}, synthetic content).")
 
 
 def main():
@@ -67,7 +71,7 @@ def main():
         process = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app:app", "--fd", str(sock.fileno()), "--no-access-log", "--log-level", "warning"],
             cwd=Path(__file__).resolve().parent, pass_fds=(sock.fileno(),),
-            env={**os.environ, "MOCK_LLM_TOKEN": token},
+            env={**os.environ, "MOCK_LLM_TOKEN": token, "MOCK_LLM_CONTENT": ""},
         )
         try:
             deadline = time.monotonic() + 15
