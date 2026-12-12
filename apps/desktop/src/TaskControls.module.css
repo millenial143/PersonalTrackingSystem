@@ -3,6 +3,6 @@
 .deleteButton { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; border: 1px solid currentColor; border-radius: .6rem; padding: .55rem .8rem; color: var(--danger, #b83e49); background: transparent; cursor: pointer; }
 .deleteButton:hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
 .deleteButton:disabled { opacity: .45; cursor: not-allowed; }
-.rowDelete { margin-left: auto; flex: 0 0 auto; padding: .4rem; border-color: transparent; }
+.rowDelete { margin-left: 0; flex: 0 0 auto; padding: .4rem; border-color: transparent; }
 .outcomeHint { margin: 0; font-size: .85rem; opacity: .75; }
 @media (max-width: 600px) { .saveActions { flex: 1 1 100%; } }

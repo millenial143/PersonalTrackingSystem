@@ -7,7 +7,7 @@ import type { TaskView } from './bridge';
 import { completedNewestFirst, projectTaskPositions } from './TaskList';
 import { readTaskPageSize, saveTaskPageSize, TaskDisplaySettings, TASK_PAGE_SIZE_KEY, TASK_PAGE_SIZES_KEY } from './TaskDisplaySettings';
 
-const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn() }));
+const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), reorderTask: vi.fn() }));
 vi.mock('./bridge', async importOriginal => ({ ...await importOriginal<typeof import('./bridge')>(), ...api, isDesktop: true }));
 const id = '79b85c73-2137-4550-9da2-e1b3e87d56fc';
 const stamp = '2026-12-09T10:00:00Z';
@@ -82,7 +82,10 @@ describe('Task display limits', () => {
     const list = await screen.findByRole('list', { name: 'Завершённые задачи' });
     expect(within(list).getAllByRole('listitem').map(row => row.getAttribute('data-task-id'))).toEqual([recent.task.id, middle.task.id]);
     expect(within(list).getByLabelText('Номер задачи: 4')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Переместить задачу: Свежая' })).toBeDisabled();
+    const completedTitle = screen.getByRole('button', { name: 'Свежая' });
+    expect(completedTitle).not.toHaveAttribute('aria-keyshortcuts');
+    fireEvent.keyDown(completedTitle, { altKey: true, key: 'ArrowUp' });
+    expect(api.reorderTask).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Загрузить следующие завершённые задачи' }));
     expect(within(list).getAllByRole('listitem')).toHaveLength(3);
     expect(projectTaskPositions([...roots, old, middle, recent]).get(recent.task.id)).toBe(4);

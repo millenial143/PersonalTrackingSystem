@@ -62,6 +62,8 @@ describe('P02 task interface', () => {
   it('creates a saved task by button, opens its card and selects the generated title', async () => {
     const user = userEvent.setup(); mount(); await ready();
     expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
+    const headingHeader = screen.getByRole('heading', { name: 'Личное', level: 1 }).closest('header')!;
+    expect(within(headingHeader).getAllByRole('button', { name: 'Добавить задачу' })).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
     const input = await screen.findByRole('textbox', { name: 'Название' });
     expect(input).toHaveValue('Задача 1'); expect(input).toHaveFocus();
@@ -542,7 +544,7 @@ describe('Task page and user responsibility', () => {
     expect(api.patchTask.mock.calls[0][1]).toEqual({ extensions: { custom: { keep: 7 }, 'pts.requires_user': true } });
     expect(taskViews[0].task.status).toBe('todo');
     const taskLink = await screen.findByRole('button', { name: 'Отнести документы Для пользователя' });
-    expect(within(taskLink).getByText('Для пользователя')).toBeVisible();
+    expect(within(taskLink).getByRole('img', { name: 'Для пользователя' })).toBeVisible();
     await user.click(taskLink);
     expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' })).toBeChecked();
     await user.click(screen.getByRole('checkbox', { name: 'Задача для пользователя' }));
@@ -558,7 +560,7 @@ describe('Task page and user responsibility', () => {
     await user.click(screen.getByRole('button', { name: 'Завершённые (1)' }));
     await user.click(await screen.findByRole('button', { name: 'Родитель с пометкой Для пользователя' }));
     const childLink = screen.getByRole('button', { name: 'Ребёнок с пометкой Для пользователя' });
-    expect(within(childLink).getByText('Для пользователя')).toBeVisible();
+    expect(within(childLink).getByRole('img', { name: 'Для пользователя' })).toBeVisible();
     await user.click(childLink);
     expect(screen.getByRole('button', { name: 'К родительской задаче: Родитель с пометкой Для пользователя' })).toBeVisible();
     projectViews[0].availability = 'read_only';
@@ -600,7 +602,7 @@ describe('Project task order and row interaction', () => {
     const dataTransfer = transfer();
     const targetRow = row(target);
     vi.spyOn(targetRow, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 40 } as DOMRect);
-    fireEvent.dragStart(screen.getByRole('button', { name: `Переместить задачу: ${source}` }), { dataTransfer });
+    fireEvent.dragStart(row(source), { dataTransfer });
     for (const type of ['dragover', 'drop']) {
       const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: placement === 'before' ? 0 : 35 });
       Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
@@ -653,11 +655,12 @@ describe('Project task order and row interaction', () => {
   it('supports keyboard movement and continues numbering in completed tasks', async () => {
     const first = task('Первая'), second = task('Вторая'), done = task('Готово'); done.task.status = 'done'; taskViews = [first, second, done];
     const user = userEvent.setup(); mount(); await ready();
-    const handle = screen.getByRole('button', { name: 'Переместить задачу: Первая' });
+    const handle = screen.getByRole('button', { name: 'Первая' });
     handle.focus(); await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
     await waitFor(() => expect(api.reorderTask).toHaveBeenCalledTimes(1));
     expect(api.reorderTask.mock.calls[0][0]).toMatchObject({ task_id: first.task.id, target_task_id: second.task.id, placement: 'after' });
     await waitFor(() => expect(within(row('Вторая')).getByLabelText('Номер задачи: 1')).toBeVisible());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Первая' })).toHaveFocus());
     await user.click(screen.getByRole('button', { name: 'Завершённые (1)' }));
     expect(within(row('Готово')).getByLabelText('Номер задачи: 3')).toBeVisible();
   });
@@ -665,14 +668,14 @@ describe('Project task order and row interaction', () => {
     const done = task('Готово'); done.task.status = 'done'; taskViews = [task('Первая'), task('Вторая'), done];
     const user = userEvent.setup(); mount(); await ready();
     const dataTransfer = transfer();
-    fireEvent.dragStart(screen.getByRole('button', { name: 'Переместить задачу: Вторая' }), { dataTransfer });
+    fireEvent.dragStart(row('Вторая'), { dataTransfer });
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.drop(row('Первая'), { dataTransfer });
     expect(api.reorderTask).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Завершённые (1)' }));
-    fireEvent.dragStart(screen.getByRole('button', { name: 'Переместить задачу: Вторая' }), { dataTransfer });
+    fireEvent.dragStart(row('Вторая'), { dataTransfer });
     fireEvent.drop(row('Готово'), { dataTransfer });
-    fireEvent.dragEnd(screen.getByRole('button', { name: 'Переместить задачу: Вторая' }));
+    fireEvent.dragEnd(row('Вторая'));
     expect(api.reorderTask).not.toHaveBeenCalled();
     expect(api.updateTask).not.toHaveBeenCalled();
   });
@@ -694,7 +697,7 @@ describe('Project task order and row interaction', () => {
     const props = { views: [first, second], startNumber: 1, label: 'Задачи', disabled: false, openingDisabled: false, onToggle: vi.fn(), onOpen: vi.fn(), onMove };
     const rendered = render(<TaskDragProvider disabled={false} onDrop={(source, _category, target, placement) => target && placement && onMove(source.view, target, placement, source.orderEtag)}><TaskList {...props} orderEtag="order-old" /></TaskDragProvider>);
     const dataTransfer = transfer();
-    fireEvent.dragStart(screen.getByRole('button', { name: 'Переместить задачу: Вторая' }), { dataTransfer });
+    fireEvent.dragStart(row('Вторая'), { dataTransfer });
     rendered.rerender(<TaskDragProvider disabled={false} onDrop={(source, _category, target, placement) => target && placement && onMove(source.view, target, placement, source.orderEtag)}><TaskList {...props} orderEtag="order-new" /></TaskDragProvider>);
     const target = row('Первая');
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 40 } as DOMRect);
@@ -703,12 +706,16 @@ describe('Project task order and row interaction', () => {
     fireEvent(target, event);
     expect(onMove).toHaveBeenCalledWith(second, first, 'before', 'order-old');
     rendered.rerender(<TaskDragProvider disabled={false} onDrop={() => {}}><TaskList {...props} orderEtag={null} /></TaskDragProvider>);
-    expect(screen.getByRole('button', { name: 'Переместить задачу: Первая' })).toBeDisabled();
+    expect(row('Первая')).toHaveAttribute('draggable', 'false');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Первая' }), { altKey: true, key: 'ArrowDown' });
+    expect(onMove).toHaveBeenCalledTimes(1);
   });
   it('disables reordering in read-only projects while whole-row opening remains available', async () => {
     projectViews[0].availability = 'read_only'; taskViews = [task('Читать'), task('Ещё')];
     const user = userEvent.setup(); mount(); await user.click(await screen.findByRole('button', { name: 'Личное' })); await screen.findByRole('button', { name: 'Читать' });
-    expect(screen.getByRole('button', { name: 'Переместить задачу: Читать' })).toBeDisabled();
+    expect(row('Читать')).toHaveAttribute('draggable', 'false');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Читать' }), { altKey: true, key: 'ArrowDown' });
+    expect(api.reorderTask).not.toHaveBeenCalled();
     drop('Читать', 'Ещё');
     expect(api.reorderTask).not.toHaveBeenCalled();
     await user.click(row('Читать'));
@@ -823,5 +830,54 @@ describe('A76 navigation during autosave', () => {
     expect(await screen.findByRole('textbox', { name: 'Название' })).toHaveValue('Задача 1');
     expect(api.createTask).toHaveBeenCalledTimes(1);
     expect(taskViews.find(view => view.task.id === item.task.id)?.task.description).toBe('Сохраняется');
+  });
+});
+
+
+describe('A77 compact project task metadata', () => {
+  it('places actual dates after deletion and preserves full titles and an icon-only user marker', async () => {
+    const dated = task('Полное название задачи, которое должно оставаться доступным после визуального сокращения');
+    dated.task.planned_on = '2027-01-03'; dated.task.due = { kind: 'date', date: '2027-01-04' };
+    dated.task.extensions['pts.requires_user'] = true;
+    taskViews = [dated, task('Без дат')];
+    const user = userEvent.setup(); mount(); await ready();
+    const title = screen.getByRole('button', { name: `${dated.task.title} Для пользователя` });
+    expect(title).toHaveAttribute('title', dated.task.title);
+    expect(screen.queryByRole('button', { name: /Переместить задачу:/ })).not.toBeInTheDocument();
+    const badge = within(title).getByRole('img', { name: 'Для пользователя' });
+    expect(badge).toHaveAttribute('tabindex', '-1');
+    expect(badge.textContent).toBe('');
+    expect(title.querySelectorAll('[tabindex="0"]')).toHaveLength(0);
+    const row = title.closest('li')!;
+    const deletion = within(row).getByRole('button', { name: `Удалить задачу: ${dated.task.title}` });
+    const plan = within(row).getByLabelText('План: 2027-01-03');
+    const deadline = within(row).getByLabelText('Дедлайн: 2027-01-04');
+    expect(deletion.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(plan.parentElement).toBe(deadline.parentElement);
+    expect(plan.compareDocumentPosition(deadline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(plan).toHaveAttribute('datetime', '2027-01-03');
+    expect(deadline).toHaveAttribute('datetime', '2027-01-04');
+    expect(screen.getByRole('button', { name: 'Без дат' }).closest('li')!.querySelector('time')).toBeNull();
+    await user.hover(badge);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Для пользователя');
+  });
+  it('shows an exact deadline in its stored timezone and omits the missing plan', async () => {
+    const dated = task('Точный дедлайн');
+    dated.task.due = { kind: 'datetime', at: '2027-01-04T01:00:00Z', timezone: 'America/Los_Angeles' };
+    taskViews = [dated]; mount(); await ready();
+    const row = screen.getByRole('button', { name: 'Точный дедлайн' }).closest('li')!;
+    expect(within(row).getByLabelText('Дедлайн: 03.01.2027')).toHaveTextContent('03.01.2027');
+    expect(row.querySelectorAll('time')).toHaveLength(1);
+    expect(within(row).queryByLabelText(/^План:/)).not.toBeInTheDocument();
+  });
+  it('groups the card date controls before category and parent below the user checkbox', async () => {
+    taskViews = [task('Карточка')]; const user = userEvent.setup(); mount(); await ready();
+    await user.click(screen.getByRole('button', { name: 'Карточка' }));
+    const planGroup = screen.getByLabelText('Плановая дата (необязательно)').closest('[class*="taskDeadline"]')!.parentElement!;
+    const categoryGroup = screen.getByLabelText('Категория задачи').parentElement!.parentElement!;
+    expect(within(planGroup).getByLabelText('Дедлайн (необязательно)')).toBeVisible();
+    expect(within(categoryGroup).getByLabelText('Родительская задача')).toBeVisible();
+    expect(planGroup.compareDocumentPosition(categoryGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' }).compareDocumentPosition(planGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

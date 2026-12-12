@@ -147,7 +147,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       reorderAttempts.current.delete(JSON.stringify(request));
       setNotice('Порядок задач сохранён.');
       await queryClient.resetQueries({ queryKey: ['tasks', attempt.project_id], exact: true });
-      requestAnimationFrame(() => document.getElementById(`task-drag-${attempt.task_id}`)?.focus({ preventScroll: true }));
+      requestAnimationFrame(() => document.getElementById(`task-open-${attempt.task_id}`)?.focus({ preventScroll: true }));
     },
   });
   const changeCategory = useMutation({
@@ -341,8 +341,9 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
           if (!next) restoreProjectList(overview ? listContext : originalVisible ? openedTask.task.project_id : projectId, Boolean(overview) || originalVisible);
         }} /> : <>
       <header className={styles.header}>
-        <div><p className={styles.eyebrow}>{overview ? 'ОБЩИЙ ОБЗОР' : 'ПРОЕКТ'}</p><h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1></div>
+        <div className={styles.headerTitle}><p className={styles.eyebrow}>{overview ? 'ОБЩИЙ ОБЗОР' : 'ПРОЕКТ'}</p><h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1></div>
         <button id="refresh-tasks-button" type="button" className={styles.iconButton} aria-label="Обновить задачи" title="Обновить задачи" disabled={writing || projects.isFetching || tasks.isFetching} onClick={() => { changeStatus.reset(); changeOrder.reset(); void refresh(); }}><RefreshCw size={18} className={projects.isFetching || tasks.isFetching ? styles.spinning : ''} /></button>
+        {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={createNewTask}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : 'Добавить задачу'}</button></Tooltip>}
       </header>
       {!overview && selected && selected.project_id !== projects.data?.personal_project_id && <ProjectInstructions key={selected.project_id} projectId={selected.project_id} projectName={selected.name} disabled={writing} />}
       {projects.isPending && <p role="status" className={styles.loading}>Открываем локальные проекты…</p>}
@@ -350,7 +351,6 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       {!projects.isPending && !selected && <div className={styles.empty}><h3>Нет доступных проектов</h3><p>Подключите папку проекта или восстановите доступ к диску. Доступные проекты появятся автоматически.</p></div>}
       {(overview || selected) && <>
         {!overview && selected && selected.availability !== 'available' && <div className={styles.warning} role="status">{selected.availability === 'read_only' ? 'Папка проекта доступна только для чтения.' : 'Нет доступа к папке проекта. Проверьте подключение диска и обновите список.'}</div>}
-        {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={createNewTask}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : 'Добавить задачу'}</button></Tooltip>}
         {create.error && <ErrorMessage error={create.error} />}
         {changeCategory.error && <ErrorMessage error={changeCategory.error} retry={() => { changeCategory.reset(); void refresh(); }} />}
         {changeStatus.error && <ErrorMessage error={changeStatus.error} retry={() => { changeStatus.reset(); void refresh(); }} />}

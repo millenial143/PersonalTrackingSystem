@@ -94,6 +94,9 @@ describe('P04 common task overview', () => {
     api.getDashboard.mockImplementation(async () => dashboard(tasks.filter(item => item.task.status === 'doing')));
     api.createTask.mockImplementation(async (owner: string, title: string) => { const created = task(title, owner); created.task.status = 'todo'; tasks.push(created); return structuredClone(created); });
     const user = userEvent.setup(); mount(); await screen.findByRole('button', { name: 'Работа проекта' });
+    const header = screen.getByRole('heading', { name: 'Сегодня', level: 1 }).closest('header')!;
+    expect(screen.getAllByRole('button', { name: 'Добавить задачу' })).toHaveLength(1);
+    expect(within(header).getByRole('button', { name: 'Добавить задачу' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
     const title = await screen.findByRole('textbox', { name: 'Название' });
     expect(title).toHaveValue('Задача 1'); expect(title).toHaveFocus();

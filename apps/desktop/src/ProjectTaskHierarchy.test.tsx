@@ -46,7 +46,7 @@ describe('Project task hierarchy', () => {
     expect(screen.queryByRole('button', { name: 'Внук' })).not.toBeInTheDocument();
     expect(within(list).getByLabelText('Номер задачи: 1')).toBeVisible();
     expect(within(list).getByLabelText('Номер задачи: 2')).toBeVisible();
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Переместить задачу: Второй' }), { key: 'ArrowUp', altKey: true });
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Второй' }), { key: 'ArrowUp', altKey: true });
     await waitFor(() => expect(api.reorderTask).toHaveBeenCalledWith(expect.objectContaining({ task_id: second.task.id, target_task_id: parent.task.id, expected_order_etag: 'order', placement: 'before' })));
     await user.click(screen.getByRole('button', { name: 'Завершённые (1)' }));
     expect(within(screen.getByRole('list', { name: 'Завершённые задачи' })).getByLabelText('Номер задачи: 3')).toBeVisible();

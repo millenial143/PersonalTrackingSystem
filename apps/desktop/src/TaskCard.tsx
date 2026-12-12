@@ -158,32 +158,36 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
             </div>
             <div className={styles.taskMetadata}>
               <Tooltip content="Требует вашего участия: агент не сможет выполнить её самостоятельно."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={forUser} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setForUser(event.target.checked)} />Задача для пользователя</label></Tooltip>
-              <div className={styles.taskDeadline}>
-                <Tooltip content="Неактивные задачи и идеи хранятся отдельно и не попадают в Сегодня и Предстоящие."><label htmlFor="card-activity">Категория задачи</label></Tooltip>
-                <select id="card-activity" className={styles.agentInput} value={activity} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setActivity(event.target.value as TaskActivity)}>
-                  <option value="active">Активная</option><option value="inactive">Неактивная</option><option value="idea">Идея</option>
-                </select>
+              <div className={styles.taskMetadataRow}>
+                <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
+                  <label htmlFor="card-planned">Плановая дата (необязательно)</label>
+                  <div className={styles.dateActions}><input id="card-planned" type="date" className={styles.agentInput} value={plannedOn} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setPlannedOn(event.target.value)} /><button type="button" className={`${styles.dateClearButton} ${plannedOn ? styles.dateClearPopulated : ''}`} aria-label="Убрать плановую дату" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setPlannedOn('')}><X size={17} aria-hidden="true" /></button></div>
+                </div>
+                <div className={styles.taskDeadline}>
+                  <label htmlFor="card-due">Дедлайн (необязательно)</label>
+                  {preservedDatetime && draft.due?.kind === 'datetime' ? <div className={styles.dateActions}>
+                    <p className={styles.agentHint}>{new Date(draft.due.at).toLocaleString('ru-RU', { timeZone: draft.due.timezone })} · {draft.due.timezone}</p>
+                    <button type="button" className={styles.secondary} disabled={!writable || createChild.isPending || deleteBusy} onClick={() => { setDate(''); }}>Заменить на дату</button>
+                    <button type="button" className={`${styles.dateClearButton} ${styles.dateClearPopulated}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button>
+                  </div> : <div className={styles.dateActions}><input id="card-due" aria-label="Дедлайн (необязательно)" type="date" className={styles.agentInput} value={date} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setDate(event.target.value)} /><button type="button" className={`${styles.dateClearButton} ${date ? styles.dateClearPopulated : ''}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button></div>}
+                </div>
               </div>
-              <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
-                <label htmlFor="card-planned">Плановая дата (необязательно)</label>
-                <div className={styles.dateActions}><input id="card-planned" type="date" className={styles.agentInput} value={plannedOn} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setPlannedOn(event.target.value)} /><button type="button" className={`${styles.dateClearButton} ${plannedOn ? styles.dateClearPopulated : ''}`} aria-label="Убрать плановую дату" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setPlannedOn('')}><X size={17} aria-hidden="true" /></button></div>
-              </div>
-              <div className={styles.taskDeadline}>
-                <label htmlFor="card-due">Дедлайн (необязательно)</label>
-                {preservedDatetime && draft.due?.kind === 'datetime' ? <div className={styles.dateActions}>
-                  <p className={styles.agentHint}>{new Date(draft.due.at).toLocaleString('ru-RU', { timeZone: draft.due.timezone })} · {draft.due.timezone}</p>
-                  <button type="button" className={styles.secondary} disabled={!writable || createChild.isPending || deleteBusy} onClick={() => { setDate(''); }}>Заменить на дату</button>
-                  <button type="button" className={`${styles.dateClearButton} ${styles.dateClearPopulated}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button>
-                </div> : <div className={styles.dateActions}><input id="card-due" aria-label="Дедлайн (необязательно)" type="date" className={styles.agentInput} value={date} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setDate(event.target.value)} /><button type="button" className={`${styles.dateClearButton} ${date ? styles.dateClearPopulated : ''}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button></div>}
-              </div>
-              <div className={styles.taskDeadline}>
-                <label htmlFor="card-parent">Родительская задача</label>
-                <select id="card-parent" className={styles.agentInput} value={parentId} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setParentId(event.target.value)}>
-                  <option value="">Без родительской задачи</option>
-                  {parentId && !possibleParents.some(item => item.task.id === parentId) && <option value={parentId}>Родитель не загружен или недоступен</option>}
-                  {possibleParents.map(item => <option key={item.task.id} value={item.task.id}>{item.task.title}{requiresUser(item.task) ? ' · Для пользователя' : ''}</option>)}
-                </select>
-                {parent && <button type="button" className={styles.textButton} onClick={() => navigate(parent)}>К родительской задаче: {parent.task.title}{' '}<UserTaskBadge task={parent.task} /></button>}
+              <div className={styles.taskMetadataRow}>
+                <div className={styles.taskDeadline}>
+                  <Tooltip content="Неактивные задачи и идеи хранятся отдельно и не попадают в Сегодня и Предстоящие."><label htmlFor="card-activity">Категория задачи</label></Tooltip>
+                  <select id="card-activity" className={styles.agentInput} value={activity} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setActivity(event.target.value as TaskActivity)}>
+                    <option value="active">Активная</option><option value="inactive">Неактивная</option><option value="idea">Идея</option>
+                  </select>
+                </div>
+                <div className={styles.taskDeadline}>
+                  <label htmlFor="card-parent">Родительская задача</label>
+                  <select id="card-parent" className={styles.agentInput} value={parentId} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setParentId(event.target.value)}>
+                    <option value="">Без родительской задачи</option>
+                    {parentId && !possibleParents.some(item => item.task.id === parentId) && <option value={parentId}>Родитель не загружен или недоступен</option>}
+                    {possibleParents.map(item => <option key={item.task.id} value={item.task.id}>{item.task.title}{requiresUser(item.task) ? ' · Для пользователя' : ''}</option>)}
+                  </select>
+                  {parent && <button type="button" className={styles.textButton} onClick={() => navigate(parent)}>К родительской задаче: {parent.task.title}{' '}<UserTaskBadge task={parent.task} /></button>}
+                </div>
               </div>
             </div>
           </header>
