@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "color_scheme": "dark",
+  "colors": {
+    "background": "#1C1925",
+    "surface": "#252131",
+    "text": "#F2EFF8",
+    "muted": "#B6ACC8",
+    "line": "#4B425E",
+    "accent": "#CEACFF",
+    "accent-text": "#27143F",
+    "soft": "#38294C",
+    "focus": "#DECAFF",
+    "danger": "#FFB4AB",
+    "danger-bg": "#442626",
+    "success": "#A8DAB5",
+    "overlay": "#100C1C88",
+    "shadow": "#00000055"
+  }
+}

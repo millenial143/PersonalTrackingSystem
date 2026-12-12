@@ -4,9 +4,19 @@ use serde_json::{Value, json};
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+mod appearance;
+
 struct TrackerState {
     data_dir: PathBuf,
     executable: PathBuf,
+}
+
+#[tauri::command]
+async fn desktop_appearance(state: State<'_, TrackerState>) -> Result<Value, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || appearance::load(&data_dir))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -320,6 +330,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_appearance,
             sync_request,
             tracker_bootstrap,
             tracker_request,
