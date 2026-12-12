@@ -126,7 +126,7 @@ describe('project row deletion', () => {
   it('confirms without opening or reordering the row, preserves request ID on a retry', async () => {
     const user = userEvent.setup(); const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
     const onOpen = vi.fn(), onMove = vi.fn(), onBusyChange = vi.fn();
-    render(<QueryClientProvider client={client}><TaskDragProvider disabled={false} onDrop={() => {}}><TaskList views={[stored]} startNumber={1} label="Задачи" disabled={false} openingDisabled={false} orderEtag="order" onOpen={onOpen} onMove={onMove} onToggle={() => {}} onBusyChange={onBusyChange} /></TaskDragProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><TaskDragProvider disabled={false} onDrop={() => {}}><TaskList views={[stored]} startNumber={1} label="Задачи" disabled={false} openingDisabled={false} orderEtag="order" onOpen={onOpen} onMove={onMove} onBusyChange={onBusyChange} /></TaskDragProvider></QueryClientProvider>);
     api.deleteTask.mockRejectedValueOnce(failure('IO_ERROR', 'Нет ответа на удаление'));
     await user.click(screen.getByRole('button', { name: 'Удалить задачу: Проверить итог' }));
     expect(onOpen).not.toHaveBeenCalled(); expect(onMove).not.toHaveBeenCalled(); expect(api.deleteTask).not.toHaveBeenCalled();

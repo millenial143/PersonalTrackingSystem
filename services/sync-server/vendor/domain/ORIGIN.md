@@ -12,3 +12,9 @@ Idea category compatibility backport (13 December 2026): copied only the task fl
 shared domain change in this working tree. This scoped backport deliberately preserves
 the snapshot's existing outcome behavior; it is not a full refresh to the shared crate.
 The repository commit containing this note identifies the exact patch.
+
+Title autosave compatibility backport (13 December 2026): task updates preserve
+leading and trailing title spaces while validating the raw 300-character limit
+and rejecting blank titles. Creation still normalizes titles. Copied only title
+assignment/validation and its regression test from the shared crate; card close
+performs the final trim. This is a scoped backport, not a full snapshot refresh.

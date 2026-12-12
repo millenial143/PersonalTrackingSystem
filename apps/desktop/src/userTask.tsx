@@ -8,5 +8,5 @@ export function requiresUser(task: Pick<Task, 'extensions'>): boolean {
 }
 
 export function UserTaskBadge({ task }: { task: Pick<Task, 'extensions'> }) {
-  return requiresUser(task) ? <Tooltip content="Для пользователя"><span className={styles.userTaskBadge} role="img" aria-label="Для пользователя" tabIndex={-1}><UserRound size={12} aria-hidden="true" /></span></Tooltip> : null;
+  return requiresUser(task) ? <Tooltip content="Для пользователя"><span className={styles.userTaskBadge} role="img" aria-label="Для пользователя" tabIndex={-1}><UserRound size={15} aria-hidden="true" /></span></Tooltip> : null;
 }

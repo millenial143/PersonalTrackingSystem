@@ -14,7 +14,7 @@ export function taskDraft(view: TaskView): CardDraft {
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 export function cardPatch(base: TaskView, draft: CardDraft): TaskPatch {
   const original = taskDraft(base), patch: TaskPatch = {};
-  if (draft.title.trim() !== original.title) patch.title = draft.title.trim();
+  if (draft.title !== original.title) patch.title = draft.title;
   if (draft.description !== original.description) patch.description = draft.description;
   if (draft.outcome !== original.outcome) patch.outcome = draft.outcome;
   if (draft.parentId !== original.parentId) patch.parent_task_id = draft.parentId || null;
@@ -36,7 +36,7 @@ export function cardPatch(base: TaskView, draft: CardDraft): TaskPatch {
   return patch;
 }
 export function validCardDraft(draft: CardDraft): boolean {
-  return draft.title.trim().length > 0 && Array.from(draft.title.trim()).length <= 300 && new TextEncoder().encode(draft.description).length <= 65536 && new TextEncoder().encode(draft.outcome).length <= 65536;
+  return draft.title.trim().length > 0 && Array.from(draft.title).length <= 300 && new TextEncoder().encode(draft.description).length <= 65536 && new TextEncoder().encode(draft.outcome).length <= 65536;
 }
 /** Keep only fields edited since the comparison draft; adopt every other fresh field. */
 export function rebaseDraft(comparison: CardDraft, draft: CardDraft, fresh: TaskView): CardDraft {

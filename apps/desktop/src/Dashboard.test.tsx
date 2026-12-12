@@ -54,12 +54,14 @@ describe('P04 common task overview', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Все задачи' })).toBeVisible();
     expect(screen.getByRole('checkbox', { name: 'Отменённые' })).toBeChecked();
   });
-  it('completes only the selected owner task and refreshes the overview; checkbox does not open a card', async () => {
+  it('completes the selected owner task through its card and returns to the overview', async () => {
     tasks[1].task.outcome = 'Готово'; const user = userEvent.setup(); mount(); const original = tasks[1];
-    await user.click(await screen.findByRole('checkbox', { name: 'Завершить: Работа проекта' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Работа проекта' })).not.toBeInTheDocument());
-    expect(api.updateTask).toHaveBeenCalledWith(expect.objectContaining({ task: expect.objectContaining({ project_id: projectId, id: original.task.id }) }), true, expect.any(String));
-    expect(screen.getByRole('heading', { level: 1, name: 'Сегодня' })).toBeVisible(); expect(api.getTask).not.toHaveBeenCalled();
+    const row = (await screen.findByRole('button', { name: 'Работа проекта' })).closest('li')!;
+    expect(within(row).queryByRole('checkbox')).not.toBeInTheDocument();
+    await user.click(within(row).getByRole('button', { name: 'Работа проекта' }));
+    await user.click(screen.getByRole('button', { name: 'Завершить задачу' }));
+    await screen.findByRole('heading', { level: 1, name: 'Сегодня' });
+    expect(api.patchTask).toHaveBeenCalledWith(expect.objectContaining({ task: expect.objectContaining({ project_id: projectId, id: original.task.id }) }), { status: 'done' }, expect.any(String));
     expect(screen.getByRole('button', { name: 'Личная подготовка' })).toBeVisible();
   });
   it('saves dirty card before navigating overviews and refreshes the dashboard', async () => {
@@ -77,7 +79,8 @@ describe('P04 common task overview', () => {
     const user = userEvent.setup(); mount(); await user.click(await screen.findByRole('button', { name: 'Все задачи' }));
     await user.click(screen.getByRole('checkbox', { name: 'Архивные проекты' }));
     await waitFor(() => expect(api.getDashboard).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: true })));
-    expect(screen.getByRole('checkbox', { name: 'Завершить: Работа проекта' })).toBeDisabled(); expect(screen.getByRole('checkbox', { name: 'Завершить: Личная подготовка' })).toBeDisabled();
+    expect(within(screen.getByRole('button', { name: 'Работа проекта' }).closest('li')!).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Только чтение')).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: 'Работа проекта' }));
     expect(screen.getByRole('textbox', { name: 'Описание' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();

@@ -174,7 +174,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
               </div>
               <div className={styles.taskMetadataRow}>
                 <div className={styles.taskDeadline}>
-                  <Tooltip content="Неактивные задачи и идеи хранятся отдельно и не попадают в Сегодня и Предстоящие."><label htmlFor="card-activity">Категория задачи</label></Tooltip>
+                  <Tooltip className={styles.metadataLabel} content="Неактивные задачи и идеи хранятся отдельно и не попадают в Сегодня и Предстоящие."><label htmlFor="card-activity">Категория задачи</label></Tooltip>
                   <select id="card-activity" className={styles.agentInput} value={activity} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setActivity(event.target.value as TaskActivity)}>
                     <option value="active">Активная</option><option value="inactive">Неактивная</option><option value="idea">Идея</option>
                   </select>

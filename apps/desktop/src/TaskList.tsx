@@ -30,9 +30,9 @@ export function projectTaskPositions(views: TaskView[], complete = true) {
   return new Map([...roots.filter(view => taskCategory(view.task) === 'active'), ...(complete ? [...roots.filter(view => taskCategory(view.task) === 'inactive'), ...roots.filter(view => taskCategory(view.task) === 'idea'), ...completedNewestFirst(roots.filter(isCompleted))] : [])].map((view, index) => [view.task.id, index + 1]));
 }
 
-export function TaskList({ views, startNumber, label, disabled, openingDisabled, orderEtag, onToggle, onOpen, onMove, onBusyChange }: {
+export function TaskList({ views, startNumber, label, disabled, openingDisabled, orderEtag, onOpen, onMove, onBusyChange }: {
   views: TaskView[]; startNumber: number; label: string; disabled: boolean; openingDisabled: boolean; orderEtag: string | null;
-  onToggle: (view: TaskView) => void; onOpen: (view: TaskView) => void;
+  onOpen: (view: TaskView) => void;
   onMove: (view: TaskView, target: TaskView, placement: Placement, orderEtag: string) => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
@@ -76,7 +76,7 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
         drag.drop(taskCategory(view.task), view, placement);
       }}>
       <span className={styles.taskNumber} aria-label={`Номер задачи: ${startNumber + index}`}>{startNumber + index}</span>
-      <input type="checkbox" checked={done} disabled={disabled || view.availability !== 'available'} onClick={event => event.stopPropagation()} onChange={() => onToggle(view)} aria-label={`${done ? 'Вернуть в работу' : 'Завершить'}: ${view.task.title}`} />
+      <span className={styles.taskUserMarker}><UserTaskBadge task={view.task} /></span>
       <button type="button" id={`task-open-${view.task.id}`} className={`${styles.taskTitle} ${styles.cardTaskLink}`} disabled={openingDisabled} title={view.task.title} aria-keyshortcuts={writable && !done ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         onKeyDown={event => {
           if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
@@ -84,15 +84,15 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
           if (!writable || done || !orderEtag) return;
           const target = views[index + (event.key === 'ArrowUp' ? -1 : 1)];
           if (target) onMove(view, target, event.key === 'ArrowUp' ? 'before' : 'after', orderEtag);
-        }} onClick={event => { event.stopPropagation(); open(view); }}><span className={styles.taskTitleText}>{view.task.title}</span>{' '}<UserTaskBadge task={view.task} /></button>
+        }} onClick={event => { event.stopPropagation(); open(view); }}><span className={styles.taskTitleText}>{view.task.title}</span></button>
       {view.task.status === 'doing' && <span className={styles.status}>В работе</span>}
       {view.task.status === 'waiting' && <span className={styles.status}>Ожидание</span>}
       {view.task.status === 'canceled' && <span className={styles.status}>Отменено</span>}
-      <button type="button" className={`${controls.deleteButton} ${controls.rowDelete}`} aria-label={`Удалить задачу: ${view.task.title}`} title="Удалить задачу" disabled={disabled || view.availability !== 'available' || Boolean(view.task.deleted_at)} onClick={event => { event.stopPropagation(); clearDrag(); setDeleting(view); }}><Trash2 size={17} aria-hidden="true" /></button>
       {(view.task.planned_on || view.task.due) && <span className={styles.taskDates}>
         {view.task.planned_on && <time className={styles.taskPlanned} dateTime={view.task.planned_on} aria-label={`План: ${view.task.planned_on}`}>{view.task.planned_on}</time>}
         {view.task.due && <time className={styles.taskDue} dateTime={view.task.due.kind === 'date' ? view.task.due.date : view.task.due.at} aria-label={`Дедлайн: ${view.task.due.kind === 'date' ? view.task.due.date : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone })}`}>{view.task.due.kind === 'date' ? view.task.due.date : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone })}</time>}
       </span>}
+      <button type="button" className={`${controls.deleteButton} ${controls.rowDelete}`} aria-label={`Удалить задачу: ${view.task.title}`} title="Удалить задачу" disabled={disabled || view.availability !== 'available' || Boolean(view.task.deleted_at)} onClick={event => { event.stopPropagation(); clearDrag(); setDeleting(view); }}><Trash2 size={17} aria-hidden="true" /></button>
     </li>;
   })}</ul>{deleting && <DeleteTaskDialog view={deleting} onBusyChange={onBusyChange} onCancel={() => setDeleting(null)} onDeleted={() => setDeleting(null)} />}</>;
 }

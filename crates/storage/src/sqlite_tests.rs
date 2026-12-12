@@ -796,3 +796,26 @@ fn outcome_completion_copy_and_historical_receipts_survive_reopen() {
         ErrorCode::IdempotencyMismatch
     ));
 }
+
+#[test]
+fn title_updates_preserve_spaces_in_storage_and_idempotency() {
+    let (_root, store, id) = fixture();
+    let task = create(&store, &id, "Original");
+    let request_id = Uuid::new_v4();
+    let input = json!({"project_id":id,"task_id":task["task"]["id"],"expected_etag":task["etag"],"request_id":request_id,"patch":{"title":"  Editing title  "}});
+    let saved = store.request("tasks.update", input.clone()).unwrap();
+    assert_eq!(saved["task"]["title"], "  Editing title  ");
+    assert_eq!(
+        list(&store, &id)["tasks"][0]["task"]["title"],
+        "  Editing title  "
+    );
+    assert_eq!(store.request("tasks.update", input.clone()).unwrap(), saved);
+    let mut different = input;
+    different["patch"]["title"] = json!("Editing title");
+    assert!(store.request("tasks.update", different).is_err());
+    let trimmed = update(&store, &saved, json!({"title":"Editing title"})).unwrap();
+    assert_eq!(trimmed["task"]["title"], "Editing title");
+    for title in ["   ".to_owned(), format!(" {} ", "x".repeat(299))] {
+        assert!(update(&store, &trimmed, json!({"title":title})).is_err());
+    }
+}

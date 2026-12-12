@@ -646,7 +646,7 @@ impl Task {
             ));
         }
         text(&self.title, 1, 300, "title")?;
-        if self.title.trim() != self.title || self.description.len() > 65536 || self.revision == 0 {
+        if self.title.trim().is_empty() || self.description.len() > 65536 || self.revision == 0 {
             return Err(ApiError::field("task", "Некорректная задача"));
         }
         if self.id.get_version_num() != 4
@@ -841,7 +841,7 @@ impl Task {
             self.extensions = extensions;
         }
         if let Some(title) = patch.title {
-            self.title = title.trim().into();
+            self.title = title;
         }
         if let Some(status) = patch.status {
             if status == TaskStatus::Done && self.status != TaskStatus::Done {
@@ -944,6 +944,25 @@ pub fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn title_updates_preserve_spaces_and_validate_raw_length() {
+        let create = decode::<CreateTask>(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Title"})).unwrap();
+        let mut task = Task::from_create(create, Uuid::new_v4()).unwrap();
+        task.apply(decode(serde_json::json!({"title":"  Title  "})).unwrap())
+            .unwrap();
+        assert_eq!(task.title, "  Title  ");
+        task.validate().unwrap();
+        for title in ["   ".to_owned(), format!(" {} ", "😀".repeat(299))] {
+            let mut next = task.clone();
+            assert!(
+                next.apply(decode(serde_json::json!({"title":title})).unwrap())
+                    .is_err()
+            );
+        }
+        task.apply(decode(serde_json::json!({"title":"😀".repeat(300)})).unwrap())
+            .unwrap();
+        assert_eq!(task.title.chars().count(), 300);
+    }
     #[test]
     fn ideas_are_boolean_and_exclusive_with_effective_inactivity() {
         for extensions in [

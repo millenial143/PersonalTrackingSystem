@@ -27,15 +27,22 @@ export function useCardAutosave(initial: TaskView, remote: TaskView | undefined,
     replace(fresh); updateConflict(null); updateError(null); client.setQueryData(taskKey, fresh);
   }
   const refreshLists = () => {
-    void client.resetQueries({ queryKey: ['tasks', initial.task.project_id], exact: true });
+    // Keep the loaded order (and card number) visible while the fresh pages arrive.
+    void client.invalidateQueries({ queryKey: ['tasks', initial.task.project_id], exact: true });
     void client.invalidateQueries({ queryKey: ['dashboard'] });
   };
-  async function save(manual = false): Promise<boolean> {
+  async function save(manual = false, finishTitle = false): Promise<boolean> {
     if (write.current) return write.current;
-    const snapshot = baseRef.current, sent = draftRef.current;
+    const snapshot = baseRef.current, editing = draftRef.current;
+    const sent = finishTitle ? { ...editing, title: editing.title.trim() } : editing;
     const changes = cardPatch(snapshot, sent);
-    if (!Object.keys(changes).length) return true;
-    if (!validCardDraft(sent) || !settings.current.writable || settings.current.paused || conflictRef.current || (!manual && errorRef.current)) return false;
+    if (!validCardDraft(editing)) return false;
+    if (finishTitle && conflictRef.current) return false;
+    if (!Object.keys(changes).length) {
+      if (finishTitle && sent.title !== editing.title && !conflictRef.current) change('title', sent.title);
+      return true;
+    }
+    if (!settings.current.writable || settings.current.paused || conflictRef.current || (!manual && errorRef.current)) return false;
     const key = JSON.stringify([snapshot.etag, changes]);
     const requestId = attempts.current.get(key) ?? crypto.randomUUID(); attempts.current.set(key, requestId);
     setPending(true); updateError(null); inFlight.current = { base: snapshot, draft: sent };
@@ -43,7 +50,7 @@ export function useCardAutosave(initial: TaskView, remote: TaskView | undefined,
       try {
         const saved = await patchTask(snapshot, changes, requestId);
         await client.cancelQueries({ queryKey: taskKey, exact: true });
-        const nextDraft = rebaseDraft(sent, draftRef.current, saved);
+        const nextDraft = rebaseDraft(editing, draftRef.current, saved);
         replace(saved, nextDraft);
         // A poll can already have seen another write after ours. Keep that choice visible.
         if (conflictRef.current?.etag === saved.etag) updateConflict(null);
@@ -69,8 +76,8 @@ export function useCardAutosave(initial: TaskView, remote: TaskView | undefined,
   async function flushLeave(action: () => void) {
     leaveAction.current = action;
     if (write.current && !await write.current) { leaveAction.current = null; return; }
-    while (Object.keys(cardPatch(baseRef.current, draftRef.current)).length) {
-      if (!await save(true)) { leaveAction.current = null; return; }
+    while (Object.keys(cardPatch(baseRef.current, draftRef.current)).length || (settings.current.writable && draftRef.current.title !== draftRef.current.title.trim())) {
+      if (!await save(true, true)) { leaveAction.current = null; return; }
     }
     if (conflictRef.current || settings.current.paused) { leaveAction.current = null; return; }
     const next = leaveAction.current; leaveAction.current = null; next?.();

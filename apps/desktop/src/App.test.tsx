@@ -88,34 +88,32 @@ describe('P02 task interface', () => {
     expect(api.createTask.mock.calls[1][0]).toBe(projectId);
   });
 
-  it('does not optimistically complete on conflict; refreshing obtains the current version', async () => {
+  it('keeps the card open on a completion conflict and reopens only the accepted current version', async () => {
     const initial = task('Проверить контракт'); initial.task.outcome = 'Контракт проверен'; taskViews = [initial];
-    api.updateTask.mockImplementationOnce(async () => { taskViews = [{ ...initial, etag: 'external-version', task: { ...initial.task, status: 'done', completed_at: timestamp, revision: 2 } }]; throw apiError('CONFLICT', 'Файл изменён другим процессом'); });
+    api.patchTask.mockImplementationOnce(async () => {
+      const remote = { ...initial, etag: 'external-version', task: { ...initial.task, description: 'Изменено извне', status: 'done' as const, completed_at: timestamp, revision: 2 } };
+      taskViews = [remote]; throw { ...apiError('CONFLICT', 'Файл изменён другим процессом'), current: remote };
+    });
     const user = userEvent.setup(); mount(); await ready();
-    const checkbox = await screen.findByRole('checkbox', { name: 'Завершить: Проверить контракт' });
-    await user.click(checkbox);
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Задача уже изменилась');
-    expect(checkbox).not.toBeChecked();
-    await user.click(within(alert).getByRole('button', { name: 'Обновить задачи' }));
-    await screen.findByRole('button', { name: 'Завершённые (1)' });
-    await user.click(screen.getByRole('button', { name: 'Завершённые (1)' }));
-    const completed = await screen.findByRole('checkbox', { name: 'Вернуть в работу: Проверить контракт' });
-    expect(completed).toBeChecked();
-    await user.click(completed);
-    await screen.findByRole('checkbox', { name: 'Завершить: Проверить контракт' });
-    expect(api.updateTask.mock.calls[1][0].etag).toBe('external-version');
+    await user.click(screen.getByRole('button', { name: 'Проверить контракт' }));
+    await user.click(screen.getByRole('button', { name: 'Завершить задачу' }));
+    expect(await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Назад к проекту' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Принять обновлённую' }));
+    await user.click(screen.getByRole('button', { name: 'Открыть задачу' }));
+    await waitFor(() => expect(api.patchTask.mock.calls[1]).toEqual([expect.objectContaining({ etag: 'external-version' }), { status: 'todo' }, expect.any(String)]));
   });
 
-  it('reuses a status-operation request ID after a lost response', async () => {
+  it('reuses a completion request ID after a lost response from the card', async () => {
     const prepared = task('Не дублировать операцию'); prepared.task.outcome = 'Готово'; taskViews = [prepared];
-    api.updateTask.mockRejectedValueOnce(apiError('IO_ERROR', 'Нет ответа'));
+    api.patchTask.mockRejectedValueOnce(apiError('IO_ERROR', 'Нет ответа'));
     const user = userEvent.setup(); mount(); await ready();
-    await user.click(await screen.findByRole('checkbox', { name: 'Завершить: Не дублировать операцию' }));
+    await user.click(screen.getByRole('button', { name: 'Не дублировать операцию' }));
+    await user.click(screen.getByRole('button', { name: 'Завершить задачу' }));
     await screen.findByText('Нет ответа');
-    await user.click(screen.getByRole('checkbox', { name: 'Завершить: Не дублировать операцию' }));
+    await user.click(screen.getByRole('button', { name: 'Завершить задачу' }));
     await screen.findByRole('button', { name: 'Завершённые (1)' });
-    expect(api.updateTask.mock.calls[1][2]).toBe(api.updateTask.mock.calls[0][2]);
+    expect(api.patchTask.mock.calls[1][2]).toBe(api.patchTask.mock.calls[0][2]);
   });
 
   it('validates Unicode title length in the saved card', async () => {
@@ -173,7 +171,7 @@ describe('P02 task interface', () => {
   });
   it('polls agent changes in the project list without a creation draft', async () => {
     mount(); await ready(); taskViews = [task('Добавлено агентом')];
-    await screen.findByRole('checkbox', { name: 'Завершить: Добавлено агентом' }, { timeout: 3500 });
+    await screen.findByRole('button', { name: 'Добавлено агентом' }, { timeout: 3500 });
     expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
   });
 
@@ -186,7 +184,7 @@ describe('P02 task interface', () => {
     mount(); await ready();
     await waitFor(() => expect(api.listTasks).toHaveBeenCalledTimes(2));
     rejectPage(apiError('CURSOR_EXPIRED', 'Список изменён агентом'));
-    await screen.findByRole('checkbox', { name: 'Завершить: Актуальный список' });
+    await screen.findByRole('button', { name: 'Актуальный список' });
     expect(api.listTasks.mock.calls[1][1]).toBe('old-cursor');
     expect(api.listTasks.mock.calls[2][1]).toBeUndefined();
   });
@@ -543,8 +541,8 @@ describe('Task page and user responsibility', () => {
     await screen.findByRole('heading', { name: 'Личное', level: 1 });
     expect(api.patchTask.mock.calls[0][1]).toEqual({ extensions: { custom: { keep: 7 }, 'pts.requires_user': true } });
     expect(taskViews[0].task.status).toBe('todo');
-    const taskLink = await screen.findByRole('button', { name: 'Отнести документы Для пользователя' });
-    expect(within(taskLink).getByRole('img', { name: 'Для пользователя' })).toBeVisible();
+    const taskLink = await screen.findByRole('button', { name: 'Отнести документы' });
+    expect(within(taskLink.closest('li')!).getByRole('img', { name: 'Для пользователя' })).toBeVisible();
     await user.click(taskLink);
     expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' })).toBeChecked();
     await user.click(screen.getByRole('checkbox', { name: 'Задача для пользователя' }));
@@ -558,7 +556,7 @@ describe('Task page and user responsibility', () => {
     parent.task.status = 'done'; child.task.parent_task_id = parent.task.id; taskViews = [parent, child];
     const user = userEvent.setup(); mount(); await ready();
     await user.click(screen.getByRole('button', { name: 'Завершённые (1)' }));
-    await user.click(await screen.findByRole('button', { name: 'Родитель с пометкой Для пользователя' }));
+    await user.click(await screen.findByRole('button', { name: 'Родитель с пометкой' }));
     const childLink = screen.getByRole('button', { name: 'Ребёнок с пометкой Для пользователя' });
     expect(within(childLink).getByRole('img', { name: 'Для пользователя' })).toBeVisible();
     await user.click(childLink);
@@ -609,15 +607,13 @@ describe('Project task order and row interaction', () => {
       fireEvent(targetRow, event);
     }
   }
-  it('numbers rows and opens whitespace or deadline without opening on checkbox clicks', async () => {
+  it('numbers rows and opens whitespace or deadline without a completion checkbox', async () => {
     const first = task('Первая'), second = task('Вторая'); first.task.outcome = 'Готово'; second.task.due = { kind: 'date', date: '2026-12-20' }; taskViews = [first, second];
     const user = userEvent.setup(); mount(); await ready();
     expect(within(row('Первая')).getByLabelText('Номер задачи: 1')).toHaveTextContent('1');
     expect(within(row('Вторая')).getByLabelText('Номер задачи: 2')).toHaveTextContent('2');
-    await user.click(screen.getByRole('checkbox', { name: 'Завершить: Первая' }));
-    await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole('button', { name: 'Назад к проекту' })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Завершить: Вторая' })).toBeEnabled());
+    expect(within(row('Первая')).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(api.updateTask).not.toHaveBeenCalled();
     await user.click(within(row('Вторая')).getByText('2026-12-20'));
     expect(screen.getByRole('heading', { name: 'Вторая', level: 1 })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
@@ -694,7 +690,7 @@ describe('Project task order and row interaction', () => {
   it('keeps the drag-start version when the background list refreshes', () => {
     const first = task('Первая'), second = task('Вторая');
     const onMove = vi.fn();
-    const props = { views: [first, second], startNumber: 1, label: 'Задачи', disabled: false, openingDisabled: false, onToggle: vi.fn(), onOpen: vi.fn(), onMove };
+    const props = { views: [first, second], startNumber: 1, label: 'Задачи', disabled: false, openingDisabled: false, onOpen: vi.fn(), onMove };
     const rendered = render(<TaskDragProvider disabled={false} onDrop={(source, _category, target, placement) => target && placement && onMove(source.view, target, placement, source.orderEtag)}><TaskList {...props} orderEtag="order-old" /></TaskDragProvider>);
     const dataTransfer = transfer();
     fireEvent.dragStart(row('Вторая'), { dataTransfer });
@@ -835,16 +831,18 @@ describe('A76 navigation during autosave', () => {
 
 
 describe('A77 compact project task metadata', () => {
-  it('places actual dates after deletion and preserves full titles and an icon-only user marker', async () => {
+  it('places dates before deletion and a bordered user marker before the title without completion checkboxes', async () => {
     const dated = task('Полное название задачи, которое должно оставаться доступным после визуального сокращения');
     dated.task.planned_on = '2027-01-03'; dated.task.due = { kind: 'date', date: '2027-01-04' };
     dated.task.extensions['pts.requires_user'] = true;
     taskViews = [dated, task('Без дат')];
     const user = userEvent.setup(); mount(); await ready();
-    const title = screen.getByRole('button', { name: `${dated.task.title} Для пользователя` });
+    const title = screen.getByRole('button', { name: dated.task.title });
     expect(title).toHaveAttribute('title', dated.task.title);
     expect(screen.queryByRole('button', { name: /Переместить задачу:/ })).not.toBeInTheDocument();
-    const badge = within(title).getByRole('img', { name: 'Для пользователя' });
+    const badge = within(title.closest('li')!).getByRole('img', { name: 'Для пользователя' });
+    expect(badge.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(title.closest('li')!).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(badge).toHaveAttribute('tabindex', '-1');
     expect(badge.textContent).toBe('');
     expect(title.querySelectorAll('[tabindex="0"]')).toHaveLength(0);
@@ -852,7 +850,7 @@ describe('A77 compact project task metadata', () => {
     const deletion = within(row).getByRole('button', { name: `Удалить задачу: ${dated.task.title}` });
     const plan = within(row).getByLabelText('План: 2027-01-03');
     const deadline = within(row).getByLabelText('Дедлайн: 2027-01-04');
-    expect(deletion.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(plan.compareDocumentPosition(deletion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(plan.parentElement).toBe(deadline.parentElement);
     expect(plan.compareDocumentPosition(deadline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(plan).toHaveAttribute('datetime', '2027-01-03');
@@ -860,6 +858,21 @@ describe('A77 compact project task metadata', () => {
     expect(screen.getByRole('button', { name: 'Без дат' }).closest('li')!.querySelector('time')).toBeNull();
     await user.hover(badge);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Для пользователя');
+  });
+  it('keeps the card number visible while autosave refreshes project pages', async () => {
+    const first = task('Стабильный номер'); taskViews = [first, task('Другая задача')];
+    const user = userEvent.setup(); mount(); await ready();
+    await user.click(screen.getByRole('button', { name: 'Стабильный номер' }));
+    expect(screen.getByLabelText('Номер задачи: 1')).toHaveTextContent('№1');
+    let finish!: (value: { tasks: TaskView[]; diagnostics: never[]; next_cursor: null; order_etag: string }) => void;
+    api.listTasks.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Описание' }), { target: { value: 'Сохраняется' } });
+    await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(screen.getByLabelText('Номер задачи: 1')).toHaveTextContent('№1');
+    await act(async () => finish({ tasks: structuredClone(taskViews), diagnostics: [], next_cursor: null, order_etag: 'fresh-order' }));
+    expect(screen.getByLabelText('Номер задачи: 1')).toHaveTextContent('№1');
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Сохраняется');
   });
   it('shows an exact deadline in its stored timezone and omits the missing plan', async () => {
     const dated = task('Точный дедлайн');

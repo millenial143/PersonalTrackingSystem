@@ -56,6 +56,52 @@ describe('card autosave and concurrent editing', () => {
     expect(api.patchTask).not.toHaveBeenCalled(); expect(title).toHaveValue('');
   });
 
+  it('preserves title spaces through autosave, polling and blur, then trims the acknowledged title on close', async () => {
+    const ui = await mount(true); const title = screen.getByRole('textbox', { name: 'Название' });
+    fireEvent.change(title, { target: { value: '  Новое название  ' } }); await tick();
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ title: '  Новое название  ' });
+    expect(title).toHaveValue('  Новое название  ');
+    ui.poll(fresh({ description: 'Внешнее описание' })); await tick(1);
+    expect(title).toHaveValue('  Новое название  '); expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    fireEvent.blur(title); fireEvent.click(screen.getByRole('button', { name: 'Редактировать название' }));
+    expect(screen.getByRole('textbox', { name: 'Название' })).toHaveValue('  Новое название  ');
+    fireEvent.click(screen.getByRole('button', { name: 'Назад к проекту' })); await tick(1);
+    expect(api.patchTask.mock.calls[1][1]).toEqual({ title: 'Новое название' });
+    expect(api.patchTask.mock.calls[1][0].task.description).toBe('Внешнее описание');
+    expect(ui.onNavigate).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it('keeps new title typing during a pending close write and trims the latest value before leaving', async () => {
+    const ui = await mount(true); const title = screen.getByRole('textbox', { name: 'Название' });
+    fireEvent.change(title, { target: { value: ' Первое ' } });
+    let resolve!: (value: TaskView) => void; api.patchTask.mockReturnValueOnce(new Promise<TaskView>(done => { resolve = done; }));
+    fireEvent.keyDown(title, { key: 'Enter', ctrlKey: true });
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ title: 'Первое' });
+    fireEvent.change(title, { target: { value: ' Второе  ' } });
+    await act(async () => resolve(fresh({ title: 'Первое' }))); await tick(1);
+    expect(api.patchTask.mock.calls[1][1]).toEqual({ title: 'Второе' });
+    expect(ui.onNavigate).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it('counts surrounding spaces in the 300 character limit and rejects blank drafts on close', async () => {
+    const ui = await mount(true); const title = screen.getByRole('textbox', { name: 'Название' });
+    for (const value of [' '.repeat(5), ` ${'😀'.repeat(299)} `]) {
+      fireEvent.change(title, { target: { value } }); await tick();
+      fireEvent.click(screen.getByRole('button', { name: 'Назад к проекту' })); await tick(1);
+      expect(api.patchTask).not.toHaveBeenCalled(); expect(ui.onNavigate).not.toHaveBeenCalled(); expect(title).toHaveValue(value);
+    }
+  });
+
+  it('treats a title-space edit as a real draft when polling discovers a conflicting title', async () => {
+    const ui = await mount(true); const title = screen.getByRole('textbox', { name: 'Название' });
+    fireEvent.change(title, { target: { value: 'Задача 3 ' } }); ui.poll(fresh({ title: 'Чужое название' })); await tick(1);
+    expect(screen.getByText(warning)).toBeVisible(); await tick(3000); expect(api.patchTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Назад к проекту' })); await tick(1);
+    expect(ui.onNavigate).not.toHaveBeenCalled(); expect(title).toHaveValue('Задача 3 ');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мою' })); await tick(1);
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ title: 'Задача 3 ' }); expect(title).toHaveValue('Задача 3 ');
+  });
+
   it('pauses after a write error without retrying every second and retries with the same request ID', async () => {
     api.patchTask.mockRejectedValueOnce({ code: 'IO_ERROR', message: 'Нет записи', current: null, field_errors: {}, retryable: true, request_id: null });
     await mount(); edit('Черновик'); await tick(); expect(screen.getByText('Нет записи')).toBeVisible();
