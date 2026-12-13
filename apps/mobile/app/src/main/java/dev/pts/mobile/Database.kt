@@ -1,6 +1,8 @@
 package dev.pts.mobile
 
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "projects")
@@ -28,7 +30,8 @@ data class RecordingRow(
     val error: String? = null,
     val errorCode: String? = null,
     val localAudioDeleted: Boolean = false,
-    val retryRequestId: String? = null
+    val retryRequestId: String? = null,
+    @ColumnInfo(defaultValue = "'active'") val category: String = TaskCategory.ACTIVE
 )
 
 @Dao
@@ -45,5 +48,14 @@ interface TrackerDao {
     @Query("DELETE FROM recordings WHERE id = :id") fun delete(id: String)
 }
 
-@Database(entities = [ProjectRow::class, RecordingRow::class], version = 1, exportSchema = false)
-abstract class TrackerDatabase : RoomDatabase() { abstract fun dao(): TrackerDao }
+@Database(entities = [ProjectRow::class, RecordingRow::class], version = 2, exportSchema = false)
+abstract class TrackerDatabase : RoomDatabase() {
+    abstract fun dao(): TrackerDao
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE recordings ADD COLUMN category TEXT NOT NULL DEFAULT 'active'")
+            }
+        }
+    }
+}

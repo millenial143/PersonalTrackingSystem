@@ -78,7 +78,16 @@ fn client() -> reqwest::Client {
         .unwrap()
 }
 async fn upload(h: &Harness, id: Uuid, kind: &str, audio: &[u8]) -> reqwest::Response {
-    let url = if kind == "task" {
+    upload_category(h, id, kind, audio, None).await
+}
+async fn upload_category(
+    h: &Harness,
+    id: Uuid,
+    kind: &str,
+    audio: &[u8],
+    category: Option<&str>,
+) -> reqwest::Response {
+    let mut url = if kind == "task" {
         format!(
             "{}/v1/recordings/{id}?kind=task&project_id={}",
             h.base, h.project
@@ -86,6 +95,9 @@ async fn upload(h: &Harness, id: Uuid, kind: &str, audio: &[u8]) -> reqwest::Res
     } else {
         format!("{}/v1/recordings/{id}?kind=diary", h.base)
     };
+    if let Some(category) = category {
+        url.push_str(&format!("&category={category}"));
+    }
     client()
         .put(url)
         .bearer_auth(&h.mobile)
@@ -269,6 +281,165 @@ async fn audio_ack_is_idempotent_and_validates_body() {
             .is_none()
     );
 }
+#[tokio::test]
+async fn task_categories_validate_and_are_immutable_upload_metadata() {
+    let h = harness(None).await;
+    let info: Value = client()
+        .get(format!("{}/v1/info", h.base))
+        .bearer_auth(&h.mobile)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        info["capabilities"]["recording_task_categories"],
+        json!(["active", "inactive", "idea"])
+    );
+    for category in ["active", "inactive", "idea"] {
+        let id = Uuid::new_v4();
+        let response = upload_category(&h, id, "task", b"fixture", Some(category)).await;
+        assert_eq!(response.status(), 201);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["recording"]["category"],
+            category
+        );
+        assert_eq!(
+            upload_category(&h, id, "task", b"fixture", Some(category))
+                .await
+                .status(),
+            200
+        );
+        let other = if category == "active" {
+            "idea"
+        } else {
+            "active"
+        };
+        assert_eq!(
+            upload_category(&h, id, "task", b"fixture", Some(other))
+                .await
+                .status(),
+            409
+        );
+        assert_eq!(
+            upload_category(&h, id, "task", b"replacement", Some(other))
+                .await
+                .status(),
+            409
+        );
+        assert_eq!(
+            store::safe_read(&h.state.root.join("audio").join(format!("{id}.mp3")), 1000).unwrap(),
+            b"fixture"
+        );
+        assert_eq!(
+            store::recording(&h.state.lock().unwrap(), &id.to_string())
+                .unwrap()
+                .unwrap()["category"],
+            category
+        );
+    }
+    let id = Uuid::new_v4();
+    let response = upload(&h, id, "task", b"old app").await;
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["recording"]["category"],
+        "active"
+    );
+    assert_eq!(
+        upload_category(&h, id, "task", b"old app", Some("active"))
+            .await
+            .status(),
+        200
+    );
+    for category in ["", "todo", "ACTIVE", "null"] {
+        assert_eq!(
+            upload_category(&h, Uuid::new_v4(), "task", b"fixture", Some(category))
+                .await
+                .status(),
+            422
+        );
+    }
+    for category in ["active", "inactive", "idea", ""] {
+        assert_eq!(
+            upload_category(&h, Uuid::new_v4(), "diary", b"fixture", Some(category))
+                .await
+                .status(),
+            422
+        );
+    }
+    let response = upload(&h, Uuid::new_v4(), "diary", b"fixture").await;
+    assert!(response.json::<Value>().await.unwrap()["recording"]["category"].is_null());
+}
+
+#[tokio::test]
+async fn publication_uses_task_categories_and_replays_preserve_user_category() {
+    let (url, server) = models(Arc::new(AtomicUsize::new(0))).await;
+    let h = harness(Some(Models {
+        asr_url: url.clone(),
+        asr_key: "fixture".into(),
+        processor_url: url,
+        processor_key: "fixture".into(),
+        ..Models::default()
+    }))
+    .await;
+    for category in ["active", "inactive", "idea"] {
+        let id = Uuid::new_v4();
+        assert_eq!(
+            upload_category(&h, id, "task", b"fixture", Some(category))
+                .await
+                .status(),
+            201
+        );
+        for _ in 0..8 {
+            worker::run_once(h.state.clone()).await.unwrap();
+        }
+        let db = h.state.lock().unwrap();
+        let recording = store::recording(&db, &id.to_string()).unwrap().unwrap();
+        assert_eq!(recording["state"], "ready");
+        let key = format!("{}/{}", h.project, recording["task_id"].as_str().unwrap());
+        let mut task = store::record(&db, "task", &key).unwrap().unwrap().value;
+        assert_eq!(
+            task["extensions"]["pts.inactive"]
+                .as_bool()
+                .unwrap_or(false),
+            category == "inactive"
+        );
+        assert_eq!(
+            task["extensions"]["pts.idea"].as_bool().unwrap_or(false),
+            category == "idea"
+        );
+        assert_eq!(task["extensions"]["pts.voice_recording_id"], id.to_string());
+        task["extensions"]["pts.inactive"] = json!(false);
+        task["extensions"]["pts.idea"] = json!(category != "idea");
+        store::put(&db, "task", &key, &task).unwrap();
+        db.execute(
+            "UPDATE recordings SET state='transcribed',stage='llm' WHERE id=?1",
+            [id.to_string()],
+        )
+        .unwrap();
+        drop(db);
+        for _ in 0..4 {
+            worker::run_once(h.state.clone()).await.unwrap();
+        }
+        assert_eq!(
+            store::record(&h.state.lock().unwrap(), "task", &key)
+                .unwrap()
+                .unwrap()
+                .value,
+            task
+        );
+    }
+    assert_eq!(
+        store::records(&h.state.lock().unwrap())
+            .unwrap()
+            .iter()
+            .filter(|r| r.kind == "task")
+            .count(),
+        3
+    );
+    server.abort();
+}
+
 async fn models(failures: Arc<AtomicUsize>) -> (String, tokio::task::JoinHandle<()>) {
     let router=Router::new().route("/v1/transcribe",post(||async{Json(json!({"text":"Подготовить заметки для встречи.","language":"ru","model":"medium","duration_seconds":2.0}))})).route("/v2/process",post(move|Json(v):Json<Value>|{let failures=failures.clone();async move {if failures.try_update(Ordering::SeqCst,Ordering::SeqCst,|n|n.checked_sub(1)).is_ok(){return (StatusCode::SERVICE_UNAVAILABLE,Json(json!({"error":"test"})))}(StatusCode::OK,Json(json!({"mode":"task","title":"Название задачи","description":v["text"],"model":"fixture","prompt_version":"test","mock":false})))}}));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

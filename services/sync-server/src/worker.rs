@@ -10,6 +10,7 @@ struct Job {
     id: String,
     kind: String,
     project: Option<String>,
+    category: String,
     stage: String,
     transcript: Option<String>,
     task_id: Option<String>,
@@ -102,7 +103,7 @@ fn claim_models(state: &State, models: &Models) -> Result<Option<Job>> {
             return Ok(None);
         }
     }
-    let job = tx.query_row(&format!("SELECT id,kind,project_id,created_at,stage,transcript,task_id,attempts FROM recordings WHERE {eligible}{batch_filter} ORDER BY created_at,id LIMIT 1"),args,|r|Ok(Job{id:r.get(0)?,kind:r.get(1)?,project:r.get(2)?,stage:r.get(4)?,transcript:r.get(5)?,task_id:r.get(6)?,attempts:r.get(7)?})).optional()?;
+    let job = tx.query_row(&format!("SELECT id,kind,project_id,created_at,stage,transcript,task_id,attempts,category FROM recordings WHERE {eligible}{batch_filter} ORDER BY created_at,id LIMIT 1"),args,|r|Ok(Job{id:r.get(0)?,kind:r.get(1)?,project:r.get(2)?,stage:r.get(4)?,transcript:r.get(5)?,task_id:r.get(6)?,attempts:r.get(7)?,category:r.get(8)?})).optional()?;
     if let Some(j) = &job {
         tx.execute(
             "UPDATE recordings SET state=?1 WHERE id=?2",
@@ -568,7 +569,13 @@ async fn process(
         let id = job.task_id.as_deref().unwrap();
         let key = format!("{project}/{id}");
         if store::record(&tx, "task", &key)?.is_none() {
-            let task = json!({"schema_version":2,"id":id,"project_id":project,"parent_task_id":null,"title":result.title,"description":result.description,"status":"todo","priority":"none","planned_on":null,"due":null,"tags":[],"checklist":[],"file_links":[],"source":null,"created_at":now(),"updated_at":now(),"completed_at":null,"deleted_at":null,"revision":1,"extensions":{"pts.voice_recording_id":job.id}});
+            let mut task = json!({"schema_version":2,"id":id,"project_id":project,"parent_task_id":null,"title":result.title,"description":result.description,"status":"todo","priority":"none","planned_on":null,"due":null,"tags":[],"checklist":[],"file_links":[],"source":null,"created_at":now(),"updated_at":now(),"completed_at":null,"deleted_at":null,"revision":1,"extensions":{"pts.voice_recording_id":job.id}});
+            match job.category.as_str() {
+                "inactive" => task["extensions"]["pts.inactive"] = json!(true),
+                "idea" => task["extensions"]["pts.idea"] = json!(true),
+                "active" => (),
+                _ => return Err(Error::bad("Invalid stored task category")),
+            }
             let typed: pts_domain::Task = serde_json::from_value(task.clone())?;
             typed
                 .validate()

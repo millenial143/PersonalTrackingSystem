@@ -238,6 +238,8 @@ def emulator(args: argparse.Namespace) -> None:
                 print("E2E recordings: " + json.dumps(report["recordings"]), flush=True)
             else:
                 instrument(serial, env, "DeviceTests", [], 180)
+                instrument(serial, env, "CategoryDataTests", [], 120)
+                instrument(serial, env, "MobileUiTests", [], 120)
             screenshots(serial, env)
             if args.command != "emulator-e2e":
                 instrument(serial, env, "PersistenceSeedTest", [], 60)
@@ -269,11 +271,17 @@ def instrument(serial: list, env: dict, cls: str, extra: list, timeout: int) -> 
 
 
 def screenshots(serial: list, env: dict) -> None:
-    for tab, name in enumerate(("tasks", "diary", "settings")):
-        run([*serial, "shell", "am", "start", "-W", "-n", COMPONENT, "--ei", "start_tab", str(tab)], env=env)
-        time.sleep(1)
-        with (ARTIFACTS / (name + ".png")).open("wb") as image:
-            subprocess.run([str(x) for x in [*serial, "exec-out", "screencap", "-p"]], env=env, stdout=image, check=True, timeout=20)
+    # This helper is called only for the isolated automated-test AVD.
+    try:
+        for mode, suffix in (("no", ""), ("yes", "-dark")):
+            run([*serial, "shell", "cmd", "uimode", "night", mode], env=env)
+            for tab, name in enumerate(("tasks", "diary", "settings")):
+                run([*serial, "shell", "am", "start", "-W", "-n", COMPONENT, "--ei", "start_tab", str(tab)], env=env)
+                time.sleep(1)
+                with (ARTIFACTS / (name + suffix + ".png")).open("wb") as image:
+                    subprocess.run([str(x) for x in [*serial, "exec-out", "screencap", "-p"]], env=env, stdout=image, check=True, timeout=20)
+    finally:
+        run([*serial, "shell", "cmd", "uimode", "night", "no"], env=env)
 
 
 def main() -> None:

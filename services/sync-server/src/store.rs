@@ -87,6 +87,18 @@ pub fn open(root: PathBuf, models: Option<Models>) -> Result<Shared> {
             )?;
         }
     }
+    let has_category = migration
+        .prepare("PRAGMA table_info(recordings)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<std::result::Result<Vec<_>, _>>()?
+        .iter()
+        .any(|name| name == "category");
+    if !has_category {
+        migration.execute(
+            "ALTER TABLE recordings ADD COLUMN category TEXT NOT NULL DEFAULT 'active'",
+            [],
+        )?;
+    }
     migration.execute_batch("CREATE TABLE IF NOT EXISTS processing_round (id INTEGER PRIMARY KEY CHECK(id=1), round_id TEXT NOT NULL, phase TEXT NOT NULL); CREATE TABLE IF NOT EXISTS processing_batch (recording_id TEXT NOT NULL,stage TEXT NOT NULL,closed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(recording_id,stage));")?;
     migration.commit()?;
     conn.execute(
@@ -125,7 +137,7 @@ pub fn bump(conn: &Connection) -> Result<u64> {
 }
 pub fn info(conn: &Connection) -> Result<Value> {
     Ok(
-        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?}),
+        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"recording_task_categories":["active","inactive","idea"]}}),
     )
 }
 pub fn record(conn: &Connection, kind: &str, id: &str) -> Result<Option<Record>> {
@@ -182,6 +194,7 @@ pub fn records(conn: &Connection) -> Result<Vec<Record>> {
 pub fn snapshot(conn: &Connection) -> Result<Value> {
     let mut out = info(conn)?;
     out.as_object_mut().unwrap().remove("api_version");
+    out.as_object_mut().unwrap().remove("capabilities");
     out["revision"] = json!(revision(conn)?);
     let values = records(conn)?;
     if values.len() > RECORD_LIMIT {
@@ -517,6 +530,15 @@ pub fn recording(conn: &Connection, id: &str) -> Result<Option<Value>> {
         {
             value[name] = json!(field);
         }
+        let category: String =
+            conn.query_row("SELECT category FROM recordings WHERE id=?1", [id], |r| {
+                r.get(0)
+            })?;
+        value["category"] = if value["kind"] == "task" {
+            json!(category)
+        } else {
+            Value::Null
+        };
         Ok(Some(value))
     } else {
         Ok(None)
@@ -700,7 +722,7 @@ mod compatibility_tests {
     fn legacy_recording_migration_preserves_data_and_is_repeatable() {
         let dir = tempfile::tempdir().unwrap();
         let conn = Connection::open(dir.path().join("sync.sqlite3")).unwrap();
-        conn.execute_batch("CREATE TABLE recordings(id TEXT PRIMARY KEY,kind TEXT NOT NULL,project_id TEXT,created_at TEXT NOT NULL,audio_sha256 TEXT NOT NULL,audio_bytes INTEGER NOT NULL,state TEXT NOT NULL,stage TEXT NOT NULL,transcript TEXT,result_text TEXT,task_id TEXT,attempts INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL DEFAULT 0,error TEXT); INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript,result_text) VALUES('legacy','diary','2026-01-01T00:00:00Z','hash',1,'ready','done','original','processed');").unwrap();
+        conn.execute_batch("CREATE TABLE recordings(id TEXT PRIMARY KEY,kind TEXT NOT NULL,project_id TEXT,created_at TEXT NOT NULL,audio_sha256 TEXT NOT NULL,audio_bytes INTEGER NOT NULL,state TEXT NOT NULL,stage TEXT NOT NULL,transcript TEXT,result_text TEXT,task_id TEXT,attempts INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL DEFAULT 0,error TEXT); INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript,result_text) VALUES('legacy','diary','2026-01-01T00:00:00Z','hash',1,'ready','done','original','processed'); INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript,result_text) VALUES('legacy-task','task','2026-01-01T00:00:00Z','task-hash',2,'transcribed','llm','task original','task processed');").unwrap();
         drop(conn);
         for _ in 0..2 {
             let state = State::open(dir.path().into(), None).unwrap();
@@ -710,6 +732,13 @@ mod compatibility_tests {
             assert_eq!(value["transcript"], "original");
             assert_eq!(value["result_text"], "processed");
             assert!(value["result_title"].is_null());
+            assert!(value["category"].is_null());
+            let task = recording(&state.lock().unwrap(), "legacy-task")
+                .unwrap()
+                .unwrap();
+            assert_eq!(task["category"], "active");
+            assert_eq!(task["transcript"], "task original");
+            assert_eq!(task["state"], "transcribed");
         }
     }
 

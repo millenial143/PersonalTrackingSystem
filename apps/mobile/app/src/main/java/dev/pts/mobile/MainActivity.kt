@@ -6,11 +6,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,12 +20,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private val navigationEvent = mutableIntStateOf(0)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         if (BuildConfig.DEBUG) startTab.intValue = intent.getIntExtra("start_tab", 0).coerceIn(0, 2)
         setContent { TrackerScreen(this, startTab.intValue, navigationEvent.intValue) }
     }
@@ -50,8 +51,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-
-private val Palette = lightColorScheme(primary = Color(0xFF536B50), secondary = Color(0xFF716650), background = Color(0xFFF7F8F3), surface = Color.White, surfaceVariant = Color(0xFFE9EEE4))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,6 +67,7 @@ fun TrackerScreen(activity: ComponentActivity, initialTab: Int = 0, navigationEv
     LaunchedEffect(initialTab, navigationEvent) { tab = initialTab }
     LaunchedEffect(tab) { listState.scrollToItem(0) }
     var selectedProject by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by remember { mutableStateOf(TaskCategory.ACTIVE) }
     var busy by remember { mutableStateOf(false) }
     var pendingRecord by remember { mutableStateOf<(() -> Unit)?>(null) }
     var deleteDraft by remember { mutableStateOf<RecordingRow?>(null) }
@@ -83,11 +83,11 @@ fun TrackerScreen(activity: ComponentActivity, initialTab: Int = 0, navigationEv
         try { activity.startForegroundService(Intent(activity, RecordingService::class.java).setAction(RecordingService.START).putExtra("id", id)) }
         catch (error: Exception) { repo.message.value = Repository.safeMessage(error) }
     }
-    fun start(kind: String, project: String?, resumeId: String? = null) {
+    fun start(kind: String, project: String?, resumeId: String? = null, category: String = TaskCategory.ACTIVE) {
         scope.launch {
             busy = true
             try {
-                val id = resumeId ?: withContext(Dispatchers.IO) { repo.createDraft(kind, project).id }
+                val id = resumeId ?: withContext(Dispatchers.IO) { repo.createDraft(kind, project, category).id }
                 startService(id)
             } catch (error: Exception) { repo.message.value = Repository.safeMessage(error) }
             finally { busy = false }
@@ -106,23 +106,28 @@ fun TrackerScreen(activity: ComponentActivity, initialTab: Int = 0, navigationEv
         }
     }
 
-    MaterialTheme(colorScheme = Palette) {
-        Scaffold(containerColor = Palette.background, topBar = {
-            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp)) {
-                Text("Personal Tracking System", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Идеи под рукой", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    TrackerTheme {
+        Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+                    Text("Personal Tracking System", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
             }
         }, bottomBar = {
-            NavigationBar(containerColor = Color.White) {
-                listOf("Задачи" to "✓", "Дневник" to "✎", "Настройки" to "⚙").forEachIndexed { index, (label, symbol) ->
-                    NavigationBarItem(selected = tab == index, onClick = { tab = index }, icon = { Text(symbol, fontSize = 23.sp) }, label = { Text(label) }, modifier = Modifier.testTag("tab-$index"))
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                    listOf("Задачи" to TrackerIcons.Tasks, "Дневник" to TrackerIcons.Diary, "Настройки" to TrackerIcons.Settings).forEachIndexed { index, (label, icon) ->
+                        NavigationBarItem(selected = tab == index, onClick = { tab = index }, icon = { Icon(icon, contentDescription = null) }, label = { Text(label) }, modifier = Modifier.testTag("tab-$index"))
+                    }
                 }
             }
         }) { padding ->
             if (!ready) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            else LazyColumn(Modifier.fillMaxSize().padding(padding).testTag("main-list"), state = listState, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            else LazyColumn(Modifier.fillMaxSize().padding(padding).testTag("main-list"), state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (message != null) item {
-                    Card(colors = CardDefaults.cardColors(containerColor = Palette.surfaceVariant)) {
+                    TrackerCard {
                         Column(Modifier.padding(14.dp)) { Text(message.orEmpty(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("message")); TextButton(onClick = { repo.message.value = null }) { Text("Понятно") } }
                     }
                 }
@@ -130,33 +135,28 @@ fun TrackerScreen(activity: ComponentActivity, initialTab: Int = 0, navigationEv
                 else {
                     item {
                         Text(if (tab == 0) "Голосовые задачи" else "Мой дневник", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(if (tab == 0) "Выберите проект и расскажите, что нужно сделать." else "Сохраните мысли голосом. Тексты появятся в вашей папке дневника.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (connection == null) item {
-                        Card { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { Text("Подключите свой сервер", style = MaterialTheme.typography.titleMedium); Text("Адрес и ключ устройства нужны для отправки записей."); Button(onClick = { tab = 2 }) { Text("Настроить подключение") } } }
+                        TrackerCard { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Text("Подключите свой сервер", style = MaterialTheme.typography.titleMedium); Text("Адрес и ключ устройства нужны для отправки записей.", style = MaterialTheme.typography.bodyMedium); Button(onClick = { tab = 2 }, shape = MaterialTheme.shapes.medium, modifier = Modifier.heightIn(min = 48.dp)) { Text("Настроить подключение") } } }
                     }
                     if (tab == 0 && connection != null) item {
-                        Card { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Проект", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { action { repo.refreshProjects() } }, enabled = !busy, modifier = Modifier.testTag("refresh-projects")) { Text("Обновить") }
-                            }
-                            if (projects.isEmpty()) Text("Сначала синхронизируйте проекты с компьютера, затем обновите список.", style = MaterialTheme.typography.bodyMedium)
-                            projects.forEach { project ->
-                                val chosen = selectedProject == project.id
-                                Row(Modifier.fillMaxWidth().background(if (chosen) Palette.surfaceVariant else Color.Transparent, RoundedCornerShape(12.dp)).clickable { selectedProject = project.id }.padding(10.dp).testTag("project-${project.id}"), verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = chosen, onClick = { selectedProject = project.id })
-                                    Column { Text(project.name, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal); project.parentId?.let { parent -> projects.find { it.id == parent }?.let { Text(it.name, style = MaterialTheme.typography.labelSmall) } } }
-                                }
-                            }
-                        } }
+                        TaskDestinationPicker(projects, selectedProject, selectedCategory, busy,
+                            selectProject = { selectedProject = it }, selectCategory = { selectedCategory = it },
+                            refresh = { action { repo.refreshProjects() } })
                     }
                     item {
-                        Button(onClick = { withMicrophone { start(if (tab == 0) "task" else "diary", if (tab == 0) selectedProject else null) } },
-                            enabled = connection != null && !busy && recordings.none { it.status == "recording" } && (tab == 1 || selectedProject != null),
-                            modifier = Modifier.fillMaxWidth().height(78.dp).testTag("start-recording"), shape = RoundedCornerShape(22.dp)) {
-                            Text(if (tab == 0) "●  Надиктовать задачу" else "●  Сделать запись", style = MaterialTheme.typography.titleMedium)
+                        Button(onClick = {
+                            // Capture the destination before a permission dialog can delay creation.
+                            val kind = if (tab == 0) "task" else "diary"
+                            val project = if (tab == 0) selectedProject else null
+                            val category = if (tab == 0) selectedCategory else TaskCategory.ACTIVE
+                            withMicrophone { start(kind, project, category = category) }
+                        },
+                            enabled = connection != null && !busy && recordings.none { it.status == "recording" } && (tab == 1 || projects.any { it.id == selectedProject }),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("start-recording"), shape = RoundedCornerShape(8.dp)) {
+                            Icon(TrackerIcons.Microphone, contentDescription = null)
+                            Spacer(Modifier.width(10.dp))
+                            Text(if (tab == 0) "Надиктовать задачу" else "Сделать запись", style = MaterialTheme.typography.titleMedium)
                         }
                     }
                     item { Text("Мои записи", style = MaterialTheme.typography.titleMedium) }
@@ -175,27 +175,91 @@ fun TrackerScreen(activity: ComponentActivity, initialTab: Int = 0, navigationEv
 }
 
 @Composable
-private fun RecordingCard(row: RecordingRow, busy: Boolean, resume: () -> Unit, pause: () -> Unit, finish: () -> Unit, retry: () -> Unit, delete: () -> Unit, reselect: () -> Unit) {
+private fun TrackerCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), content = content)
+}
+
+@Composable
+internal fun TaskDestinationPicker(projects: List<ProjectRow>, selectedProject: String?, selectedCategory: String, busy: Boolean,
+    selectProject: (String) -> Unit, selectCategory: (String) -> Unit, refresh: () -> Unit) {
+    var projectMenu by remember { mutableStateOf(false) }
+    var categoryMenu by remember { mutableStateOf(false) }
+    val projectName = projects.find { it.id == selectedProject }?.let { it.name.takeIf(String::isNotBlank) ?: "Без названия" } ?: "Выберите проект"
+    TrackerCard {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { projectMenu = true }, enabled = !busy && projects.isNotEmpty(), shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("project-selector").semantics { stateDescription = projectName },
+                        contentPadding = PaddingValues(horizontal = 12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                            Text("Проект", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(projectName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Icon(TrackerIcons.Chevron, contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
+                    DropdownMenu(expanded = projectMenu, onDismissRequest = { projectMenu = false }, modifier = Modifier.heightIn(max = 320.dp)) {
+                        projects.forEach { project ->
+                            DropdownMenuItem(text = {
+                                Column {
+                                    Text(project.name.takeIf { it.isNotBlank() } ?: "Без названия")
+                                    projects.find { it.id == project.parentId }?.name?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                }
+                            }, onClick = { selectProject(project.id); projectMenu = false },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("project-${project.id}").semantics { stateDescription = if (project.id == selectedProject) "Выбран" else "Не выбран" })
+                        }
+                    }
+                }
+                IconButton(onClick = refresh, enabled = !busy, modifier = Modifier.size(48.dp).testTag("refresh-projects")) {
+                    Icon(TrackerIcons.Refresh, contentDescription = "Обновить проекты")
+                }
+            }
+            if (projects.isEmpty()) Text("Сначала синхронизируйте проекты с компьютера, затем обновите список.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box {
+                OutlinedButton(onClick = { categoryMenu = true }, enabled = !busy, shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("category-selector").semantics { stateDescription = TaskCategory.label(selectedCategory) },
+                    contentPadding = PaddingValues(horizontal = 12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Text("Категория", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.weight(1f))
+                    Text(TaskCategory.label(selectedCategory), style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(TrackerIcons.Chevron, contentDescription = null, modifier = Modifier.size(20.dp))
+                }
+                DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
+                    TaskCategory.values.forEach { category ->
+                        DropdownMenuItem(text = { Text(TaskCategory.label(category)) }, onClick = { selectCategory(category); categoryMenu = false },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("category-$category").semantics { stateDescription = if (category == selectedCategory) "Выбрана" else "Не выбрана" })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RecordingCard(row: RecordingRow, busy: Boolean, resume: () -> Unit, pause: () -> Unit, finish: () -> Unit, retry: () -> Unit, delete: () -> Unit, reselect: () -> Unit) {
     val state = when (row.status) { "recording" -> "Идёт запись"; "paused" -> "На паузе"; "encoding" -> "Подготовка MP3"; "queued" -> "Ожидает отправки"; "uploading" -> "Отправка"; "processing" -> "Отправлено · обработка"; "ready" -> "Готово"; else -> "Нужно внимание" }
-    Card(Modifier.fillMaxWidth().testTag("recording-${row.id}"), colors = CardDefaults.cardColors(containerColor = if (row.status == "recording") Color(0xFFFFEFEA) else Color.White)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth()) { Text(state, style = MaterialTheme.typography.labelLarge, color = Palette.primary, modifier = Modifier.weight(1f)); val seconds = row.pcmBytes / 32000; Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = MaterialTheme.typography.labelLarge) }
-            Text(row.resultText?.take(160)?.takeIf { row.kind == "task" } ?: if (row.kind == "task") row.projectName else "Дневниковая запись", style = MaterialTheme.typography.titleMedium)
+    TrackerCard(Modifier.testTag("recording-${row.id}")) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth()) { Text(state, style = MaterialTheme.typography.labelMedium, color = if (row.status == "recording") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f)); val seconds = row.pcmBytes / 32000; Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = MaterialTheme.typography.labelMedium) }
+            Text(if (row.kind == "task") row.resultText?.trim()?.takeIf { it.isNotEmpty() }?.take(160) ?: row.projectName.takeIf { it.isNotBlank() } ?: "Голосовая задача" else "Дневниковая запись", style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("recording-title-${row.id}"))
+            if (row.kind == "task") Text(TaskCategory.label(row.category), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("recording-category-${row.id}"))
             Text(runCatching { DateTimeFormatter.ofPattern("d MMM · HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(row.createdAt)) }.getOrDefault(row.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (row.error != null) Text(row.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (row.localAudioDeleted) Text("Аудио на сервере · локальная копия удалена", style = MaterialTheme.typography.labelSmall)
             when (row.status) {
-                "recording" -> Button(onClick = pause, modifier = Modifier.testTag("pause-${row.id}")) { Text("Пауза") }
+                "recording" -> Button(onClick = pause, shape = MaterialTheme.shapes.medium, modifier = Modifier.heightIn(min = 48.dp).testTag("pause-${row.id}")) { Icon(TrackerIcons.Pause, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Пауза") }
                 "paused" -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = resume, enabled = !busy && row.pcmBytes < RecordingPolicy.MAX_PCM_BYTES, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f).testTag("resume-${row.id}")) { Text("Продолжить") }
-                        OutlinedButton(onClick = finish, enabled = !busy && row.pcmBytes >= 8000, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f).testTag("finish-${row.id}")) { Text("Завершить") }
+                        Button(onClick = resume, enabled = !busy && row.pcmBytes < RecordingPolicy.MAX_PCM_BYTES, shape = MaterialTheme.shapes.medium, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("resume-${row.id}")) { Text("Продолжить") }
+                        OutlinedButton(onClick = finish, enabled = !busy && row.pcmBytes >= 8000, shape = MaterialTheme.shapes.medium, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("finish-${row.id}")) { Text("Завершить") }
                     }
-                    TextButton(onClick = delete, enabled = !busy) { Text("Удалить черновик") }
+                    TextButton(onClick = delete, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Удалить черновик") }
                 }
                 "failed" -> {
-                    if (!row.serverAck && row.errorCode == "PROJECT_UNAVAILABLE") TextButton(onClick = reselect, enabled = !busy) { Text("Выбрать другой проект") }
-                    else OutlinedButton(onClick = retry, enabled = !busy, modifier = Modifier.testTag("retry-${row.id}")) { Text("Повторить") }
+                    if (!row.serverAck && row.errorCode == "PROJECT_UNAVAILABLE") TextButton(onClick = reselect, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Выбрать другой проект") }
+                    else OutlinedButton(onClick = retry, enabled = !busy, shape = MaterialTheme.shapes.medium, modifier = Modifier.heightIn(min = 48.dp).testTag("retry-${row.id}")) { Text("Повторить") }
                 }
             }
         }
@@ -218,7 +282,7 @@ private fun SettingsPanel(activity: ComponentActivity, repo: Repository, connect
             catch (error: Exception) { repo.message.value = Repository.safeMessage(error) }
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         Text("Подключение", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
         Text("Ваш сервер хранит записи и синхронизирует их с компьютером.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(address, { address = it }, label = { Text("Адрес сервера") }, placeholder = { Text("https://my-server.example") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("server-address"))
@@ -226,12 +290,12 @@ private fun SettingsPanel(activity: ComponentActivity, repo: Repository, connect
         OutlinedTextField(token, { token = it.take(4096) }, label = { Text("Ключ устройства") }, placeholder = { Text(if (connection != null) "Сохранён; введите новый для замены" else "Ключ роли mobile") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().testTag("server-token"))
         Row(verticalAlignment = Alignment.CenterVertically) { Text(if (ca.isBlank()) "Системные сертификаты" else "Добавлен доверенный CA", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall); TextButton(onClick = { certificatePicker.launch(arrayOf("*/*")) }) { Text("Выбрать CA") } }
         if (ca.isNotBlank()) TextButton(onClick = { ca = "" }) { Text("Убрать дополнительный CA") }
-        Button(onClick = { val typedToken = token; val typedAddress = address; val typedPort = port; val typedCa = ca; action { repo.connect(typedAddress, typedPort, typedToken, typedCa) }; token = "" }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("connect")) { Text(if (busy) "Проверяем…" else "Сохранить и проверить") }
+        Button(onClick = { val typedToken = token; val typedAddress = address; val typedPort = port; val typedCa = ca; action { repo.connect(typedAddress, typedPort, typedToken, typedCa) }; token = "" }, enabled = !busy, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("connect")) { Text(if (busy) "Проверяем…" else "Сохранить и проверить") }
         if (connection != null) Text("Подключено к ${connection.endpoint}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("connected"))
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Text("Место на устройстве", style = MaterialTheme.typography.titleLarge)
         Text("Можно удалить локальное аудио, которое сервер уже надёжно сохранил. Черновики и неотправленные записи останутся.", style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onClick = { action { repo.clearSent() } }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("clear-sent")) { Text("Удалить отправленные записи") }
+        OutlinedButton(onClick = { action { repo.clearSent() } }, enabled = !busy, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("clear-sent")) { Text("Удалить отправленные записи") }
         Text("Personal Tracking System · ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

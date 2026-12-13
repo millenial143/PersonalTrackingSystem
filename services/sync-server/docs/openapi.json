@@ -62,7 +62,7 @@
           "Service"
         ],
         "summary": "Server and database identity",
-        "description": "Before the first desktop sync database_id and personal_project_id are null.\n\nRole: desktop or mobile.",
+        "description": "Before the first desktop sync database_id and personal_project_id are null.\n\nRole: desktop or mobile.\n\ncapabilities.recording_task_categories lists active, inactive and idea. Before each non-active upload, clients must fetch fresh info and require the selected category; absent support means upgrade sync-server, not fallback to active.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -448,7 +448,7 @@
           "Recordings"
         ],
         "summary": "Upload an MP3 with a stable recording ID",
-        "description": "Raw MP3, not multipart/base64. Maximum 128 MiB; processor supports up to 2 hours. For task, project_id is required and must be an available nonpersonal project. For diary project_id must be absent. Audio is fsynced and metadata committed before ACK. Same ID, bytes/hash and metadata returns 200; different metadata or content returns 409 RECORDING_MISMATCH. A new task recording publishes at most one task. Do not change project after an ambiguous timeout; GET or repeat identical PUT first.\n\nRole: desktop or mobile.",
+        "description": "Raw MP3, not multipart/base64. Maximum 128 MiB; processor supports up to 2 hours. For task, project_id is required and must be an available nonpersonal project. For diary project_id must be absent. Audio is fsynced and metadata committed before ACK. Same ID, bytes/hash and metadata returns 200; different metadata or content returns 409 RECORDING_MISMATCH. A new task recording publishes at most one task. Do not change project after an ambiguous timeout; GET or repeat identical PUT first.\n\nRole: desktop or mobile.\n\nTask category is immutable upload metadata: active (default), inactive or idea. Diary must not include category. Identical retries include category equivalence, so omitted and explicit active match. Category mismatch returns 409 before stored audio or metadata are changed. Successful publication maps inactive to extensions[\"pts.inactive\"]=true and idea to extensions[\"pts.idea\"]=true; active omits both. Processing retries preserve an already published task and any subsequent user category edits.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -567,6 +567,20 @@
               "format": "uuid"
             },
             "description": "Required for task; absent for diary."
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "inactive",
+                "idea"
+              ],
+              "default": "active"
+            },
+            "description": "Task category, immutable on retry. Omitted task category is active for old clients; forbidden for diary, even active."
           },
           {
             "name": "X-Audio-SHA256",
@@ -1078,13 +1092,34 @@
             "type": "string",
             "format": "uuid",
             "nullable": true
+          },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "recording_task_categories": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "inactive",
+                    "idea"
+                  ]
+                },
+                "description": "Supported task upload categories. Clients must freshly confirm support before uploading a non-active task to avoid older servers silently ignoring the query."
+              }
+            },
+            "required": [
+              "recording_task_categories"
+            ]
           }
         },
         "required": [
           "api_version",
           "server_id",
           "database_id",
-          "personal_project_id"
+          "personal_project_id",
+          "capabilities"
         ]
       },
       "Project": {
@@ -1925,6 +1960,17 @@
             "type": "string",
             "nullable": true,
             "description": "Validated processor task result; null for historical recordings and before successful processing."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "active",
+              "inactive",
+              "idea",
+              null
+            ],
+            "nullable": true,
+            "description": "Immutable upload category for task recordings; active for historical tasks and omitted task query. Always null for diary."
           }
         },
         "required": [
@@ -1942,7 +1988,8 @@
           "result_title",
           "result_description",
           "result_model",
-          "result_prompt_version"
+          "result_prompt_version",
+          "category"
         ]
       },
       "RecordingResult": {

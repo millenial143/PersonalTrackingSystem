@@ -15,7 +15,7 @@
 
 `GET /health` → `200 {"status":"ok","service":"pts-sync"}`. Health не раскрывает записи или конфигурацию.
 
-`GET /v1/info` → `200 {"api_version":1,"server_id":"uuid","database_id":null,"personal_project_id":null}`. `server_id` создаётся один раз и переживает рестарт; два последних поля становятся UUID после инициализации базы. Клиенты закрепляют server ID и origin; изменение адреса не разрешает отправить старую очередь другому серверу.
+`GET /v1/info` → `200 {"api_version":1,"server_id":"uuid","database_id":null,"personal_project_id":null,"capabilities":{"recording_task_categories":["active","inactive","idea"]}}`. `server_id` создаётся один раз и переживает рестарт; поля базы/личного проекта становятся UUID после инициализации. Клиенты закрепляют server ID и origin; изменение адреса не разрешает отправить старую очередь другому серверу. Отсутствие capabilities у старого сервера означает отсутствие гарантированной поддержки категории голосовой задачи.
 
 `GET /v1/projects` → `200 {"database_id":"uuid-or-null","projects":[{"id":"uuid","name":"Проект","description":"","parent_project_id":null}]}`. Только неархивные проекты, кроме «Личное». Иерархия использует переносимое `parent_project_id`; локальные пути не возвращаются. До первичной desktop-синхронизации список пуст.
 
@@ -89,13 +89,15 @@ Project/Task проверяются общими Rust-моделями и вал
 
 ```json
 {"recording":{
-  "id":"uuid","kind":"task","project_id":"uuid","state":"accepted",
+  "id":"uuid","kind":"task","project_id":"uuid","category":"active","state":"accepted",
   "audio_sha256":"hex","audio_bytes":12345,"created_at":"2026-12-10T00:00:00Z",
   "transcript":null,"result_text":null,"task_id":null,"error":null
 }}
 ```
 
-ACK выдаётся только после проверки размера/хеша, fsync аудио, атомарной публикации и фиксации записи/очереди в SQLite. Уникальность UUID глобальна в базе сервера. Отличие kind/project/date/hash/bytes при повторе — 409 `RECORDING_MISMATCH`. Неполное тело/обрыв/несовпадение хеша не создают ACK. Temporary upload не виден как принятая запись. Recovery сверяет файлы и SQLite; ACK-нутые аудиофайлы никогда не удаляются автоматически.
+Для task необязательный query-параметр `category=active|inactive|idea` задаёт категорию; отсутствие означает active. Для diary параметр запрещён, поле ответа category равно null. Значение хранится как метаданные записи и применяется при первой публикации задачи. Прежние записи остаются active. Неизвестная категория отклоняется без приёма записи.
+
+ACK выдаётся только после проверки размера/хеша, fsync аудио, атомарной публикации и фиксации записи/очереди в SQLite. Уникальность UUID глобальна в базе сервера. Отличие kind/project/category/date/hash/bytes при повторе — 409 `RECORDING_MISMATCH`. Неполное тело/обрыв/несовпадение хеша не создают ACK. Temporary upload не виден как принятая запись. Recovery сверяет файлы и SQLite; ACK-нутые аудиофайлы никогда не удаляются автоматически.
 
 Отключённые конфигурацией этапы обработки не блокируют запуск API: сервер пишет предупреждения, а записи остаются в `accepted` (ожидание Whisper) или `transcribed` (ожидание LLM), не расходуя попытки. Поле `transcript` сохраняется до обращения к LLM. После настройки этапа/пересоздания контейнера обработка продолжается.
 

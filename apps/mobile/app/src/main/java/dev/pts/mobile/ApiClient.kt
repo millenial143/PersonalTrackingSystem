@@ -50,7 +50,10 @@ class ApiClient(private val settings: ConnectionSettings) {
     fun get(path: String): JSONObject = request("GET", path)
     fun post(path: String, body: JSONObject): JSONObject = request("POST", path, body)
     fun upload(row: RecordingRow, file: File): JSONObject {
-        val query = "?kind=${row.kind}" + (row.projectId?.let { "&project_id=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+        if (row.kind == "task") TaskCategory.requireValid(row.category)
+        val query = "?kind=${row.kind}" + (row.projectId?.let { "&project_id=" + URLEncoder.encode(it, "UTF-8") } ?: "") +
+            // Omitting active keeps old servers with strict query parsing compatible.
+            (if (row.kind == "task" && row.category != TaskCategory.ACTIVE) "&category=" + row.category else "")
         return request("PUT", "/v1/recordings/${row.id}$query", audio = file, headers = mapOf("X-Audio-SHA256" to requireNotNull(row.audioSha), "X-Created-At" to row.createdAt))
     }
     private fun request(method: String, path: String, json: JSONObject? = null, audio: File? = null, headers: Map<String, String> = emptyMap()): JSONObject {

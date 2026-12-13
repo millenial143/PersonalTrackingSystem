@@ -119,6 +119,7 @@ async fn sync(
 struct UploadQuery {
     kind: String,
     project_id: Option<String>,
+    category: Option<String>,
 }
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str> {
     headers
@@ -141,6 +142,18 @@ async fn upload(
             "Task requires project; diary must not specify project",
         ));
     }
+    if q.kind == "diary" && q.category.is_some() {
+        return Err(Error::bad("Diary must not specify task category"));
+    }
+    let category = if q.kind == "task" {
+        let category = q.category.as_deref().unwrap_or("active");
+        if !["active", "inactive", "idea"].contains(&category) {
+            return Err(Error::bad("Invalid task category"));
+        }
+        Some(category)
+    } else {
+        None
+    };
     if let Some(project) = &q.project_id {
         uuid(project)?;
     }
@@ -188,7 +201,7 @@ async fn upload(
         if size==0||format!("{:x}",digest.finalize())!=sha{return Err(Error::bad("Audio hash or size mismatch"))}file.sync_all().await?;drop(file);
         let mut db=s.lock()?;let tx=db.transaction()?;
         if let Some(old)=store::recording(&tx,&id)?{
-            if old["kind"]!=q.kind||old["project_id"]!=json!(q.project_id)||old["created_at"]!=created||old["audio_sha256"]!=sha||old["audio_bytes"]!=json!(size){return Err(Error::conflict("RECORDING_MISMATCH","Recording ID already has different data"))}
+            if old["kind"]!=q.kind||old["category"]!=json!(category)||old["project_id"]!=json!(q.project_id)||old["created_at"]!=created||old["audio_sha256"]!=sha||old["audio_bytes"]!=json!(size){return Err(Error::conflict("RECORDING_MISMATCH","Recording ID already has different data"))}
             return Ok((StatusCode::OK,Json(json!({"recording":old}))));
         }
         if let Some(project)=&q.project_id{store::project_available(&tx,project)?;}
@@ -196,7 +209,7 @@ async fn upload(
         if final_path.exists(){if fs::symlink_metadata(&final_path)?.file_type().is_symlink()||hash(&store::safe_read(&final_path,AUDIO_LIMIT)?)!=sha{return Err(Error::conflict("RECORDING_MISMATCH","Stored audio does not match"))}}
         else{fs::rename(&temp,&final_path)?;fs::File::open(final_path.parent().unwrap())?.sync_all()?;}
         let task_id=if q.kind=="task"{Some(Uuid::new_v4().to_string())}else{None};
-        tx.execute("INSERT INTO recordings(id,kind,project_id,created_at,audio_sha256,audio_bytes,state,stage,task_id) VALUES(?1,?2,?3,?4,?5,?6,'accepted','asr',?7)",params![id,q.kind,q.project_id,created,sha,size as i64,task_id])?;
+        tx.execute("INSERT INTO recordings(id,kind,project_id,created_at,audio_sha256,audio_bytes,state,stage,task_id,category) VALUES(?1,?2,?3,?4,?5,?6,'accepted','asr',?7,?8)",params![id,q.kind,q.project_id,created,sha,size as i64,task_id,category.unwrap_or("active")])?;
         let response=store::recording(&tx,&id)?.unwrap();tx.commit()?;Ok((StatusCode::CREATED,Json(json!({"recording":response}))))
     }.await;
     let _ = tokio::fs::remove_file(temp).await;

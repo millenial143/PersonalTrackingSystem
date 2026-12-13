@@ -38,7 +38,8 @@ fun Context.repository(): Repository = (applicationContext as TrackerApplication
 
 class Repository(private val context: Context, databaseName: String = "tracker.sqlite", settingsNamespace: String = "connection") {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val database = Room.databaseBuilder(context, TrackerDatabase::class.java, databaseName).build()
+    val database = Room.databaseBuilder(context, TrackerDatabase::class.java, databaseName)
+        .addMigrations(TrackerDatabase.MIGRATION_1_2).build()
     val dao = database.dao()
     val settings = SecureSettings(context, settingsNamespace)
     val ready = MutableStateFlow(false)
@@ -109,14 +110,15 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
         } }
     }
 
-    fun createDraft(kind: String, projectId: String?): RecordingRow {
+    fun createDraft(kind: String, projectId: String?, category: String = TaskCategory.ACTIVE): RecordingRow {
         require(kind in setOf("task", "diary"))
+        val draftCategory = if (kind == "task") TaskCategory.requireValid(category) else TaskCategory.ACTIVE
         val cfg = settings.load() ?: throw IllegalStateException("Сначала подключитесь к серверу в настройках")
         require(cfg.serverId.isNotBlank()) { "Сначала проверьте подключение" }
         require(RecordingService.activeId == null) { "Сначала поставьте текущую запись на паузу" }
         val project = if (kind == "task") dao.projects().find { it.id == projectId } ?: throw IllegalArgumentException("Выберите проект") else null
         checkSpace(16L * 1024 * 1024)
-        val row = RecordingRow(UUID.randomUUID().toString(), kind, project?.id, project?.name.orEmpty(), Instant.now().toString(), cfg.endpoint, cfg.serverId, cfg.databaseId)
+        val row = RecordingRow(UUID.randomUUID().toString(), kind, project?.id, project?.name.orEmpty(), Instant.now().toString(), cfg.endpoint, cfg.serverId, cfg.databaseId, category = draftCategory)
         FileOutputStream(pcm(row.id)).use { it.fd.sync() }
         syncDirectory(audioDirectory)
         dao.insert(row)
@@ -167,6 +169,14 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
             row = row.copy(databaseId = info.getString("database_id")); dao.update(row)
         }
         val response = if (!row.serverAck) {
+            if (row.kind == "task") {
+                TaskCategory.requireValid(row.category)
+                if (row.category != TaskCategory.ACTIVE) {
+                    val categories = info.optJSONObject("capabilities")?.optJSONArray("recording_task_categories")
+                    val supported = categories != null && (0 until categories.length()).any { categories.optString(it) == row.category }
+                    if (!supported) throw ApiException("CATEGORY_UNSUPPORTED", "Сервер не поддерживает выбранную категорию. Обновите сервер и повторите отправку. Запись сохранена.", false)
+                }
+            }
             val audio = mp3(id)
             require(audio.exists() && audio.length() == row.audioBytes && sha256(audio) == row.audioSha) { "Локальная MP3 повреждена. Исходная запись не будет подменена." }
             dao.update(row.copy(status = "uploading", error = null, errorCode = null))
@@ -177,6 +187,9 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
         val record = response.getJSONObject("recording")
         require(record.getString("id") == id && record.getString("audio_sha256") == row.audioSha && record.getLong("audio_bytes") == row.audioBytes) { "Подтверждение сервера не соответствует записи. Локальный файл сохранён." }
         require(record.getString("kind") == row.kind && record.optNullable("project_id") == row.projectId && Instant.parse(record.getString("created_at")) == Instant.parse(row.createdAt)) { "Метаданные подтверждения не совпадают" }
+        val acknowledgedCategory = record.optNullable("category")
+        val categoryMatches = if (row.kind == "task") acknowledgedCategory == row.category || (row.category == TaskCategory.ACTIVE && acknowledgedCategory == null) else acknowledgedCategory == null
+        if (!categoryMatches) throw ApiException("CATEGORY_MISMATCH", "Категория в подтверждении сервера не совпадает. Локальный файл сохранён.", false)
         val state = record.getString("state")
         require(state in setOf("accepted", "transcribing", "transcribed", "processing", "ready", "failed")) { "Неизвестное состояние записи" }
         val error = record.optJSONObject("error")

@@ -69,7 +69,7 @@ class ClientTests(unittest.TestCase):
         project = str(uuid.uuid4())
         def response(method, path, audio, headers):
             self.assertEqual(method, "PUT")
-            self.assertIn(f"?kind=task&project_id={project}", path)
+            self.assertEqual(path, f"/v1/recordings/{json.loads(self.state.read_text())['id']}?kind=task&project_id={project}")
             self.assertEqual(audio, self.audio.read_bytes())
             self.assertEqual(headers["X-Audio-SHA256"], hashlib.sha256(audio).hexdigest())
             return self.row()
@@ -80,6 +80,42 @@ class ClientTests(unittest.TestCase):
         state = json.loads(self.state.read_text())
         self.assertEqual(state["kind"], "task")
         self.assertEqual(state["project_id"], project)
+
+    def test_category_is_durable_and_immutable_with_old_receipt_default(self):
+        project = str(uuid.uuid4())
+        state, _ = CLIENT.prepare_upload(self.audio, self.state, self.url, "task", project, "inactive")
+        self.assertEqual(state["category"], "inactive")
+        with self.assertRaises(CLIENT.ClientError):
+            CLIENT.prepare_upload(self.audio, self.state, self.url, "task", project, "idea")
+        self.assertEqual(json.loads(self.state.read_text()), state)
+        state.pop("category")
+        self.state.write_text(json.dumps(state))
+        self.assertEqual(CLIENT.read_state(self.state, self.url)["category"], "active")
+        self.assertEqual(CLIENT.prepare_upload(self.audio, self.state, self.url, "task", project)[0]["id"], state["id"])
+        with self.assertRaises(CLIENT.ClientError):
+            CLIENT.prepare_upload(self.audio, self.state, self.url, "task", project, "inactive")
+
+    def test_nonactive_preflight_rejects_old_server_and_refreshes_before_retry(self):
+        project = str(uuid.uuid4())
+        calls = []
+        supported = False
+        def request(method, path, audio=None, headers=None):
+            calls.append((method, path))
+            if path == "/v1/info":
+                return {"capabilities": {"recording_task_categories": ["active", "inactive", "idea"]}} if supported else {}
+            self.assertIn("category=idea", path)
+            return self.row()
+        fake = Mock(request=request)
+        args = self.args("upload", self.audio, "--project", project, "--category", "idea", "--state", self.state)
+        with patch.object(CLIENT, "Client", return_value=fake):
+            self.assertEqual(self.run_main(args)[0], 1)
+            self.assertEqual(calls, [("GET", "/v1/info")])
+            identity = self.state.read_text()
+            supported = True
+            self.assertEqual(self.run_main(args)[0], 0)
+        self.assertEqual(calls[1][1], "/v1/info")
+        self.assertEqual(calls[2][0], "PUT")
+        self.assertEqual(self.state.read_text(), identity)
 
     def test_changed_audio_metadata_or_server_cannot_silently_create_another_job(self):
         state, _ = CLIENT.prepare_upload(self.audio, self.state, self.url, "diary", None)
