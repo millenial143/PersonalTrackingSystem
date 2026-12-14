@@ -157,6 +157,8 @@ docker compose run --rm --no-deps --user 0:0 --entrypoint chown whisper -R 1000:
 
 Если GPU занята LLM, запрос проверяет маркер раз в секунду, ждёт до 30 секунд и отвечает 503 `GPU_BUSY`; sync повторит попытку. Первое ожидание логируется сразу, повторные сообщения — не чаще раза в минуту. JSON-события: `gpu_acquired`, `gpu_phase_changed`, `model_idle_started`, `model_idle_cancelled`, `model_unloading`, `worker_exit_confirmed`, `gpu_released`, `gpu_recovery_required`. POST логируется с началом, завершением, временем, статусом и request ID; аудио, текст и ключи не логируются.
 
+При ошибке загрузки модели событие `model_worker_failed` содержит `MODEL_LOAD_FAILED` или `CUDA_UNAVAILABLE`, выбранные `engine`/`model`, тип и сообщение исходного исключения, а также до 12 кадров traceback (`file`, `line`, `function`). Сохраняются `request_id` и `recording_id`, поэтому причину можно найти по ID записи в `docker compose logs whisper`. Сообщение ограничено 2048 символами; исходные строки кода и локальные переменные не выводятся. Известные секреты окружения, Bearer/PTS-ключи, credentials и query-параметры HTTP URL скрываются. Подробности остаются только в серверных логах: HTTP-клиент по-прежнему получает 503 `ASR_UNAVAILABLE` без исключения. Для применения обновления пересоберите Whisper: `docker compose up -d --build whisper`.
+
 Параметры `runtime.env`: `PTS_GPU_MODE`, `PTS_GPU_STATE_DIR=/gpu-state`, `PTS_GPU_ID`, `PTS_GPU_IDLE_SECONDS=10`, `PTS_GPU_WAIT_SECONDS=30`, `PTS_GPU_STOP_SECONDS=30`. После изменения примените `docker compose up -d --build --force-recreate`; перезапуск не сбрасывает чужое владение.
 
 ## TLS internal: IP, локальная сеть или localhost

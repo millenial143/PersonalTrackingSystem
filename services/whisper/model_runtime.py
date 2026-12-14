@@ -11,6 +11,7 @@ import tempfile
 import time
 
 from gpu_state import GpuState, GpuStateError, GpuStateInvalid
+from worker import diagnostic_text
 
 
 REQUEST_CONTEXT = ContextVar("whisper_request_context", default={})
@@ -115,7 +116,22 @@ class ModelRuntime:
             raise ProcessingError("ASR_UNAVAILABLE") from None
         if reply.get("error"):
             code = reply["error"] if reply["error"] in ("INVALID_AUDIO", "CUDA_UNAVAILABLE", "MODEL_LOAD_FAILED", "ASR_UNAVAILABLE") else "ASR_UNAVAILABLE"
-            log("model_worker_failed", error_code=code)
+            fields = {}
+            diagnostic = reply.get("diagnostic")
+            if code in ("MODEL_LOAD_FAILED", "CUDA_UNAVAILABLE") and isinstance(diagnostic, dict):
+                for name, limit in (("exception_type", 128), ("exception_message", 2048), ("engine", 32), ("model", 64)):
+                    if isinstance(diagnostic.get(name), str):
+                        fields[name] = diagnostic_text(diagnostic[name], limit)
+                frames = diagnostic.get("traceback")
+                if isinstance(frames, list):
+                    fields["traceback"] = [
+                        {"file": diagnostic_text(frame["file"], 256), "line": frame["line"],
+                         "function": diagnostic_text(frame["function"], 128)}
+                        for frame in frames[-12:]
+                        if isinstance(frame, dict) and isinstance(frame.get("file"), str)
+                        and type(frame.get("line")) is int and isinstance(frame.get("function"), str)
+                    ]
+            log("model_worker_failed", error_code=code, **fields)
             raise ProcessingError("INVALID_AUDIO" if reply["error"] == "INVALID_AUDIO" else "ASR_UNAVAILABLE")
         return reply
 
