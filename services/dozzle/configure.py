@@ -16,6 +16,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parent
 IMAGE = "amir20/dozzle:v11.6.2"
+SETUP_PROJECT = "pts-dozzle-setup"
+SETUP_SERVICE = "auth-generator"
 GENERATED = ("compose.yaml", "Caddyfile", "users.yml", "configuration.json",
              "certs/dozzle_cert.pem", "certs/dozzle_key.pem")
 
@@ -25,7 +27,7 @@ def docker_preflight():
     if not shutil.which("docker"):
         raise ValueError("Команда docker не найдена. Установите Docker с Compose v2 и повторите настройку")
     commands = (["docker", "info", "--format", "{{.ServerVersion}}"],
-                ["docker", "image", "inspect", IMAGE, "--format", "{{.Id}}"])
+                ["docker", "compose", "version", "--short"])
     for command in commands:
         try:
             result = subprocess.run(command, capture_output=True, timeout=15, check=False)
@@ -42,10 +44,8 @@ def docker_preflight():
             raise ValueError("Нет доступа к Docker (permission denied). Проверьте docker info в этом терминале и права доступа к выбранному Docker endpoint")
         if any(text in diagnostic for text in ("cannot connect", "connection refused", "is the docker daemon running", "error during connect", "no such file or directory")):
             raise ValueError("Docker daemon недоступен. Запустите Docker, проверьте docker info в этом терминале и повторите настройку")
-        if command[1] == "image":
-            if "no such image" in diagnostic or "not found" in diagnostic:
-                raise ValueError(f"Локальный образ {IMAGE} не найден. Загрузите его командой docker pull {IMAGE} и повторите настройку")
-            raise ValueError(f"Не удалось проверить локальный образ {IMAGE}. Проверьте docker image inspect {IMAGE}; при отсутствии загрузите: docker pull {IMAGE}")
+        if command[1] == "compose":
+            raise ValueError("Docker Compose недоступен. Установите Compose v2 или новее и проверьте docker compose version")
         raise ValueError("Не удалось проверить Docker daemon. Проверьте docker info в этом терминале и повторите настройку")
 
 
@@ -246,13 +246,25 @@ def generate_users(login, password):
     username(login)
     if len(password) < 12 or len(password.encode()) > 72 or "\n" in password or "\r" in password:
         raise ValueError("Пароль: от 12 символов, максимум 72 UTF-8 байта, без перевода строки")
-    command = ["docker", "run", "--rm", "--pull=never", "-i", "--network=none", "-e", "DOZZLE_NO_ANALYTICS=true", IMAGE,
+    command = ["docker", "compose", "-f", str(ROOT / "compose.setup.yaml"), "-p", SETUP_PROJECT,
+               "run", "--rm", "--no-deps", "-T", "--pull", "missing", SETUP_SERVICE,
                "generate", login, "--user-roles", "actions,download"]
-    result = subprocess.run(command, input=(password + "\n").encode(), capture_output=True, check=False)
+    print(f"Создание users.yml через Docker Compose: отсутствующий образ {IMAGE} будет загружен автоматически. Первая загрузка может занять несколько минут.", flush=True)
+    try:
+        result = subprocess.run(command, input=(password + "\n").encode(), capture_output=True, check=False)
+    except OSError:
+        raise ValueError("Не удалось запустить генератор через Docker Compose. Проверьте docker info и docker compose version; затем повторите настройку") from None
     if result.returncode:
         # Do not echo external output: keep a password out of diagnostics even on failure.
-        raise ValueError("Не удалось создать users.yml: проверьте Docker и загруженный образ " + IMAGE)
-    if b"users:" not in result.stdout or not re.search(rb"\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}", result.stdout):
+        diagnostic = (result.stdout + result.stderr).decode("utf-8", errors="replace").lower()
+        if any(text in diagnostic for text in ("pull access denied", "failed to resolve", "failed to fetch", "dial tcp", "i/o timeout", "tls handshake", "no such host", "too many requests")):
+            raise ValueError(f"Не удалось загрузить {IMAGE} через Docker Compose. Проверьте доступ Docker к registry (Интернет, DNS, лимит загрузок) и повторите настройку")
+        if "permission denied" in diagnostic or "operation not permitted" in diagnostic:
+            raise ValueError("Генератору недоступен Docker (permission denied). Проверьте docker info в этом терминале и повторите настройку")
+        if "unknown flag" in diagnostic:
+            raise ValueError("Docker Compose не поддерживает параметры генератора. Обновите Compose и повторите настройку")
+        raise ValueError("Не удалось создать users.yml через Docker Compose. Проверьте docker info, docker compose version и доступ Docker к registry; затем повторите настройку")
+    if password.encode() in result.stdout or not result.stdout.lstrip().startswith(b"users:") or not re.search(rb"\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}", result.stdout):
         raise ValueError("Dozzle вернул неожиданный формат users.yml")
     return result.stdout
 
@@ -395,7 +407,7 @@ def main(argv=None):
         backup = install_files(ROOT, files)
         if backup:
             print("Резервная копия: " + str(backup))
-        print("Сохранён compose.yaml. Контейнеры не запускались.")
+        print("Сохранён compose.yaml. Рабочие сервисы не запускались.")
         if mode == "server":
             print(f"Интерфейс после запуска: https://{bracket(config['address'])}:{config['https_port']}")
             print("Скопируйте certs/dozzle_cert.pem и certs/dozzle_key.pem на каждый агент по защищённому каналу.")

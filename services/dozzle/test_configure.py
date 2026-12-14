@@ -22,7 +22,7 @@ class ConfigureTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="pts-dozzle-config-test-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for name in ("compose.server.yaml", "compose.agent.yaml", "configure.py"):
+        for name in ("compose.server.yaml", "compose.agent.yaml", "compose.setup.yaml", "configure.py"):
             shutil.copyfile(Path(__file__).with_name(name), self.root / name)
 
     def config(self, mode="server", **overrides):
@@ -50,30 +50,30 @@ class ConfigureTests(unittest.TestCase):
                 CONFIG.docker_preflight()
         run.assert_not_called()
 
-    def test_preflight_daemon_access_and_missing_image_have_safe_actionable_errors(self):
+    def test_preflight_daemon_access_and_missing_compose_have_safe_actionable_errors(self):
         success = subprocess.CompletedProcess([], 0, b"docker-version", b"")
-        for error, expected, missing_image in (
+        for error, expected, missing_compose in (
                 (b"permission denied at unix socket: SECRET", "Нет доступа к Docker", False),
                 (b"Cannot connect to the Docker daemon: SECRET", "Docker daemon недоступен", False),
                 (b"dial unix /var/run/docker.sock: connect: no such file or directory SECRET", "Docker daemon недоступен", False),
-                (b"Error response from daemon: No such image: SECRET", "docker pull " + CONFIG.IMAGE, True),
+                (b"docker: 'compose' is not a docker command: SECRET", "docker compose version", True),
                 (b"unexpected daemon error SECRET", "docker info", False)):
             failure = subprocess.CompletedProcess([], 1, b"", error)
-            responses = [success, failure] if missing_image else [failure]
+            responses = [success, failure] if missing_compose else [failure]
             with self.subTest(error=error), patch.object(CONFIG.shutil, "which", return_value="/usr/bin/docker"), patch.object(CONFIG.subprocess, "run", side_effect=responses) as run:
                 with self.assertRaises(ValueError) as raised:
                     CONFIG.docker_preflight()
                 self.assertIn(expected, str(raised.exception))
                 self.assertNotIn("SECRET", str(raised.exception))
-                self.assertEqual(len(run.call_args_list), 2 if missing_image else 1)
+                self.assertEqual(len(run.call_args_list), 2 if missing_compose else 1)
 
-    def test_preflight_only_reads_docker_and_never_pulls(self):
+    def test_preflight_checks_compose_without_requiring_local_image_or_pulling(self):
         success = subprocess.CompletedProcess([], 0, b"id", b"")
         with patch.object(CONFIG.shutil, "which", return_value="/usr/bin/docker"), patch.object(CONFIG.subprocess, "run", return_value=success) as run:
             CONFIG.docker_preflight()
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             ["docker", "info", "--format", "{{.ServerVersion}}"],
-            ["docker", "image", "inspect", CONFIG.IMAGE, "--format", "{{.Id}}"]])
+            ["docker", "compose", "version", "--short"]])
         self.assertTrue(all(call.kwargs["timeout"] == 15 for call in run.call_args_list))
 
     def test_preflight_timeout_and_launch_errors_do_not_echo_external_text(self):
@@ -87,12 +87,12 @@ class ConfigureTests(unittest.TestCase):
 
     def test_preflight_failure_precedes_settings_and_password_for_both_roles(self):
         for mode in ("server", "agent"):
-            with self.subTest(mode=mode), patch.object(CONFIG, "ROOT", self.root), patch.object(CONFIG, "docker_preflight", side_effect=ValueError("docker pull " + CONFIG.IMAGE)) as preflight, patch.object(CONFIG, "settings") as settings, patch.object(CONFIG, "credentials") as credentials, contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.subTest(mode=mode), patch.object(CONFIG, "ROOT", self.root), patch.object(CONFIG, "docker_preflight", side_effect=ValueError("Docker Compose недоступен")) as preflight, patch.object(CONFIG, "settings") as settings, patch.object(CONFIG, "credentials") as credentials, contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(CONFIG.main([mode]), 1)
                 preflight.assert_called_once_with()
                 settings.assert_not_called()
                 credentials.assert_not_called()
-                self.assertIn("docker pull " + CONFIG.IMAGE, output.getvalue())
+                self.assertIn("Docker Compose недоступен", output.getvalue())
                 self.assertFalse((self.root / "compose.yaml").exists())
                 self.assertFalse((self.root / "certs").exists())
 
@@ -214,20 +214,37 @@ class ConfigureTests(unittest.TestCase):
     def test_password_only_stdin_bcrypt_only_and_role_scope(self):
         password = "secret$()withquotes'123"
         generated = b"users:\n  admin:\n    password: $2a$11$" + b"a" * 53 + b"\n"
-        with patch.object(CONFIG.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, generated, b"")) as run:
+        with patch.object(CONFIG, "ROOT", self.root), patch.object(CONFIG.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, generated, b"")) as run, contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(CONFIG.generate_users("admin", password), generated)
         command = run.call_args.args[0]
         self.assertNotIn(password, str(command))
         self.assertNotIn("--password", command)
-        self.assertIn("--pull=never", command)
-        self.assertIn("--network=none", command)
-        self.assertEqual(command[-1], "actions,download")
+        self.assertEqual(command, ["docker", "compose", "-f", str(self.root / "compose.setup.yaml"), "-p", CONFIG.SETUP_PROJECT,
+                                   "run", "--rm", "--no-deps", "-T", "--pull", "missing", CONFIG.SETUP_SERVICE,
+                                   "generate", "admin", "--user-roles", "actions,download"])
         self.assertEqual(run.call_args.kwargs["input"], (password + "\n").encode())
+        self.assertIn("загружен автоматически", output.getvalue())
+        self.assertNotIn(password, output.getvalue())
+
+    def test_setup_service_has_no_access_to_user_stack_or_secrets(self):
+        compose = json.loads((self.root / "compose.setup.yaml").read_text())
+        self.assertEqual(set(compose["services"]), {CONFIG.SETUP_SERVICE})
+        service = compose["services"][CONFIG.SETUP_SERVICE]
+        self.assertEqual(service["image"], CONFIG.IMAGE)
+        self.assertEqual(service["network_mode"], "none")
+        self.assertTrue(service["stdin_open"])
+        self.assertFalse(service["tty"])
+        self.assertEqual(service["environment"], {"DOZZLE_NO_ANALYTICS": "true"})
+        for key in ("ports", "volumes", "secrets", "depends_on", "networks", "build", "env_file"):
+            self.assertNotIn(key, service)
+        for key in ("networks", "volumes", "secrets"):
+            self.assertNotIn(key, compose)
 
     def test_external_error_never_echoes_password_and_bad_hash_rejected(self):
         secret = "secret_password_123"
-        for code, output in ((1, secret.encode()), (0, b"users:\n  admin:\n    password: plaintext")):
-            with self.subTest(code=code), patch.object(CONFIG.subprocess, "run", return_value=subprocess.CompletedProcess([], code, output, secret.encode())):
+        valid_hash = b"users:\n  admin:\n    password: $2a$11$" + b"a" * 53 + b"\n"
+        for code, output in ((1, secret.encode()), (0, b"users:\n  admin:\n    password: plaintext"), (0, valid_hash + secret.encode())):
+            with self.subTest(code=code), patch.object(CONFIG.subprocess, "run", return_value=subprocess.CompletedProcess([], code, output, secret.encode())), contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(ValueError) as error:
                     CONFIG.generate_users("admin", secret)
                 self.assertNotIn(secret, str(error.exception))
@@ -235,6 +252,24 @@ class ConfigureTests(unittest.TestCase):
             with self.subTest(length=len(password)), self.assertRaises(ValueError), patch.object(CONFIG.subprocess, "run") as run:
                 CONFIG.generate_users("admin", password)
                 run.assert_not_called()
+
+    def test_compose_generator_error_classification_is_safe(self):
+        for error, expected in ((b"failed to resolve reference SECRET", "Не удалось загрузить " + CONFIG.IMAGE),
+                                (b"permission denied SECRET", "Генератору недоступен Docker"),
+                                (b"unknown flag: SECRET", "Обновите Compose"),
+                                (b"arbitrary failure SECRET", "docker compose version")):
+            with self.subTest(error=error), patch.object(CONFIG.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", error)), contextlib.redirect_stdout(io.StringIO()) as output:
+                with self.assertRaises(ValueError) as raised:
+                    CONFIG.generate_users("admin", "secret_password_123")
+                self.assertIn(expected, str(raised.exception))
+                self.assertNotIn("SECRET", str(raised.exception))
+                self.assertNotIn("SECRET", output.getvalue())
+                self.assertNotIn("secret_password_123", output.getvalue())
+        with patch.object(CONFIG.subprocess, "run", side_effect=OSError("SECRET")), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(ValueError) as raised:
+                CONFIG.generate_users("admin", "secret_password_123")
+        self.assertIn("Не удалось запустить генератор", str(raised.exception))
+        self.assertNotIn("SECRET", str(raised.exception))
 
     def test_existing_auth_preserved(self):
         (self.root / "users.yml").write_bytes(b"existing hash")
@@ -284,6 +319,13 @@ class ConfigureTests(unittest.TestCase):
                 parsed = json.loads(result.stdout)
                 service = parsed["services"]["dozzle" if mode == "server" else "dozzle-agent"]
                 self.assertEqual(service["environment"]["DOZZLE_ENABLE_SHELL"], "false")
+        result = subprocess.run(["docker", "compose", "-f", str(self.root / "compose.setup.yaml"), "config", "--format", "json"],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        setup = json.loads(result.stdout)
+        self.assertEqual(set(setup["services"]), {CONFIG.SETUP_SERVICE})
+        self.assertEqual(setup["services"][CONFIG.SETUP_SERVICE]["network_mode"], "none")
+        self.assertFalse(setup.get("networks"))
 
 
 if __name__ == "__main__":

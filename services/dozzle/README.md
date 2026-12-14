@@ -9,12 +9,10 @@
 В копии этой папки:
 
 ```sh
-docker pull amir20/dozzle:v11.6.2
-docker pull caddy:2.10.2-alpine
 python3 configure.py server
 ```
 
-До вопросов о настройках и пароле проверяются команда Docker, доступ к daemon и наличие локального образа `amir20/dozzle:v11.6.2`. Такая же проверка выполняется для `agent`. При отсутствии образа настройщик предложит `docker pull amir20/dozzle:v11.6.2`; скачивание нужно выполнить отдельно. Ошибки доступа и остановленный daemon показываются отдельно: проверяйте `docker info` в том же терминале и от того же пользователя. Сам настройщик не меняет права доступа и не запускает Docker.
+До вопросов о настройках и пароле проверяются команда Docker, доступ к daemon и наличие Compose. Такая же проверка выполняется для `agent`. Локальный образ заранее не требуется. Ошибки доступа и остановленный daemon показываются отдельно: проверяйте `docker info` в том же терминале и от того же пользователя. Настройщик не меняет права доступа и не запускает Docker daemon.
 
 Пример ответов для машины sync `192.168.1.10` и машины моделей `192.168.1.20`:
 
@@ -31,13 +29,15 @@ python3 configure.py server
 | логин | `admin` |
 | пароль | свой пароль, от 12 символов, максимум 72 UTF-8 байта |
 
-Пароль вводится скрыто, передаётся генератору Dozzle через stdin и сохраняется только как bcrypt в `users.yml`. Пароля нет в аргументах процессов, Compose и `configuration.json`. Генератор запускается без сети и с `--pull=never`: настройщик не устанавливает зависимости и не загружает образы автоматически. Пользователь получает роли `actions,download`; shell выключен на обоих концах.
+Пароль вводится скрыто, передаётся генератору Dozzle через stdin и сохраняется только как bcrypt в `users.yml`. Пароля нет в аргументах процессов, Compose и `configuration.json`. Настройщик использует отдельный `compose.setup.yaml`: `docker compose run --rm --no-deps -T --pull missing` автоматически загрузит закреплённый образ, если его ещё нет. Первая загрузка может занять несколько минут; Docker daemon нужен доступ к registry. Сам одноразовый генератор работает без сети, портов, Docker socket и монтирования пользовательских файлов; после завершения контейнер удаляется, отдельная сеть не создаётся. Рабочие контейнеры Dozzle и Caddy настройщик не запускает. При сохранении прежнего пароля генератор не нужен. Пользователь получает роли `actions,download`; shell выключен на обоих концах.
 
 ```sh
 docker compose -f compose.yaml config --quiet
 docker compose -f compose.yaml up -d
 docker compose -f compose.yaml ps
 ```
+
+`up -d` при необходимости загрузит образы Dozzle и Caddy автоматически; ручной `docker pull` не требуется.
 
 Откройте `https://192.168.1.10:18003` и войдите. Для локального запуска оставьте bind `127.0.0.1`, адрес `localhost`. В `server` Dozzle не публикует HTTP-порт на хост: доступ идёт через HTTPS Caddy и встроенный вход Dozzle. Настройки Dozzle сохраняются в отдельном volume `/data`; данные Caddy также в volumes.
 
@@ -56,7 +56,6 @@ docker compose -f compose.yaml cp caddy:/data/caddy/pki/authorities/local/root.c
 Скопируйте **чистую папку `services/dozzle/` из репозитория** на машину моделей, без серверных `configuration.json` и `compose.yaml`; поместите переданную пару в её `certs/` или укажите пути при настройке:
 
 ```sh
-docker pull amir20/dozzle:v11.6.2
 python3 configure.py agent
 ```
 
@@ -90,7 +89,7 @@ docker compose -f compose.yaml ps
 
 Enter оставляет значение по умолчанию. Чтобы очистить прежний список удалённых агентов, введите `-` (при этом должен остаться локальный socket).
 
-`compose.server.yaml` и `compose.agent.yaml` — исходные шаблоны, `compose.yaml` — результат настройки для выбранной роли. Команды запускайте в папке выбранного развёртывания и используйте `-f compose.yaml`.
+`compose.server.yaml` и `compose.agent.yaml` — исходные шаблоны, `compose.yaml` — результат настройки для выбранной роли. `compose.setup.yaml` нужен только для одноразовой генерации `users.yml`; вручную поднимать его через `up` не нужно. Команды запускайте в папке выбранного развёртывания и используйте `-f compose.yaml`.
 
 ```sh
 docker compose -f compose.yaml up -d       # применить новую конфигурацию
@@ -111,4 +110,4 @@ python3 -m unittest discover -s . -p 'test_configure.py' -v
 
 Эти проверки используют временные файлы, не пользовательские задачи или рабочие контейнеры. Они проверяют валидацию, безопасную генерацию, отказ от перезаписи, backup/rollback, пару сертификат/ключ и `docker compose config`, когда CLI доступен. Они не заменяют запуск на двух машинах или визуальную проверку окна.
 
-Официальные источники: [v11.6.2](https://github.com/amir20/dozzle/releases/tag/v11.6.2), [agents и custom certificates](https://dozzle.dev/guide/agent), [simple authentication](https://dozzle.dev/guide/authentication/simple), [actions](https://dozzle.dev/guide/actions). Для закреплённой версии проверены [чтение пароля через stdin](https://github.com/amir20/dozzle/blob/v11.6.2/internal/cli/generate_command.go), [загрузка custom cert/key](https://github.com/amir20/dozzle/blob/v11.6.2/internal/cli/certs.go) и [проверка сертификата агентом](https://github.com/amir20/dozzle/blob/v11.6.2/internal/container/agent/server.go).
+Официальные источники: [v11.6.2](https://github.com/amir20/dozzle/releases/tag/v11.6.2), [agents и custom certificates](https://dozzle.dev/guide/agent), [simple authentication](https://dozzle.dev/guide/authentication/simple), [actions](https://dozzle.dev/guide/actions), [Compose run и политика загрузки missing](https://docs.docker.com/reference/cli/docker/compose/run/). Для закреплённой версии проверены [чтение пароля через stdin](https://github.com/amir20/dozzle/blob/v11.6.2/internal/cli/generate_command.go), [загрузка custom cert/key](https://github.com/amir20/dozzle/blob/v11.6.2/internal/cli/certs.go) и [проверка сертификата агентом](https://github.com/amir20/dozzle/blob/v11.6.2/internal/container/agent/server.go).
