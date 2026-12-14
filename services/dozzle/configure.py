@@ -249,7 +249,7 @@ def generate_users(login, password):
     command = ["docker", "compose", "-f", str(ROOT / "compose.setup.yaml"), "-p", SETUP_PROJECT,
                "run", "--rm", "--no-deps", "-T", "--pull", "missing", SETUP_SERVICE,
                "generate", login, "--user-roles", "actions,download"]
-    print(f"Создание users.yml через Docker Compose: отсутствующий образ {IMAGE} будет загружен автоматически. Первая загрузка может занять несколько минут.", flush=True)
+    print(f"Для создания хеша пароля в users.yml нужен образ {IMAGE}. Docker Compose использует локальную копию, а если её нет — скачает образ сейчас. Первая загрузка может занять несколько минут.", flush=True)
     try:
         result = subprocess.run(command, input=(password + "\n").encode(), capture_output=True, check=False)
     except OSError:

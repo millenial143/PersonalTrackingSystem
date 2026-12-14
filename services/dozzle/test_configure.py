@@ -223,7 +223,8 @@ class ConfigureTests(unittest.TestCase):
                                    "run", "--rm", "--no-deps", "-T", "--pull", "missing", CONFIG.SETUP_SERVICE,
                                    "generate", "admin", "--user-roles", "actions,download"])
         self.assertEqual(run.call_args.kwargs["input"], (password + "\n").encode())
-        self.assertIn("загружен автоматически", output.getvalue())
+        self.assertIn("Для создания хеша пароля", output.getvalue())
+        self.assertIn("если её нет", output.getvalue())
         self.assertNotIn(password, output.getvalue())
 
     def test_setup_service_has_no_access_to_user_stack_or_secrets(self):
