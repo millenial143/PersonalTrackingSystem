@@ -216,6 +216,30 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
     let mut settings = load(root)?;
     match method {
         "get" => Ok(exposed(&settings)),
+        "reset_binding" => {
+            if params["confirm"].as_bool() != Some(true) {
+                return Err(ApiError::field(
+                    "confirm",
+                    "Подтвердите отключение прежнего сервера",
+                ));
+            }
+            let expected_server = params["expected_server_id"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .ok_or_else(|| {
+                    ApiError::field("expected_server_id", "Укажите ID прежнего сервера")
+                })?;
+            if settings.server_id.is_some_and(|id| id != expected_server) {
+                return Err(conflict("Привязка сервера изменилась. Обновите настройки"));
+            }
+            check_context(root, expected)?;
+            // Only forget the identity. Per-server history and all local data remain intact.
+            if settings.server_id.is_some() {
+                settings.server_id = None;
+                write_json(&root.join("sync-settings.json"), &settings)?;
+            }
+            Ok(exposed(&settings))
+        }
         "save" => {
             let origin = params["origin"]
                 .as_str()
@@ -319,6 +343,9 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
         )),
     }
 }
+
+#[cfg(test)]
+mod reset_binding_tests;
 
 #[cfg(test)]
 mod tests {
