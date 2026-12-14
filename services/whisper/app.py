@@ -1,14 +1,11 @@
 """Private selectable Whisper CUDA API. No audio/transcript logging."""
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 import hmac
-import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
-import sys
 import time
 import uuid
 
@@ -32,9 +29,7 @@ def setting(name: str, default: str = "") -> str:
 
 
 def error(status, code, message):
-    print(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(),
-                      "event": "asr_request_failed", "error_code": code,
-                      "status": status}), file=sys.stderr, flush=True)
+    log("asr_request_failed", error_code=code, status=status)
     return JSONResponse(status_code=status, content={"error": {"code": code, "message": message, "retryable": status == 503}})
 
 

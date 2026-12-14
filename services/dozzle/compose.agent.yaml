@@ -1,0 +1,23 @@
+{
+  "name": "pts-dozzle-agent",
+  "services": {
+    "dozzle-agent": {
+      "image": "amir20/dozzle:v11.6.2",
+      "command": ["agent"],
+      "restart": "unless-stopped",
+      "ports": ["127.0.0.1:17007:7007"],
+      "environment": {
+        "DOZZLE_ENABLE_ACTIONS": "true",
+        "DOZZLE_ENABLE_SHELL": "false",
+        "DOZZLE_NO_ANALYTICS": "true",
+        "DOZZLE_CERT": "/dozzle_cert.pem",
+        "DOZZLE_KEY": "/dozzle_key.pem"
+      },
+      "volumes": [
+        {"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock", "read_only": true, "bind": {"create_host_path": false}},
+        {"type": "bind", "source": "./certs/dozzle_cert.pem", "target": "/dozzle_cert.pem", "read_only": true, "bind": {"create_host_path": false}},
+        {"type": "bind", "source": "./certs/dozzle_key.pem", "target": "/dozzle_key.pem", "read_only": true, "bind": {"create_host_path": false}}
+      ]
+    }
+  }
+}

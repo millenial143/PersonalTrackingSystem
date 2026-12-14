@@ -409,7 +409,12 @@ async fn asr_response(response: reqwest::Response) -> std::result::Result<String
 }
 async fn asr_request(request: reqwest::RequestBuilder, job: &Job) -> Result<String> {
     let mut log = ModelRequestLog::new(job);
-    let response = match request.send().await {
+    let response = match request
+        .header("X-Request-ID", log.request_id.to_string())
+        .header("X-Recording-ID", &log.recording_id)
+        .send()
+        .await
+    {
         Ok(response) => response,
         Err(error) => {
             let kind = if error.is_timeout() {
@@ -596,6 +601,11 @@ async fn process(
     }
     close_participant(&tx, job)?;
     tx.commit()?;
+    emit_request_log(json!({
+        "timestamp": now(), "level": "info", "event": "recording_published",
+        "recording_id": job.id, "task_id": job.task_id, "stage": "done",
+        "outcome": "success",
+    }));
     Ok(())
 }
 fn model_client(pem: Option<&[u8]>) -> Result<reqwest::Client> {

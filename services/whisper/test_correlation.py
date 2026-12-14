@@ -1,0 +1,41 @@
+"""Request correlation checks without GPU, audio decoding, or NumPy."""
+import asyncio
+import httpx
+import importlib.util
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).parent))
+SPEC = importlib.util.spec_from_file_location("pts_whisper_correlation", Path(__file__).with_name("app.py"))
+app = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(app)
+
+def test_recording_correlation_in_runtime_and_errors_is_cleared(monkeypatch, capsys):
+    import json
+    from uuid import uuid4
+    monkeypatch.setenv("PTS_ASR_KEY", "isolated-test-key")
+    class Runtime:
+        async def transcribe(self, _source, _output):
+            app.log("test_runtime_processing")
+            return {"text":"private transcript"}
+    monkeypatch.setattr(app, "RUNTIME", Runtime())
+    request_id, recording_id = str(uuid4()), str(uuid4())
+    headers = {"Authorization":"Bearer isolated-test-key", "Content-Type":"audio/mpeg",
+               "X-Request-ID":request_id, "X-Recording-ID":recording_id}
+    async def post(content, headers):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app), base_url="http://test") as client:
+            return await client.post("/v1/transcribe", content=content, headers=headers)
+    assert asyncio.run(post(b"private audio", headers)).status_code == 200
+    assert asyncio.run(post(b"", headers)).status_code == 422
+    correlated = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    assert {e["event"] for e in correlated} >= {"test_runtime_processing", "asr_request_failed"}
+    for event in correlated:
+        assert event["request_id"] == request_id and event["recording_id"] == recording_id
+    headers.update({"X-Request-ID":"private invalid id", "X-Recording-ID":"private invalid id"})
+    assert asyncio.run(post(b"", headers)).status_code == 422
+    raw = capsys.readouterr().err
+    assert "private invalid id" not in raw
+    for event in map(json.loads, raw.splitlines()):
+        assert "recording_id" not in event and event["request_id"] != request_id
+    assert app.REQUEST_CONTEXT.get() == {}
+    assert "private audio" not in str(correlated) and "private transcript" not in str(correlated)

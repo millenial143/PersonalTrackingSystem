@@ -4,12 +4,16 @@ import json
 import sys
 import time
 from contextlib import suppress
+from contextvars import Context, ContextVar
 from gpu_state import GpuState, GpuStateError
 from contracts import ServiceError
 
 
+REQUEST_CONTEXT = ContextVar("llm_request_context", default={})
+
+
 def log(event, **fields):
-    print(json.dumps({"event": event, "timestamp": time.time(), **fields}, ensure_ascii=False), file=sys.stderr, flush=True)
+    print(json.dumps({"event": event, "timestamp": time.time(), **REQUEST_CONTEXT.get(), **fields}, ensure_ascii=False), file=sys.stderr, flush=True)
 
 
 class Lifecycle:
@@ -109,7 +113,8 @@ class Lifecycle:
                         self.model_may_be_loaded = True
                         result = await self.runner.generate(payload)
                         self._phase("idle")
-                        self.idle_task = asyncio.create_task(self._idle())
+                        # Deferred maintenance is independent of the completed request.
+                        self.idle_task = asyncio.create_task(self._idle(), context=Context())
                         return result
                 except TimeoutError:
                     # Runner's finally closes its dedicated client/stream before propagation.

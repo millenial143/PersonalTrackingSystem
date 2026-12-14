@@ -1,0 +1,9 @@
+/compose.yaml
+/Caddyfile
+/users.yml
+/configuration.json
+/certs/
+/backups/
+/.configure-*/
+/__pycache__/
+/dozzle-web-ca.crt

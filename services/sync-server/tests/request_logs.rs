@@ -1,5 +1,10 @@
 //! Real process/request logging checks with isolated storage and local model stubs.
-use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::post,
+};
 use pts_sync_server::{State, hash, store};
 use serde_json::{Value, json};
 use std::{
@@ -8,6 +13,7 @@ use std::{
     net::TcpListener,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -298,11 +304,17 @@ enum Reply {
     InvalidJson,
 }
 
-async fn stub(reply: Reply) -> (String, tokio::task::JoinHandle<()>) {
+type AsrHeaders = Arc<Mutex<Vec<HeaderMap>>>;
+
+async fn stub(reply: Reply) -> (String, tokio::task::JoinHandle<()>, AsrHeaders) {
+    let received = AsrHeaders::default();
+    let captured = received.clone();
     let app = Router::new()
         .route(
             &format!("{PREFIX}/v1/transcribe"),
-            post(move || async move {
+            post(move |headers: HeaderMap| {
+                captured.lock().unwrap().push(headers);
+                async move {
                 match reply {
                     Reply::Success => {
                         Json(json!({"text":"PRIVATE_RECORDING_PAYLOAD_TRANSCRIPT"})).into_response()
@@ -313,6 +325,7 @@ async fn stub(reply: Reply) -> (String, tokio::task::JoinHandle<()>) {
                     }
                     Reply::InvalidJson => (StatusCode::OK, PRIVATE).into_response(),
                 }
+                }
             }),
         )
         .route(
@@ -322,15 +335,27 @@ async fn stub(reply: Reply) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}{PREFIX}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (base, server)
+    (base, server, received)
 }
 
 #[tokio::test]
 async fn request_logs_pair_successful_whisper_and_llm_requests_without_payloads() {
-    let (url, stub) = stub(Reply::Success).await;
+    let (url, stub, asr_headers) = stub(Reply::Success).await;
     let mut h = Harness::start(Some(&url), Some(&url)).await;
     let id = h.upload().await;
     h.wait_state(id, "ready").await;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !h
+        .events()
+        .iter()
+        .any(|e| e["event"] == "recording_published")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "Missing committed publication log"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     h.process.stop();
     let finished = assert_pairs(&h.events(), "model_request");
     assert_eq!(finished.len(), 2);
@@ -349,6 +374,25 @@ async fn request_logs_pair_successful_whisper_and_llm_requests_without_payloads(
         assert_eq!(event["outcome"], "success");
         assert!(event["error_code"].is_null());
     }
+    let headers = asr_headers.lock().unwrap();
+    assert_eq!(headers.len(), 1);
+    let asr = finished.iter().find(|e| e["stage"] == "asr").unwrap();
+    assert_eq!(
+        headers[0]["x-request-id"].to_str().unwrap(),
+        asr["request_id"].as_str().unwrap()
+    );
+    assert_eq!(
+        headers[0]["x-recording-id"].to_str().unwrap(),
+        id.to_string()
+    );
+    let events = h.events();
+    let published = events
+        .iter()
+        .find(|e| e["event"] == "recording_published")
+        .unwrap();
+    assert_eq!(published["recording_id"], id.to_string());
+    assert_eq!(published["outcome"], "success");
+    Uuid::parse_str(published["task_id"].as_str().unwrap()).unwrap();
     h.assert_private();
     stub.abort();
 }
@@ -367,7 +411,7 @@ async fn request_logs_distinguish_http_transport_and_invalid_response_failures_p
         (None, None, "ASR_UNAVAILABLE", "connect"),
     ] {
         let (url, model) = if let Some(reply) = reply {
-            let (url, server) = stub(reply).await;
+            let (url, server, _) = stub(reply).await;
             (url, Some(server))
         } else {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
