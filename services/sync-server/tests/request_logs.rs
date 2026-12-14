@@ -1,5 +1,10 @@
 //! Real process/request logging checks with isolated storage and local model stubs.
-use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::post,
+};
 use pts_sync_server::{State, hash, store};
 use serde_json::{Value, json};
 use std::{
@@ -8,6 +13,7 @@ use std::{
     net::TcpListener,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -42,6 +48,9 @@ impl Harness {
         let state = State::open(root.clone(), None).unwrap();
         let (_, key) =
             store::issue_key(&state.lock().unwrap(), "isolated log test", "mobile").unwrap();
+        let project_id = Uuid::from_u128(42).to_string();
+        let project = json!({"schema_version":1,"id":project_id,"name":"fixture","created_at":pts_sync_server::now(),"updated_at":pts_sync_server::now(),"archived_at":null,"deleted_at":null,"revision":1});
+        store::put(&state.lock().unwrap(), "project", &project_id, &project).unwrap();
         drop(state);
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -67,8 +76,8 @@ impl Harness {
         }
         if let Some(url) = llm {
             command
-                .env("PTS_LLM_URL", url)
-                .env("PTS_LLM_KEY", "PRIVATE_RECORDING_PAYLOAD_LLM_KEY");
+                .env("PTS_PROCESSOR_URL", url)
+                .env("PTS_PROCESSOR_KEY", "PRIVATE_RECORDING_PAYLOAD_LLM_KEY");
         }
         let mut harness = Self {
             _directory: directory,
@@ -106,7 +115,10 @@ impl Harness {
         let id = Uuid::new_v4();
         let response = self
             .client
-            .put(format!("{}/v1/recordings/{id}?kind=diary", self.base))
+            .put(format!(
+                "{}/v1/recordings/{id}?kind=task&project_id=00000000-0000-0000-0000-00000000002a",
+                self.base
+            ))
             .bearer_auth(&self.key)
             .header("Content-Type", "audio/mpeg")
             .header("X-Audio-SHA256", hash(PRIVATE.as_bytes()))
@@ -292,11 +304,17 @@ enum Reply {
     InvalidJson,
 }
 
-async fn stub(reply: Reply) -> (String, tokio::task::JoinHandle<()>) {
+type AsrHeaders = Arc<Mutex<Vec<HeaderMap>>>;
+
+async fn stub(reply: Reply) -> (String, tokio::task::JoinHandle<()>, AsrHeaders) {
+    let received = AsrHeaders::default();
+    let captured = received.clone();
     let app = Router::new()
         .route(
             &format!("{PREFIX}/v1/transcribe"),
-            post(move || async move {
+            post(move |headers: HeaderMap| {
+                captured.lock().unwrap().push(headers);
+                async move {
                 match reply {
                     Reply::Success => {
                         Json(json!({"text":"PRIVATE_RECORDING_PAYLOAD_TRANSCRIPT"})).into_response()
@@ -307,30 +325,43 @@ async fn stub(reply: Reply) -> (String, tokio::task::JoinHandle<()>) {
                     }
                     Reply::InvalidJson => (StatusCode::OK, PRIVATE).into_response(),
                 }
+                }
             }),
         )
         .route(
-            &format!("{PREFIX}/v1/process"),
-            post(|| async { Json(json!({"text":"PRIVATE_RECORDING_PAYLOAD_PROCESSED"})) }),
+            &format!("{PREFIX}/v2/process"),
+            post(|| async { Json(json!({"mode":"task","title":"PRIVATE_RECORDING_PAYLOAD_TITLE","description":"PRIVATE_RECORDING_PAYLOAD_PROCESSED","model":"fixture","prompt_version":"test","mock":false})) }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}{PREFIX}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (base, server)
+    (base, server, received)
 }
 
 #[tokio::test]
 async fn request_logs_pair_successful_whisper_and_llm_requests_without_payloads() {
-    let (url, stub) = stub(Reply::Success).await;
+    let (url, stub, asr_headers) = stub(Reply::Success).await;
     let mut h = Harness::start(Some(&url), Some(&url)).await;
     let id = h.upload().await;
     h.wait_state(id, "ready").await;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !h
+        .events()
+        .iter()
+        .any(|e| e["event"] == "recording_published")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "Missing committed publication log"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     h.process.stop();
     let finished = assert_pairs(&h.events(), "model_request");
     assert_eq!(finished.len(), 2);
     for (stage, service, route) in [
         ("asr", "whisper", "/v1/transcribe"),
-        ("llm", "llm", "/v1/process"),
+        ("llm", "processor", "/v2/process"),
     ] {
         let event = finished.iter().find(|e| e["stage"] == stage).unwrap();
         assert_eq!(event["service"], service);
@@ -343,6 +374,25 @@ async fn request_logs_pair_successful_whisper_and_llm_requests_without_payloads(
         assert_eq!(event["outcome"], "success");
         assert!(event["error_code"].is_null());
     }
+    let headers = asr_headers.lock().unwrap();
+    assert_eq!(headers.len(), 1);
+    let asr = finished.iter().find(|e| e["stage"] == "asr").unwrap();
+    assert_eq!(
+        headers[0]["x-request-id"].to_str().unwrap(),
+        asr["request_id"].as_str().unwrap()
+    );
+    assert_eq!(
+        headers[0]["x-recording-id"].to_str().unwrap(),
+        id.to_string()
+    );
+    let events = h.events();
+    let published = events
+        .iter()
+        .find(|e| e["event"] == "recording_published")
+        .unwrap();
+    assert_eq!(published["recording_id"], id.to_string());
+    assert_eq!(published["outcome"], "success");
+    Uuid::parse_str(published["task_id"].as_str().unwrap()).unwrap();
     h.assert_private();
     stub.abort();
 }
@@ -361,7 +411,7 @@ async fn request_logs_distinguish_http_transport_and_invalid_response_failures_p
         (None, None, "ASR_UNAVAILABLE", "connect"),
     ] {
         let (url, model) = if let Some(reply) = reply {
-            let (url, server) = stub(reply).await;
+            let (url, server, _) = stub(reply).await;
             (url, Some(server))
         } else {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();

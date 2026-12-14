@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -7,6 +8,7 @@ import httpx
 from app import create_app
 from contracts import GenerateOutput
 from settings import Settings
+from lifecycle import REQUEST_CONTEXT, log
 
 
 def test_response_schema_requires_finite_valid_json():
@@ -120,3 +122,88 @@ def test_repeated_parent_cancellation_does_not_cancel_cleanup():
         await asyncio.wait_for(join, 1)
         assert completed == [True]
     asyncio.run(run())
+
+
+def test_recording_correlation_covers_generation_transport_errors_and_clears(capsys):
+    from contracts import ServiceError
+    async def run():
+        class LoggingRunner(FakeRunner):
+            async def generate(self, payload):
+                log("test_runner_processing")
+                if payload.messages[-1].content == "private error text":
+                    raise ServiceError("MODEL_OOM")
+                return await super().generate(payload)
+        app = create_app(Settings(key="private-key", gpu_mode="dedicated", idle=.01), LoggingRunner())
+        recording = str(uuid4())
+        async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for content, status in [("private success text", 200), ("private error text", 503)]:
+                data = payload(messages=[{"role":"user", "content":content}])
+                result = await client.post("/v1/generate", json=data,
+                    headers={"Authorization":"Bearer private-key", "X-Recording-ID":recording.upper()})
+                assert result.status_code == status
+                assert "recording_id" not in result.json()
+                assert REQUEST_CONTEXT.get() == {}
+                if status == 200:
+                    await asyncio.sleep(.03)
+            await asyncio.sleep(.03)
+            await client.get("/health")
+        return recording
+    recording = asyncio.run(run())
+    raw = capsys.readouterr().err
+    events = [json.loads(line) for line in raw.splitlines()]
+    for event in events:
+        if event["event"] in ("generation_started", "generation_finished", "test_runner_processing") or event.get("route") == "/v1/generate":
+            assert event["recording_id"] == recording
+        if event.get("route") == "/health":
+            assert "recording_id" not in event
+    assert any(e.get("phase") == "unloading" and "recording_id" not in e for e in events)
+    assert {e["outcome"] for e in events if e["event"] == "generation_finished"} == {"success", "error"}
+    assert "private-key" not in raw and "private success text" not in raw and "private error text" not in raw
+
+
+def test_optional_recording_header_is_uuid_only_and_backwards_compatible(capsys):
+    async def run():
+        app = create_app(Settings(key="k", gpu_mode="dedicated"), FakeRunner())
+        async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for value in (None, "private-malformed-header", "x"*1000):
+                headers = {"Authorization":"Bearer k"}
+                if value is not None:
+                    headers["X-Recording-ID"] = value
+                assert (await client.post("/v1/generate", json=payload(), headers=headers)).status_code == 200
+    asyncio.run(run())
+    raw = capsys.readouterr().err
+    assert "private-malformed-header" not in raw
+    assert all("recording_id" not in json.loads(line) for line in raw.splitlines())
+
+
+def test_concurrent_requests_keep_recording_context_isolated(capsys):
+    async def run():
+        entered, finish = asyncio.Event(), asyncio.Event()
+        class BlockingRunner(FakeRunner):
+            async def generate(self, payload):
+                entered.set()
+                await finish.wait()
+                log("test_runner_after_wait")
+                return await super().generate(payload)
+        app = create_app(Settings(key="k", gpu_mode="dedicated"), BlockingRunner())
+        first, second = payload(), payload()
+        recordings = [str(uuid4()), str(uuid4())]
+        async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            request = asyncio.create_task(client.post("/v1/generate", json=first,
+                headers={"Authorization":"Bearer k", "X-Recording-ID":recordings[0]}))
+            await asyncio.wait_for(entered.wait(), 1)
+            try:
+                rejected = await client.post("/v1/generate", json=second,
+                    headers={"Authorization":"Bearer k", "X-Recording-ID":recordings[1]})
+                assert rejected.status_code == 503 and rejected.json()["error"]["code"] == "SERVICE_BUSY"
+            finally:
+                finish.set()
+            assert (await request).status_code == 200
+            assert REQUEST_CONTEXT.get() == {}
+        return {first["request_id"]: recordings[0], second["request_id"]: recordings[1]}
+    expected = asyncio.run(run())
+    events = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    generation = [e for e in events if e["event"] in ("generation_started", "generation_finished", "test_runner_after_wait")]
+    assert len(generation) == 5
+    for event in generation:
+        assert event["recording_id"] == expected[event["request_id"]]

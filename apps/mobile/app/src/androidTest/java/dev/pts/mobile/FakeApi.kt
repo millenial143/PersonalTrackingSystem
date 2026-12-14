@@ -22,6 +22,11 @@ class FakeApi : Closeable {
     @Volatile var loseFirstUploadResponse = false
     @Volatile var corruptAckField: String? = null
     @Volatile var identity = serverId
+    @Volatile var reportedDatabaseId = databaseId
+    @Volatile var categorySupport = true
+    @Volatile var omitAckCategory = false
+    @Volatile var ackCategory: String? = null
+    @Volatile var infoRequests = 0
     private val executor = Executors.newSingleThreadExecutor()
     init { executor.execute { while (!server.isClosed) { try { server.accept().use { socket ->
         socket.soTimeout = 10000
@@ -38,7 +43,12 @@ class FakeApi : Closeable {
         val path = request[1].substringBefore('?')
         val result: JSONObject = if (headers["authorization"] != "Bearer $token" || rejectToken) { status = 401; error("UNAUTHORIZED") }
         else when {
-            path == "/v1/info" -> JSONObject().put("api_version", 1).put("server_id", identity).put("database_id", databaseId)
+            path == "/v1/info" -> {
+                infoRequests++
+                JSONObject().put("api_version", 1).put("server_id", identity).put("database_id", reportedDatabaseId).apply {
+                    if (categorySupport) put("capabilities", JSONObject().put("recording_task_categories", JSONArray(TaskCategory.values)))
+                }
+            }
             path == "/v1/projects" -> JSONObject().put("database_id", databaseId).put("projects", JSONArray().put(JSONObject().put("id", projectId).put("name", "Мой проект").put("description", "").put("parent_project_id", JSONObject.NULL)))
             request[0] == "PUT" && path.startsWith("/v1/recordings/") -> {
                 val id = path.substringAfterLast('/')
@@ -47,9 +57,12 @@ class FakeApi : Closeable {
                     val hash = MessageDigest.getInstance("SHA-256").digest(body.toByteArray()).joinToString("") { "%02x".format(it) }
                     check(hash == headers["x-audio-sha256"])
                     val query = request[1].substringAfter('?', "").split('&').map { it.split('=', limit = 2) }.filter { it.size == 2 }.associate { it[0] to it[1] }
-                    val record = records.getOrPut(id) { uploads++; JSONObject().put("id", id).put("kind", query["kind"]).put("project_id", query["project_id"] ?: JSONObject.NULL).put("state", "accepted").put("audio_sha256", hash).put("audio_bytes", body.size()).put("created_at", headers["x-created-at"]).put("transcript", JSONObject.NULL).put("result_text", JSONObject.NULL).put("task_id", JSONObject.NULL).put("error", JSONObject.NULL) }
+                    check(query["kind"] != "diary" || "category" !in query)
+                    val record = records.getOrPut(id) { uploads++; JSONObject().put("id", id).put("kind", query["kind"]).put("project_id", query["project_id"] ?: JSONObject.NULL).put("category", if (query["kind"] == "task") query["category"] ?: TaskCategory.ACTIVE else JSONObject.NULL).put("state", "accepted").put("audio_sha256", hash).put("audio_bytes", body.size()).put("created_at", headers["x-created-at"]).put("transcript", JSONObject.NULL).put("result_text", JSONObject.NULL).put("task_id", JSONObject.NULL).put("error", JSONObject.NULL) }
                     if (loseFirstUploadResponse) { loseFirstUploadResponse = false; return@use }
                     val acknowledged = JSONObject(record.toString())
+                    if (omitAckCategory) acknowledged.remove("category")
+                    ackCategory?.let { acknowledged.put("category", it) }
                     when (corruptAckField) {
                         "id" -> acknowledged.put("id", serverId)
                         "audio_sha256" -> acknowledged.put("audio_sha256", "0".repeat(64))

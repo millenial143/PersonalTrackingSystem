@@ -40,25 +40,40 @@ class DeviceTests {
             compose.onNodeWithTag("connect").performClick()
             compose.waitUntil(15000) { repo.connected.value?.endpoint == server.endpoint }
             compose.onNodeWithTag("tab-0").performClick()
+            compose.onNodeWithTag("project-selector").performClick()
             compose.onNodeWithTag("project-${server.projectId}").performClick()
+            compose.onNodeWithTag("category-selector").performClick()
+            compose.onNodeWithTag("category-idea").performClick()
             compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("start-recording"))
             compose.onNodeWithTag("start-recording").performClick()
             compose.waitUntil(15000) { repo.dao.recordings().any { it.status == "recording" && it.pcmBytes >= 32000 } }
             val row = repo.dao.recordings().first { it.status == "recording" }
+            assertEquals(TaskCategory.IDEA, row.category)
             compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("pause-${row.id}"))
             compose.onNodeWithTag("pause-${row.id}").performClick()
             compose.waitUntil(10000) { repo.dao.recording(row.id)?.status == "paused" }
+            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("category-selector"))
+            compose.onNodeWithTag("category-selector").performClick()
+            compose.onNodeWithTag("category-inactive").performClick()
+            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("resume-${row.id}"))
             val before = repo.pcm(row.id).length()
             compose.onNodeWithTag("resume-${row.id}").performClick()
             compose.waitUntil(15000) { (repo.dao.recording(row.id)?.pcmBytes ?: 0) > before + 16000 }
+            assertEquals(TaskCategory.IDEA, repo.dao.recording(row.id)?.category)
+            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("pause-${row.id}"))
             compose.onNodeWithTag("pause-${row.id}").performClick()
             compose.waitUntil(10000) { repo.dao.recording(row.id)?.status == "paused" }
-            compose.onNodeWithTag("finish-${row.id}").performClick()
+            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("recording-${row.id}"))
+            // Room persistence can finish before its Flow has recomposed the paused controls.
+            compose.waitUntil(10000) { compose.onAllNodesWithTag("finish-${row.id}").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("finish-${row.id}"))
+            compose.onNodeWithTag("finish-${row.id}").assertIsDisplayed().assertIsEnabled().performClick()
             compose.waitUntil(30000) { repo.dao.recording(row.id)?.serverAck == true }
             assertTrue(repo.mp3(row.id).length() > 0)
             WorkManager.getInstance(context).cancelUniqueWork("recording-${row.id}").result.get()
             assertTrue(repo.uploadOrPoll(row.id))
             assertEquals("ready", repo.dao.recording(row.id)?.status)
+            assertEquals(TaskCategory.IDEA, server.records[row.id]?.getString("category"))
             compose.onNodeWithTag("tab-1").performClick()
             compose.onNodeWithText("Мой дневник").assertExists()
             compose.onNodeWithTag("tab-2").performClick()
@@ -131,7 +146,7 @@ class PersistenceSeedTest {
         repo.settings.save(cfg)
         for ((id, status) in listOf(DRAFT to "recording", QUEUED to "encoding")) {
             repo.dao.delete(id)
-            val row = RecordingRow(id, "diary", null, "", java.time.Instant.now().toString(), cfg.endpoint, cfg.serverId, cfg.databaseId, status)
+            val row = RecordingRow(id, "task", "33333333-3333-4333-8333-333333333333", "Проект", java.time.Instant.now().toString(), cfg.endpoint, cfg.serverId, cfg.databaseId, status, category = TaskCategory.IDEA)
             repo.dao.insert(row); DeviceTests.writePcm(repo, id)
             if (status == "encoding") { repo.encode(id); repo.enqueue(id) }
         }
@@ -149,8 +164,10 @@ class PersistenceVerifyTest {
         val deadline = System.currentTimeMillis() + 15000
         while (!repo.ready.value && System.currentTimeMillis() < deadline) Thread.sleep(50)
         assertEquals("paused", repo.dao.recording(PersistenceSeedTest.DRAFT)?.status)
+        assertEquals(TaskCategory.IDEA, repo.dao.recording(PersistenceSeedTest.DRAFT)?.category)
         assertEquals(32000L, repo.pcm(PersistenceSeedTest.DRAFT).length())
         assertNotNull(repo.dao.recording(PersistenceSeedTest.QUEUED))
+        assertEquals(TaskCategory.IDEA, repo.dao.recording(PersistenceSeedTest.QUEUED)?.category)
         assertTrue(repo.mp3(PersistenceSeedTest.QUEUED).exists())
         assertFalse(repo.dao.recording(PersistenceSeedTest.QUEUED)!!.serverAck)
         WorkManager.getInstance(context).cancelUniqueWork("recording-${PersistenceSeedTest.QUEUED}").result.get()

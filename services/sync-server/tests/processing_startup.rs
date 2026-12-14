@@ -43,20 +43,20 @@ async fn optional_processing_startup_serves_api_with_missing_or_invalid_model_se
             ("PTS_ASR_KEY", "fixture-asr-secret"),
         ],
         vec![
-            ("PTS_LLM_URL", "https://llm.invalid"),
-            ("PTS_LLM_KEY", "fixture-llm-secret"),
+            ("PTS_PROCESSOR_URL", "https://llm.invalid"),
+            ("PTS_PROCESSOR_KEY", "fixture-llm-secret"),
         ],
         vec![
             ("PTS_ASR_URL", "https://user:fixture-url-secret@asr.invalid"),
             ("PTS_ASR_KEY", "fixture-asr-secret"),
-            ("PTS_LLM_URL", "https://llm.invalid"),
-            ("PTS_LLM_KEY", "fixture-llm-secret"),
+            ("PTS_PROCESSOR_URL", "https://llm.invalid"),
+            ("PTS_PROCESSOR_KEY", "fixture-llm-secret"),
         ],
         vec![
             ("PTS_ASR_URL", "https://asr.invalid"),
             ("PTS_ASR_KEY", "fixture-invalid secret"),
-            ("PTS_LLM_URL", "https://llm.invalid"),
-            ("PTS_LLM_KEY", "fixture-llm-secret"),
+            ("PTS_PROCESSOR_URL", "https://llm.invalid"),
+            ("PTS_PROCESSOR_KEY", "fixture-llm-secret"),
         ],
         vec![
             ("PTS_ASR_URL", "https://asr.invalid"),
@@ -175,4 +175,52 @@ fn optional_processing_startup_does_not_hide_required_listener_failure() {
         );
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+#[test]
+fn removed_adapter_startup_requires_migration_before_touching_persisted_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("data");
+    let state = pts_sync_server::State::open(root.clone(), None).unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    state.lock().unwrap().execute("INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript) VALUES(?1,'diary',?2,'hash',1,'transcribed','llm','saved transcript')", rusqlite::params![id, pts_sync_server::now()]).unwrap();
+    std::fs::write(root.join("audio").join(format!("{id}.mp3")), b"saved mp3").unwrap();
+    drop(state);
+    for (name, value) in [
+        ("PTS_LLM_PROTOCOL", "legacy_v1"),
+        ("PTS_LLM_PROTOCOL", "v2"),
+        ("PTS_LLM_URL", "https://secret.invalid"),
+    ] {
+        let log = dir.path().join("migration.log");
+        let status = command(&root, "127.0.0.1:0", &log)
+            .env(name, value)
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        let message = fs::read_to_string(log).unwrap();
+        assert!(message.contains("PROCESSING_MIGRATION_REQUIRED"));
+        assert!(message.contains("configure.py"));
+        assert!(!message.contains("secret.invalid"));
+        let reopened = pts_sync_server::State::open(root.clone(), None).unwrap();
+        let record = pts_sync_server::store::recording(&reopened.lock().unwrap(), &id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(record["transcript"], "saved transcript");
+        assert_eq!(record["state"], "transcribed");
+        assert_eq!(
+            std::fs::read(root.join("audio").join(format!("{id}.mp3"))).unwrap(),
+            b"saved mp3"
+        );
+    }
+    let result = Command::new(env!("CARGO_BIN_EXE_pts-sync-server"))
+        .env_clear()
+        .arg("init")
+        .env("PTS_SERVER_DATA", &root)
+        .env("PTS_LLM_PROTOCOL", "legacy_v1")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "Administrative commands must remain available during migration"
+    );
 }

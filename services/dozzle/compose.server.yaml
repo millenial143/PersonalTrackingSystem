@@ -1,0 +1,36 @@
+{
+  "name": "pts-dozzle",
+  "services": {
+    "dozzle": {
+      "image": "amir20/dozzle:v11.6.2",
+      "restart": "unless-stopped",
+      "environment": {
+        "DOZZLE_AUTH_PROVIDER": "simple",
+        "DOZZLE_ENABLE_ACTIONS": "true",
+        "DOZZLE_ENABLE_SHELL": "false",
+        "DOZZLE_NO_ANALYTICS": "true",
+        "DOZZLE_CERT": "/dozzle_cert.pem",
+        "DOZZLE_KEY": "/dozzle_key.pem"
+      },
+      "volumes": [
+        "dozzle-data:/data",
+        {"type": "bind", "source": "./users.yml", "target": "/data/users.yml", "read_only": true, "bind": {"create_host_path": false}},
+        {"type": "bind", "source": "./certs/dozzle_cert.pem", "target": "/dozzle_cert.pem", "read_only": true, "bind": {"create_host_path": false}},
+        {"type": "bind", "source": "./certs/dozzle_key.pem", "target": "/dozzle_key.pem", "read_only": true, "bind": {"create_host_path": false}},
+        {"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock", "read_only": true, "bind": {"create_host_path": false}}
+      ]
+    },
+    "caddy": {
+      "image": "caddy:2.10.2-alpine",
+      "restart": "unless-stopped",
+      "ports": ["127.0.0.1:18003:443"],
+      "volumes": [
+        {"type": "bind", "source": "./Caddyfile", "target": "/etc/caddy/Caddyfile", "read_only": true, "bind": {"create_host_path": false}},
+        "caddy-data:/data",
+        "caddy-config:/config"
+      ],
+      "depends_on": ["dozzle"]
+    }
+  },
+  "volumes": {"dozzle-data": {}, "caddy-data": {}, "caddy-config": {}}
+}

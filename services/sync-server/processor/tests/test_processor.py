@@ -54,6 +54,9 @@ def test_chain_sends_verbatim_data_schema_and_preserves_returned_description(mon
         assert data["response_format"]["additionalProperties"] is False
         assert data["options"] == {"temperature":0.0}
         assert sent[0].headers["Authorization"] == "Bearer gateway-test"
+        assert sent[0].headers["X-Recording-ID"] == body["recording_id"]
+        assert data["request_id"] == body["request_id"]
+        assert "recording_id" not in data
         assert sent[0].extensions["timeout"]["connect"] == 10
     asyncio.run(run())
     logs = capsys.readouterr().err

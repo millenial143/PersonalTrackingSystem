@@ -65,7 +65,8 @@ class TaskChain:
                                    transport=self.transport)
         try:
             async with client.stream("POST", "v1/generate", json=payload,
-                                     headers={"Authorization": "Bearer " + self.settings.gateway_key}) as response:
+                                     headers={"Authorization": "Bearer " + self.settings.gateway_key,
+                                              "X-Recording-ID": config["configurable"]["recording_id"]}) as response:
                 status = response.status_code
                 if status in (401, 403):
                     raise ServiceError("UNAUTHORIZED", 401, False)
@@ -131,4 +132,4 @@ class TaskChain:
         # Explicit tracing disable also wins over operator telemetry env settings.
         with tracing_context(enabled=False):
             return await self.chain.ainvoke({"transcript": payload.text},
-                       config={"configurable": {"request_id": payload.request_id}, "callbacks": []})
+                       config={"configurable": {"request_id": payload.request_id, "recording_id": payload.recording_id}, "callbacks": []})

@@ -17,7 +17,7 @@ async fn run() -> pts_sync_server::Result<()> {
     // Administrative commands remain usable even if processing settings are invalid.
     let serving = args.first().map(String::as_str).unwrap_or("serve") == "serve";
     let models = if serving {
-        pts_sync_server::processing::from_environment()
+        pts_sync_server::processing::from_environment()?
     } else {
         None
     };

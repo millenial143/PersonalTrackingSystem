@@ -343,7 +343,9 @@ impl SqlStore<'_> {
             }
             // Deferred tasks remain discoverable in All and task reads, but do
             // not consume slots or counts in actionable date-based dashboards.
-            if task_extension_flag(&t.extensions, "inactive") == Some(true) {
+            if task_extension_flag(&t.extensions, "inactive") == Some(true)
+                || t.extensions.get("pts.idea").and_then(Value::as_bool) == Some(true)
+            {
                 return None;
             }
             let due = due_day(t, zone);

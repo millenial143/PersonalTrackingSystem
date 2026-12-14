@@ -1,6 +1,6 @@
 import { createRef } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ApiError, TaskView } from './bridge';
@@ -22,8 +22,8 @@ function mount(options: { canWrite?: boolean; timezone?: string; backLabel?: str
   return { ...ui, client, onNavigate };
 }
 const planned = () => screen.getByLabelText('Плановая дата (необязательно)');
-const save = () => screen.getByRole('button', { name: 'Сохранить изменения' });
-async function saved() { await screen.findByText('Изменения сохранены.'); await waitFor(() => expect(save()).toBeDisabled()); }
+const save = () => fireEvent.keyDown(screen.getByRole('textbox', { name: 'Описание' }), { key: 'Enter', ctrlKey: true });
+async function saved(count: number) { await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(count)); await waitFor(() => expect(screen.getByRole('status')).not.toHaveTextContent('Сохраняем…')); }
 beforeEach(() => {
   vi.resetAllMocks();
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
@@ -41,17 +41,17 @@ describe('planned date in task card', () => {
     const invalidate = vi.spyOn(ui.client, 'invalidateQueries');
     await waitFor(() => expect(api.getTask).toHaveBeenCalled());
     fireEvent.change(planned(), { target: { value: '2026-12-05' } });
-    await user.click(save()); await saved();
+    save(); await saved(1);
     expect(api.patchTask.mock.calls[0][1]).toEqual({ planned_on: '2026-12-05' });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['dashboard'] });
     ui.unmount(); mount();
     expect(planned()).toHaveValue('2026-12-05');
     expect(screen.getByLabelText('Дедлайн (необязательно)')).toHaveValue('2026-12-10');
     fireEvent.change(planned(), { target: { value: '2026-12-06' } });
-    await user.click(save()); await saved();
+    save(); await saved(2);
     expect(api.patchTask.mock.calls[1][1]).toEqual({ planned_on: '2026-12-06' });
     await user.click(screen.getByRole('button', { name: 'Убрать плановую дату' }));
-    await user.click(save()); await saved();
+    save(); await saved(3);
     expect(api.patchTask.mock.calls[2][1]).toEqual({ planned_on: null });
     expect(stored.task.due).toEqual({ kind: 'date', date: '2026-12-10' });
     expect(stored.task.planned_on).toBeNull();
@@ -64,56 +64,58 @@ describe('planned date in task card', () => {
     expect(screen.queryByText(/Плановая дата позже дедлайна/)).not.toBeInTheDocument();
     fireEvent.change(planned(), { target: { value: '2026-12-12' } });
     expect(screen.getByText(/Плановая дата позже дедлайна/)).toBeInTheDocument();
-    expect(save()).toBeEnabled(); await user.click(save()); await saved();
+    save(); await saved(1);
     expect(api.patchTask.mock.calls[0][1]).toEqual({ planned_on: '2026-12-12' });
     expect(stored.task.due).toEqual({ kind: 'datetime', at: '2026-12-10T23:30:00Z', timezone: 'UTC' });
     await user.click(screen.getByRole('button', { name: 'Убрать дедлайн' }));
     expect(screen.queryByText(/Плановая дата позже дедлайна/)).not.toBeInTheDocument();
-    await user.click(save()); await saved();
+    save(); await saved(2);
     expect(api.patchTask.mock.calls[1][1]).toEqual({ due: null });
     expect(stored.task.planned_on).toBe('2026-12-12');
   });
 
-  it('warns for date-only deadlines and keeps planned drafts behind the navigation guard', async () => {
+  it('warns for date-only deadlines and waits for planned edits to save before navigation', async () => {
     const user = userEvent.setup(); const ui = mount({ backLabel: 'Назад: Сегодня' });
+    let resolve!: (value: TaskView) => void; api.patchTask.mockReturnValueOnce(new Promise<TaskView>(done => { resolve = done; }));
     fireEvent.change(planned(), { target: { value: '2026-12-11' } });
     expect(screen.getByText(/Плановая дата позже дедлайна/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Назад: Сегодня' }));
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
-    expect(ui.onNavigate).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Остаться' }));
-    expect(planned()).toHaveValue('2026-12-11');
-    await user.click(screen.getByRole('button', { name: 'Назад: Сегодня' }));
-    await user.click(screen.getByRole('button', { name: 'Сохранить и продолжить' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(); expect(ui.onNavigate).not.toHaveBeenCalled();
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ planned_on: '2026-12-11' });
+    expect(planned()).toBeEnabled(); expect(planned()).toHaveValue('2026-12-11');
+    stored = { ...stored, etag: 'saved', task: { ...stored.task, planned_on: '2026-12-11', revision: 2 } };
+    await act(async () => resolve(stored));
     await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledWith(null));
-    expect(stored.task.planned_on).toBe('2026-12-11');
   });
 
   it('refreshes a clean card after MCP changes while retaining a dirty planned date', async () => {
     const ui = mount(); await waitFor(() => expect(api.getTask).toHaveBeenCalledTimes(1));
     stored = { ...stored, etag: 'external-one', task: { ...stored.task, planned_on: '2026-12-03' } };
-    await ui.client.invalidateQueries({ queryKey: ['task'] });
+    await act(async () => { await ui.client.invalidateQueries({ queryKey: ['task'] }); });
     await waitFor(() => expect(planned()).toHaveValue('2026-12-03'));
     fireEvent.change(planned(), { target: { value: '2026-12-04' } });
     stored = { ...stored, etag: 'external-two', task: { ...stored.task, planned_on: '2026-12-06' } };
-    await ui.client.invalidateQueries({ queryKey: ['task'] });
-    await screen.findByText(/Задача изменилась вне карточки/);
-    expect(planned()).toHaveValue('2026-12-04');
+    await act(async () => { await ui.client.invalidateQueries({ queryKey: ['task'] }); });
+    await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?');
+    expect(planned()).toHaveValue('2026-12-04'); expect(api.patchTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Принять обновлённую' }));
+    expect(planned()).toHaveValue('2026-12-06'); expect(api.patchTask).not.toHaveBeenCalled();
   });
 
   it('rebases an explicit cleared plan onto a conflict without reverting the externally changed deadline', async () => {
     stored.task.planned_on = '2026-12-04';
     const external = { ...stored, etag: 'external', task: { ...stored.task, planned_on: '2026-12-05', due: { kind: 'date' as const, date: '2026-12-20' } } };
     const conflict: ApiError = { code: 'CONFLICT', message: 'Внешнее изменение', retryable: false, request_id: null, field_errors: {}, current: external };
+    api.getTask.mockResolvedValueOnce(structuredClone(stored)).mockResolvedValue(external);
     api.patchTask.mockRejectedValueOnce(conflict);
     const user = userEvent.setup(); mount();
     await user.click(screen.getByRole('button', { name: 'Убрать плановую дату' }));
-    await user.click(save()); await screen.findByText('Внешнее изменение');
-    expect(screen.getByText('Плановая дата: 2026-12-05')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Применить мой черновик к актуальной версии' }));
+    save(); await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?');
+    expect(planned()).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Сохранить мою' }));
+    await saved(2);
     expect(planned()).toHaveValue('');
     expect(screen.getByLabelText('Дедлайн (необязательно)')).toHaveValue('2026-12-20');
-    await user.click(save()); await saved();
     expect(api.patchTask.mock.calls[1][0].etag).toBe('external');
     expect(api.patchTask.mock.calls[1][1]).toEqual({ planned_on: null });
     expect(stored.task.due).toEqual({ kind: 'date', date: '2026-12-20' });
@@ -127,9 +129,9 @@ describe('planned date in task card', () => {
     ui.unmount(); mount();
     api.patchTask.mockRejectedValueOnce({ code: 'IO_ERROR', message: 'Ответ потерян', retryable: true, request_id: null, field_errors: {}, current: null });
     fireEvent.change(planned(), { target: { value: '2026-12-07' } });
-    await user.click(save()); await screen.findByText('Ответ потерян');
+    save(); await screen.findByText('Ответ потерян');
     expect(planned()).toHaveValue('2026-12-07');
-    await user.click(save()); await saved();
+    await user.click(screen.getByRole('button', { name: 'Повторить сохранение' })); await saved(2);
     expect(api.patchTask.mock.calls[1][2]).toBe(api.patchTask.mock.calls[0][2]);
   });
 });

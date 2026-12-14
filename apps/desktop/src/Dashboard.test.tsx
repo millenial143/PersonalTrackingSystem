@@ -54,24 +54,23 @@ describe('P04 common task overview', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Все задачи' })).toBeVisible();
     expect(screen.getByRole('checkbox', { name: 'Отменённые' })).toBeChecked();
   });
-  it('completes only the selected owner task and refreshes the overview; checkbox does not open a card', async () => {
+  it('completes the selected owner task through its card and returns to the overview', async () => {
     tasks[1].task.outcome = 'Готово'; const user = userEvent.setup(); mount(); const original = tasks[1];
-    await user.click(await screen.findByRole('checkbox', { name: 'Завершить: Работа проекта' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Работа проекта' })).not.toBeInTheDocument());
-    expect(api.updateTask).toHaveBeenCalledWith(expect.objectContaining({ task: expect.objectContaining({ project_id: projectId, id: original.task.id }) }), true, expect.any(String));
-    expect(screen.getByRole('heading', { level: 1, name: 'Сегодня' })).toBeVisible(); expect(api.getTask).not.toHaveBeenCalled();
+    const row = (await screen.findByRole('button', { name: 'Работа проекта' })).closest('li')!;
+    expect(within(row).queryByRole('checkbox')).not.toBeInTheDocument();
+    await user.click(within(row).getByRole('button', { name: 'Работа проекта' }));
+    await user.click(screen.getByRole('button', { name: 'Завершить задачу' }));
+    await screen.findByRole('heading', { level: 1, name: 'Сегодня' });
+    expect(api.patchTask).toHaveBeenCalledWith(expect.objectContaining({ task: expect.objectContaining({ project_id: projectId, id: original.task.id }) }), { status: 'done' }, expect.any(String));
     expect(screen.getByRole('button', { name: 'Личная подготовка' })).toBeVisible();
   });
-  it('preserves dirty card while navigating overviews and refreshes dashboard after saving', async () => {
+  it('saves dirty card before navigating overviews and refreshes the dashboard', async () => {
     const user = userEvent.setup(); mount(); await user.click(await screen.findByRole('button', { name: 'Работа проекта' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Мой черновик');
     await user.click(screen.getByRole('button', { name: 'Предстоящие' }));
-    const dialog = screen.getByRole('alertdialog'); await user.click(within(dialog).getByRole('button', { name: 'Остаться' }));
-    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Мой черновик');
-    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
-    await waitFor(() => expect(api.patchTask).toHaveBeenCalled());
-    expect(await screen.findByRole('heading', { level: 1, name: 'Сегодня' })).toBeVisible();
-    await screen.findByRole('button', { name: 'Работа проекта' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Предстоящие' })).toBeVisible();
+    expect(api.patchTask).toHaveBeenCalled();
+    expect(tasks[1].task.description).toBe('Мой черновик');
     expect(api.getDashboard.mock.calls.length).toBeGreaterThan(1);
   });
   it('shows archived and readonly tasks but disables both row and card writes', async () => {
@@ -80,10 +79,11 @@ describe('P04 common task overview', () => {
     const user = userEvent.setup(); mount(); await user.click(await screen.findByRole('button', { name: 'Все задачи' }));
     await user.click(screen.getByRole('checkbox', { name: 'Архивные проекты' }));
     await waitFor(() => expect(api.getDashboard).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: true })));
-    expect(screen.getByRole('checkbox', { name: 'Завершить: Работа проекта' })).toBeDisabled(); expect(screen.getByRole('checkbox', { name: 'Завершить: Личная подготовка' })).toBeDisabled();
+    expect(within(screen.getByRole('button', { name: 'Работа проекта' }).closest('li')!).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Только чтение')).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: 'Работа проекта' }));
     expect(screen.getByRole('textbox', { name: 'Описание' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();
   });
   it('merges section pagination without duplicates and shows partial diagnostics', async () => {
     api.getDashboard.mockImplementation(async (query: DashboardQuery) => query.cursor ? dashboard([tasks[1]]) : { ...dashboard([tasks[0]]), next_cursor: 'page-two', partial: true, diagnostics: [{ code: 'IO_ERROR', message: 'Диск недоступен', path: '/tmp/offline' }] });
@@ -97,10 +97,13 @@ describe('P04 common task overview', () => {
     api.getDashboard.mockImplementation(async () => dashboard(tasks.filter(item => item.task.status === 'doing')));
     api.createTask.mockImplementation(async (owner: string, title: string) => { const created = task(title, owner); created.task.status = 'todo'; tasks.push(created); return structuredClone(created); });
     const user = userEvent.setup(); mount(); await screen.findByRole('button', { name: 'Работа проекта' });
-    await user.type(screen.getByRole('textbox', { name: 'Название задачи' }), 'Новая личная{Enter}');
-    await screen.findByRole('button', { name: 'Открыть добавленную задачу' }); expect(screen.queryByRole('button', { name: 'Новая личная' })).not.toBeInTheDocument(); expect(api.createTask).toHaveBeenCalledWith(personalId, 'Новая личная', expect.any(String));
-    await user.click(screen.getByRole('button', { name: 'Открыть добавленную задачу' }));
-    expect(screen.getByRole('heading', { name: 'Новая личная', level: 1 })).toBeVisible();
+    const header = screen.getByRole('heading', { name: 'Сегодня', level: 1 }).closest('header')!;
+    expect(screen.getAllByRole('button', { name: 'Добавить задачу' })).toHaveLength(1);
+    expect(within(header).getByRole('button', { name: 'Добавить задачу' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
+    const title = await screen.findByRole('textbox', { name: 'Название' });
+    expect(title).toHaveValue('Задача 1'); expect(title).toHaveFocus();
+    expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 1', expect.any(String));
     await user.click(screen.getByRole('button', { name: 'Назад: Сегодня' }));
     tasks[0].task.title = 'Изменено агентом';
     await screen.findByRole('button', { name: 'Изменено агентом' }, { timeout: 3500 });
@@ -115,6 +118,17 @@ describe('P04 common task overview', () => {
     expect(await screen.findByRole('heading', { name: /2 января 2030/ })).toBeVisible();
     expect(api.getDashboard).toHaveBeenLastCalledWith({ view: 'upcoming', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, limit: 20 });
     expect(screen.queryByRole('checkbox', { name: 'Архивные проекты' })).not.toBeInTheDocument();
+  });
+  it('labels ideas in All and shows completed status when an idea is finished', async () => {
+    tasks[0].task.extensions['pts.idea'] = true;
+    tasks[1].task.extensions['pts.idea'] = true; tasks[1].task.status = 'done';
+    const user = userEvent.setup(); mount();
+    await user.click(await screen.findByRole('button', { name: 'Все задачи' }));
+    const idea = (await screen.findByRole('button', { name: 'Личная подготовка' })).closest('li')!;
+    expect(within(idea).getByText('Идея · В работе')).toBeVisible();
+    const done = screen.getByRole('button', { name: 'Работа проекта' }).closest('li')!;
+    expect(within(done).getByText('Готово')).toBeVisible();
+    expect(within(done).queryByText(/Идея/)).not.toBeInTheDocument();
   });
   it('does not claim there are no tasks when every result is unavailable', async () => {
     api.getDashboard.mockResolvedValue({ ...dashboard([]), partial: true, diagnostics: [{ code: 'IO_ERROR', message: 'Диск недоступен', path: '/tmp/offline' }] });

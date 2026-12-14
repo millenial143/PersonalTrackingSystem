@@ -1103,10 +1103,7 @@ impl Store {
             ))
         })
     }
-    fn update(&self, mut input: UpdateTask) -> Result<Value> {
-        if let Some(t) = &mut input.patch.title {
-            *t = t.trim().into();
-        }
+    fn update(&self, input: UpdateTask) -> Result<Value> {
         let (_, project, dir) = self.checked_project(input.project_id)?;
         if project.archived_at.is_some() {
             return Err(ApiError::new(ErrorCode::ReadOnly, "Проект архивирован"));
@@ -1306,6 +1303,22 @@ mod tests {
     }
     fn code(e: ApiError) -> Value {
         json!(e.code)
+    }
+    #[test]
+    fn legacy_title_updates_preserve_spaces() {
+        let (_root, store, id) = setup();
+        let task = create(&store, &id, "Original");
+        let changed = store.request("tasks.update", json!({"project_id":id,"task_id":task["task"]["id"],"expected_etag":task["etag"],"request_id":Uuid::new_v4(),"patch":{"title":"  Editing title  "}})).unwrap();
+        assert_eq!(changed["task"]["title"], "  Editing title  ");
+        assert_eq!(
+            store
+                .request(
+                    "tasks.get",
+                    json!({"project_id":id,"task_id":task["task"]["id"]})
+                )
+                .unwrap()["task"]["title"],
+            "  Editing title  "
+        );
     }
     #[test]
     fn fallback_publishes_readable_single_link_project() {

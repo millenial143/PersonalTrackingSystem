@@ -10,7 +10,7 @@ struct Job {
     id: String,
     kind: String,
     project: Option<String>,
-    created: String,
+    category: String,
     stage: String,
     transcript: Option<String>,
     task_id: Option<String>,
@@ -26,12 +26,11 @@ fn close_participant(db: &rusqlite::Connection, job: &Job) -> Result<()> {
 fn claim_models(state: &State, models: &Models) -> Result<Option<Job>> {
     let mut db = state.lock()?;
     let tx = db.transaction()?;
-    let eligible = "state IN ('accepted','transcribed') AND next_attempt<=?1 AND ((stage='asr' AND ?2) OR (stage='llm' AND ?3 AND (?4 NOT IN ('v2','processor') OR kind='task') AND (blocked_protocol IS NULL OR blocked_protocol!=?4)))";
+    let eligible = "state IN ('accepted','transcribed') AND next_attempt<=?1 AND ((stage='asr' AND ?2) OR (stage='llm' AND ?3 AND kind='task' AND (blocked_protocol IS NULL OR blocked_protocol!='processor')))";
     let args = params![
         chrono::Utc::now().timestamp(),
         models.asr_enabled(),
-        models.llm_enabled(),
-        models.llm_protocol
+        models.processor_enabled()
     ];
     let mut batch_filter = String::new();
     if models.shared_gpu {
@@ -104,7 +103,7 @@ fn claim_models(state: &State, models: &Models) -> Result<Option<Job>> {
             return Ok(None);
         }
     }
-    let job = tx.query_row(&format!("SELECT id,kind,project_id,created_at,stage,transcript,task_id,attempts FROM recordings WHERE {eligible}{batch_filter} ORDER BY created_at,id LIMIT 1"),args,|r|Ok(Job{id:r.get(0)?,kind:r.get(1)?,project:r.get(2)?,created:r.get(3)?,stage:r.get(4)?,transcript:r.get(5)?,task_id:r.get(6)?,attempts:r.get(7)?})).optional()?;
+    let job = tx.query_row(&format!("SELECT id,kind,project_id,created_at,stage,transcript,task_id,attempts,category FROM recordings WHERE {eligible}{batch_filter} ORDER BY created_at,id LIMIT 1"),args,|r|Ok(Job{id:r.get(0)?,kind:r.get(1)?,project:r.get(2)?,stage:r.get(4)?,transcript:r.get(5)?,task_id:r.get(6)?,attempts:r.get(7)?,category:r.get(8)?})).optional()?;
     if let Some(j) = &job {
         tx.execute(
             "UPDATE recordings SET state=?1 WHERE id=?2",
@@ -128,8 +127,8 @@ fn claim(state: &State, asr: bool, llm: bool) -> Result<Option<Job>> {
         &Models {
             asr_url: if asr { "http://asr" } else { "" }.into(),
             asr_key: "key".into(),
-            llm_url: if llm { "http://llm" } else { "" }.into(),
-            llm_key: "key".into(),
+            processor_url: if llm { "http://llm" } else { "" }.into(),
+            processor_key: "key".into(),
             ..Models::default()
         },
     )
@@ -168,7 +167,7 @@ fn failed(state: &State, job: &Job, error: Error) -> Result<()> {
     if error.code == "MODE_NOT_SUPPORTED" {
         let mut db = state.lock()?;
         let tx = db.transaction()?;
-        tx.execute("UPDATE recordings SET state='transcribed',blocked_protocol=?1,error=?2 WHERE id=?3",params![state.models.as_ref().map(|m|m.llm_protocol.as_str()).unwrap_or("v2"),json!({"code":error.code,"message":"Mode paused until adapter configuration changes","retryable":false}).to_string(),job.id])?;
+        tx.execute("UPDATE recordings SET state='transcribed',blocked_protocol=?1,error=?2 WHERE id=?3",params!["processor",json!({"code":error.code,"message":"Mode paused; processor support is required","retryable":false}).to_string(),job.id])?;
         close_participant(&tx, job)?;
         tx.commit()?;
         emit_request_log(
@@ -253,7 +252,7 @@ impl ModelRequestLog {
             if job.stage == "asr" {
                 "/v1/transcribe"
             } else {
-                "/v1/process"
+                "/v2/process"
             },
         )
     }
@@ -261,7 +260,11 @@ impl ModelRequestLog {
         Self::new_route_service(
             job,
             route,
-            if job.stage == "asr" { "whisper" } else { "llm" },
+            if job.stage == "asr" {
+                "whisper"
+            } else {
+                "processor"
+            },
         )
     }
     fn new_route_service(job: &Job, route: &'static str, service: &'static str) -> Self {
@@ -339,10 +342,7 @@ impl ResponseFailure {
         }
     }
 }
-async fn model_response(
-    response: reqwest::Response,
-    asr: bool,
-) -> std::result::Result<String, ResponseFailure> {
+async fn asr_response(response: reqwest::Response) -> std::result::Result<String, ResponseFailure> {
     let status = response.status();
     if !status.is_success() {
         return Err(ResponseFailure {
@@ -390,23 +390,15 @@ async fn model_response(
     }
     let result: Value =
         serde_json::from_slice(&bytes).map_err(|error| ResponseFailure::invalid(error.into()))?;
-    let text = result["text"].as_str().ok_or_else(|| {
-        ResponseFailure::invalid(Error::bad(if asr {
-            "Invalid speech response"
-        } else {
-            "Invalid text processing response"
-        }))
-    })?;
+    let text = result["text"]
+        .as_str()
+        .ok_or_else(|| ResponseFailure::invalid(Error::bad("Invalid speech response")))?;
     if text.trim().is_empty() {
-        return Err(ResponseFailure::invalid(if asr {
-            Error::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "EMPTY_TRANSCRIPT",
-                "Speech was not recognized",
-            )
-        } else {
-            Error::bad("Invalid text processing response")
-        }));
+        return Err(ResponseFailure::invalid(Error::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "EMPTY_TRANSCRIPT",
+            "Speech was not recognized",
+        )));
     }
     if text.len() > TEXT_LIMIT {
         return Err(ResponseFailure::invalid(Error::bad(
@@ -415,9 +407,14 @@ async fn model_response(
     }
     Ok(text.to_owned())
 }
-async fn model_request(request: reqwest::RequestBuilder, job: &Job) -> Result<String> {
+async fn asr_request(request: reqwest::RequestBuilder, job: &Job) -> Result<String> {
     let mut log = ModelRequestLog::new(job);
-    let response = match request.send().await {
+    let response = match request
+        .header("X-Request-ID", log.request_id.to_string())
+        .header("X-Recording-ID", &log.recording_id)
+        .send()
+        .await
+    {
         Ok(response) => response,
         Err(error) => {
             let kind = if error.is_timeout() {
@@ -427,26 +424,17 @@ async fn model_request(request: reqwest::RequestBuilder, job: &Job) -> Result<St
             } else {
                 "request"
             };
-            let asr = job.stage == "asr";
             let error = Error::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                if asr {
-                    "ASR_UNAVAILABLE"
-                } else {
-                    "LLM_UNAVAILABLE"
-                },
-                if asr {
-                    "Speech service unavailable"
-                } else {
-                    "Text service unavailable"
-                },
+                "ASR_UNAVAILABLE",
+                "Speech service unavailable",
             );
             log.finish("error", Some(error.code), Some(kind));
             return Err(error);
         }
     };
     log.status = Some(response.status().as_u16());
-    match model_response(response, job.stage == "asr").await {
+    match asr_response(response).await {
         Ok(text) => {
             log.finish("success", None, None);
             Ok(text)
@@ -506,24 +494,16 @@ async fn task_request(
     job: &Job,
     text: &str,
 ) -> Result<TaskResult> {
-    let mut log = ModelRequestLog::new_route_service(
-        job,
-        "/v2/process",
-        if models.llm_protocol == "processor" {
-            "processor"
-        } else {
-            "llm"
-        },
-    );
+    let mut log = ModelRequestLog::new_route_service(job, "/v2/process", "processor");
     let result = async {
-        let response = client.post(format!("{}/v2/process",models.llm_url.trim_end_matches('/')))
-            .bearer_auth(&models.llm_key).timeout(Duration::from_secs(models.llm_timeout_seconds))
-            .json(&json!({"mode":"task","recording_id":job.id,"request_id":log.request_id,"text":text})).send().await.map_err(|e| ResponseFailure { error: Error::new(StatusCode::SERVICE_UNAVAILABLE,"LLM_UNAVAILABLE","Text service unavailable"),kind:if e.is_timeout(){"timeout"}else if e.is_connect(){"connect"}else{"request"}})?;
+        let response = client.post(format!("{}/v2/process",models.processor_url.trim_end_matches('/')))
+            .bearer_auth(&models.processor_key).timeout(Duration::from_secs(models.processor_timeout_seconds))
+            .json(&json!({"mode":"task","recording_id":job.id,"request_id":log.request_id,"text":text})).send().await.map_err(|e| ResponseFailure { error: Error::new(StatusCode::SERVICE_UNAVAILABLE,"PROCESSOR_UNAVAILABLE","Text processor unavailable"),kind:if e.is_timeout(){"timeout"}else if e.is_connect(){"connect"}else{"request"}})?;
         let status = response.status(); log.status = Some(status.as_u16());
         if response.content_length().is_some_and(|n| n>524288) { return Err(ResponseFailure::invalid(invalid_output())); }
         let mut bytes=Vec::new(); let mut stream=response.bytes_stream();
         while let Some(chunk)=stream.next().await {
-            let chunk=chunk.map_err(|error|ResponseFailure{error:Error::new(StatusCode::SERVICE_UNAVAILABLE,"LLM_UNAVAILABLE","Interrupted text response"),kind:if error.is_timeout(){"timeout"}else{"body"}})?;
+            let chunk=chunk.map_err(|error|ResponseFailure{error:Error::new(StatusCode::SERVICE_UNAVAILABLE,"PROCESSOR_UNAVAILABLE","Interrupted processor response"),kind:if error.is_timeout(){"timeout"}else{"body"}})?;
             if bytes.len()+chunk.len()>524288 { return Err(ResponseFailure::invalid(invalid_output())); } bytes.extend_from_slice(&chunk);
         }
         let value:Value=match serde_json::from_slice(&bytes) { Ok(value)=>value, Err(_) if !status.is_success()=>json!({}), Err(_)=>return Err(ResponseFailure::invalid(invalid_output())) };
@@ -565,7 +545,7 @@ async fn process(
             .bearer_auth(&models.asr_key)
             .header("Content-Type", "audio/mpeg")
             .body(audio);
-        let text = model_request(request, job).await?;
+        let text = asr_request(request, job).await?;
         let mut db = state.lock()?;
         let tx = db.transaction()?;
         tx.execute("UPDATE recordings SET transcript=?1,state='transcribed',stage='llm',attempts=0,next_attempt=0,error=NULL WHERE id=?2",params![text,job.id])?;
@@ -584,24 +564,8 @@ async fn process(
             "Transcript is saved but exceeds the current LLM/task limit",
         ));
     }
-    let structured = if models.structured_tasks() {
-        Some(task_request(client, models, job, text).await?)
-    } else {
-        None
-    };
-    let processed = if let Some(result) = &structured {
-        result.description.clone()
-    } else {
-        let request = client
-            .post(format!(
-                "{}/v1/process",
-                models.llm_url.trim_end_matches('/')
-            ))
-            .bearer_auth(&models.llm_key)
-            .timeout(Duration::from_secs(models.llm_timeout_seconds))
-            .json(&json!({"mode":if job.kind=="task"{"task_title"}else{"diary"},"text":text}));
-        model_request(request, job).await?
-    };
+    let result = task_request(client, models, job, text).await?;
+    let processed = result.description.clone();
     let mut db = state.lock()?;
     let tx = db.transaction()?;
     if job.kind == "task" {
@@ -610,7 +574,13 @@ async fn process(
         let id = job.task_id.as_deref().unwrap();
         let key = format!("{project}/{id}");
         if store::record(&tx, "task", &key)?.is_none() {
-            let task = json!({"schema_version":2,"id":id,"project_id":project,"parent_task_id":null,"title":structured.as_ref().map(|r|r.title.clone()).unwrap_or_else(||processed.trim().chars().take(300).collect::<String>().trim().to_owned()),"description":structured.as_ref().map(|r|r.description.as_str()).unwrap_or(text),"status":"todo","priority":"none","planned_on":null,"due":null,"tags":[],"checklist":[],"file_links":[],"source":null,"created_at":now(),"updated_at":now(),"completed_at":null,"deleted_at":null,"revision":1,"extensions":{"pts.voice_recording_id":job.id}});
+            let mut task = json!({"schema_version":2,"id":id,"project_id":project,"parent_task_id":null,"title":result.title,"description":result.description,"status":"todo","priority":"none","planned_on":null,"due":null,"tags":[],"checklist":[],"file_links":[],"source":null,"created_at":now(),"updated_at":now(),"completed_at":null,"deleted_at":null,"revision":1,"extensions":{"pts.voice_recording_id":job.id}});
+            match job.category.as_str() {
+                "inactive" => task["extensions"]["pts.inactive"] = json!(true),
+                "idea" => task["extensions"]["pts.idea"] = json!(true),
+                "active" => (),
+                _ => return Err(Error::bad("Invalid stored task category")),
+            }
             let typed: pts_domain::Task = serde_json::from_value(task.clone())?;
             typed
                 .validate()
@@ -624,30 +594,18 @@ async fn process(
             }
             store::put(&tx, "order", project, &json!({"ids":ids}))?;
         }
-    } else {
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM diary_files WHERE recording_id=?1)",
-            [&job.id],
-            |r| r.get(0),
-        )?;
-        if !exists {
-            store::publish_diary(&tx, &state.root, &job.id, "transcript", text, &job.created)?;
-            store::publish_diary(
-                &tx,
-                &state.root,
-                &job.id,
-                "processed",
-                &processed,
-                &job.created,
-            )?;
-        }
     }
     tx.execute("UPDATE recordings SET result_text=?1,state='ready',stage='done',attempts=0,next_attempt=0,error=NULL WHERE id=?2",params![processed,job.id])?;
-    if let Some(result) = structured {
+    {
         tx.execute("UPDATE recordings SET result_title=?1,result_description=?2,result_model=?3,result_prompt_version=?4 WHERE id=?5",params![result.title,result.description,result.model,result.prompt_version,job.id])?;
     }
     close_participant(&tx, job)?;
     tx.commit()?;
+    emit_request_log(json!({
+        "timestamp": now(), "level": "info", "event": "recording_published",
+        "recording_id": job.id, "task_id": job.task_id, "stage": "done",
+        "outcome": "success",
+    }));
     Ok(())
 }
 fn model_client(pem: Option<&[u8]>) -> Result<reqwest::Client> {
@@ -682,7 +640,7 @@ pub async fn run_once(state: Shared) -> Result<bool> {
     let pem = if job.stage == "asr" {
         models.asr_ca_pem.as_deref()
     } else {
-        models.llm_ca_pem.as_deref()
+        None
     };
     let result = match model_client(pem) {
         Ok(client) => process(&state, &client, models, &job).await,
@@ -744,9 +702,8 @@ mod tests {
         let models = Models {
             asr_url: "http://asr".into(),
             asr_key: "key".into(),
-            llm_url: "http://llm".into(),
-            llm_key: "key".into(),
-            llm_protocol: "v2".into(),
+            processor_url: "http://llm".into(),
+            processor_key: "key".into(),
             shared_gpu: true,
             ..Models::default()
         };
@@ -807,18 +764,22 @@ mod tests {
     }
 
     #[test]
-    fn structured_protocols_hold_diary_and_unsupported_modes_without_attempts() {
-        for protocol in ["v2", "processor"] {
+    fn processor_holds_diary_and_unsupported_modes_without_attempts() {
+        {
             let dir = tempfile::tempdir().unwrap();
             let models = Models {
-                llm_url: "http://llm".into(),
-                llm_key: "key".into(),
-                llm_protocol: protocol.into(),
+                processor_url: "http://llm".into(),
+                processor_key: "key".into(),
                 shared_gpu: true,
                 ..Models::default()
             };
             let state = State::open(dir.path().into(), Some(models.clone())).unwrap();
             let diary = insert_job(&state, "llm");
+            state
+                .lock()
+                .unwrap()
+                .execute("UPDATE recordings SET kind='diary' WHERE id=?1", [&diary])
+                .unwrap();
             assert!(claim_models(&state, &models).unwrap().is_none());
             let task = insert_job(&state, "llm");
             state
@@ -852,11 +813,6 @@ mod tests {
                 assert_eq!(attempts, 0);
                 assert_eq!(status, "transcribed");
             }
-            let legacy = Models {
-                llm_protocol: "legacy_v1".into(),
-                ..models
-            };
-            assert!(claim_models(&state, &legacy).unwrap().is_some());
         }
     }
     #[tokio::test]
@@ -1003,7 +959,7 @@ mod tests {
     fn insert_job(state: &State, stage: &str) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         state.lock().unwrap().execute(
-            "INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript) VALUES(?1,'diary',?2,'hash',1,?3,?4,?5)",
+            "INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript) VALUES(?1,'task',?2,'hash',1,?3,?4,?5)",
             params![id, now(), if stage == "asr" { "accepted" } else { "transcribed" }, stage, if stage == "llm" { Some("saved transcript") } else { None }],
         ).unwrap();
         id
@@ -1015,7 +971,7 @@ mod tests {
         let state = State::open(dir.path().into(), None).unwrap();
         for (stage, service, route) in [
             ("asr", "whisper", "/v1/transcribe"),
-            ("llm", "llm", "/v1/process"),
+            ("llm", "processor", "/v2/process"),
         ] {
             let id = insert_job(&state, stage);
             state

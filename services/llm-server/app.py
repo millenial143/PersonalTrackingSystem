@@ -4,13 +4,13 @@ from contextlib import asynccontextmanager, suppress
 import hmac
 import json
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 from fastapi import FastAPI, Request, Depends
 from fastapi.security import HTTPBearer
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from contracts import BODY_LIMIT, TEXT_LIMIT, GenerateInput, GenerateOutput, RecoveryInput, ServiceError, resolved_options
-from lifecycle import Lifecycle, log
+from lifecycle import Lifecycle, log, REQUEST_CONTEXT
 from settings import Settings
 
 
@@ -43,6 +43,14 @@ class Boundary:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         request_id = str(uuid4())
+        identifiers = {"request_id": request_id}
+        headers = dict(scope["headers"])
+        try:
+            identifiers["recording_id"] = str(UUID(headers.get(b"x-recording-id", b"").decode("latin-1")))
+        except ValueError:
+            # Optional correlation metadata follows Whisper's UUID-only policy.
+            pass
+        context = REQUEST_CONTEXT.set(identifiers)
         state = scope.setdefault("state", {})
         state["request_id"] = request_id
         known = ("/health", "/docs", "/openapi.json", "/v1/generate", "/v2/admin/gpu-state", "/v2/admin/recover-gpu")
@@ -56,7 +64,6 @@ class Boundary:
             await send(message)
         try:
             if route.startswith(("/v1/", "/v2/")):
-                headers = dict(scope["headers"])
                 if not hmac.compare_digest(headers.get(b"authorization", b""), ("Bearer " + self.get_settings().key).encode()):
                     return await failure(ServiceError("UNAUTHORIZED", 401, False), request_id)(scope, receive, send_logged)
                 body = bytearray()
@@ -87,6 +94,7 @@ class Boundary:
         finally:
             log("http_request_finished", request_id=request_id, client_request_id=state["request_id"], route=route,
                 status=status, duration_ms=int((time.monotonic()-began)*1000))
+            REQUEST_CONTEXT.reset(context)
 
 
 def create_app(settings=None, runner=None, lifecycle=None):
@@ -124,6 +132,7 @@ def create_app(settings=None, runner=None, lifecycle=None):
     @api.post("/v1/generate", response_model=GenerateOutput, dependencies=[Depends(documented_bearer)])
     async def generate(payload: GenerateInput, request: Request):
         request.state.request_id = payload.request_id
+        REQUEST_CONTEXT.set({**REQUEST_CONTEXT.get(), "request_id": payload.request_id})
         if sum(len(message.content.encode("utf-8")) for message in payload.messages) > TEXT_LIMIT:
             raise ServiceError("TEXT_TOO_LARGE", 413, False)
         resolved_options(settings, payload)

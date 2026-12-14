@@ -78,7 +78,16 @@ fn client() -> reqwest::Client {
         .unwrap()
 }
 async fn upload(h: &Harness, id: Uuid, kind: &str, audio: &[u8]) -> reqwest::Response {
-    let url = if kind == "task" {
+    upload_category(h, id, kind, audio, None).await
+}
+async fn upload_category(
+    h: &Harness,
+    id: Uuid,
+    kind: &str,
+    audio: &[u8],
+    category: Option<&str>,
+) -> reqwest::Response {
+    let mut url = if kind == "task" {
         format!(
             "{}/v1/recordings/{id}?kind=task&project_id={}",
             h.base, h.project
@@ -86,6 +95,9 @@ async fn upload(h: &Harness, id: Uuid, kind: &str, audio: &[u8]) -> reqwest::Res
     } else {
         format!("{}/v1/recordings/{id}?kind=diary", h.base)
     };
+    if let Some(category) = category {
+        url.push_str(&format!("&category={category}"));
+    }
     client()
         .put(url)
         .bearer_auth(&h.mobile)
@@ -269,8 +281,167 @@ async fn audio_ack_is_idempotent_and_validates_body() {
             .is_none()
     );
 }
+#[tokio::test]
+async fn task_categories_validate_and_are_immutable_upload_metadata() {
+    let h = harness(None).await;
+    let info: Value = client()
+        .get(format!("{}/v1/info", h.base))
+        .bearer_auth(&h.mobile)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        info["capabilities"]["recording_task_categories"],
+        json!(["active", "inactive", "idea"])
+    );
+    for category in ["active", "inactive", "idea"] {
+        let id = Uuid::new_v4();
+        let response = upload_category(&h, id, "task", b"fixture", Some(category)).await;
+        assert_eq!(response.status(), 201);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["recording"]["category"],
+            category
+        );
+        assert_eq!(
+            upload_category(&h, id, "task", b"fixture", Some(category))
+                .await
+                .status(),
+            200
+        );
+        let other = if category == "active" {
+            "idea"
+        } else {
+            "active"
+        };
+        assert_eq!(
+            upload_category(&h, id, "task", b"fixture", Some(other))
+                .await
+                .status(),
+            409
+        );
+        assert_eq!(
+            upload_category(&h, id, "task", b"replacement", Some(other))
+                .await
+                .status(),
+            409
+        );
+        assert_eq!(
+            store::safe_read(&h.state.root.join("audio").join(format!("{id}.mp3")), 1000).unwrap(),
+            b"fixture"
+        );
+        assert_eq!(
+            store::recording(&h.state.lock().unwrap(), &id.to_string())
+                .unwrap()
+                .unwrap()["category"],
+            category
+        );
+    }
+    let id = Uuid::new_v4();
+    let response = upload(&h, id, "task", b"old app").await;
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["recording"]["category"],
+        "active"
+    );
+    assert_eq!(
+        upload_category(&h, id, "task", b"old app", Some("active"))
+            .await
+            .status(),
+        200
+    );
+    for category in ["", "todo", "ACTIVE", "null"] {
+        assert_eq!(
+            upload_category(&h, Uuid::new_v4(), "task", b"fixture", Some(category))
+                .await
+                .status(),
+            422
+        );
+    }
+    for category in ["active", "inactive", "idea", ""] {
+        assert_eq!(
+            upload_category(&h, Uuid::new_v4(), "diary", b"fixture", Some(category))
+                .await
+                .status(),
+            422
+        );
+    }
+    let response = upload(&h, Uuid::new_v4(), "diary", b"fixture").await;
+    assert!(response.json::<Value>().await.unwrap()["recording"]["category"].is_null());
+}
+
+#[tokio::test]
+async fn publication_uses_task_categories_and_replays_preserve_user_category() {
+    let (url, server) = models(Arc::new(AtomicUsize::new(0))).await;
+    let h = harness(Some(Models {
+        asr_url: url.clone(),
+        asr_key: "fixture".into(),
+        processor_url: url,
+        processor_key: "fixture".into(),
+        ..Models::default()
+    }))
+    .await;
+    for category in ["active", "inactive", "idea"] {
+        let id = Uuid::new_v4();
+        assert_eq!(
+            upload_category(&h, id, "task", b"fixture", Some(category))
+                .await
+                .status(),
+            201
+        );
+        for _ in 0..8 {
+            worker::run_once(h.state.clone()).await.unwrap();
+        }
+        let db = h.state.lock().unwrap();
+        let recording = store::recording(&db, &id.to_string()).unwrap().unwrap();
+        assert_eq!(recording["state"], "ready");
+        let key = format!("{}/{}", h.project, recording["task_id"].as_str().unwrap());
+        let mut task = store::record(&db, "task", &key).unwrap().unwrap().value;
+        assert_eq!(
+            task["extensions"]["pts.inactive"]
+                .as_bool()
+                .unwrap_or(false),
+            category == "inactive"
+        );
+        assert_eq!(
+            task["extensions"]["pts.idea"].as_bool().unwrap_or(false),
+            category == "idea"
+        );
+        assert_eq!(task["extensions"]["pts.voice_recording_id"], id.to_string());
+        task["extensions"]["pts.inactive"] = json!(false);
+        task["extensions"]["pts.idea"] = json!(category != "idea");
+        store::put(&db, "task", &key, &task).unwrap();
+        db.execute(
+            "UPDATE recordings SET state='transcribed',stage='llm' WHERE id=?1",
+            [id.to_string()],
+        )
+        .unwrap();
+        drop(db);
+        for _ in 0..4 {
+            worker::run_once(h.state.clone()).await.unwrap();
+        }
+        assert_eq!(
+            store::record(&h.state.lock().unwrap(), "task", &key)
+                .unwrap()
+                .unwrap()
+                .value,
+            task
+        );
+    }
+    assert_eq!(
+        store::records(&h.state.lock().unwrap())
+            .unwrap()
+            .iter()
+            .filter(|r| r.kind == "task")
+            .count(),
+        3
+    );
+    server.abort();
+}
+
 async fn models(failures: Arc<AtomicUsize>) -> (String, tokio::task::JoinHandle<()>) {
-    let router=Router::new().route("/v1/transcribe",post(||async{Json(json!({"text":"Подготовить заметки для встречи.","language":"ru","model":"medium","duration_seconds":2.0}))})).route("/v1/process",post(move|Json(v):Json<Value>|{let failures=failures.clone();async move {if failures.try_update(Ordering::SeqCst,Ordering::SeqCst,|n|n.checked_sub(1)).is_ok(){return (StatusCode::SERVICE_UNAVAILABLE,Json(json!({"error":"test"})))}(StatusCode::OK,Json(json!({"mode":v["mode"],"text":format!("[MOCK] {}",v["text"].as_str().unwrap()),"model":"mock","mock":true})))}}));
+    let router=Router::new().route("/v1/transcribe",post(||async{Json(json!({"text":"Подготовить заметки для встречи.","language":"ru","model":"medium","duration_seconds":2.0}))})).route("/v2/process",post(move|Json(v):Json<Value>|{let failures=failures.clone();async move {if failures.try_update(Ordering::SeqCst,Ordering::SeqCst,|n|n.checked_sub(1)).is_ok(){return (StatusCode::SERVICE_UNAVAILABLE,Json(json!({"error":"test"})))}(StatusCode::OK,Json(json!({"mode":"task","title":"Название задачи","description":v["text"],"model":"fixture","prompt_version":"test","mock":false})))}}));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -282,10 +453,9 @@ async fn durable_stages_task_once_and_diary_conflict() {
     let h = harness(Some(Models {
         asr_url: url.clone(),
         asr_key: "test".into(),
-        llm_url: url,
-        llm_key: "test".into(),
+        processor_url: url,
+        processor_key: "test".into(),
         asr_ca_pem: None,
-        llm_ca_pem: None,
         ..Models::default()
     }))
     .await;
@@ -330,6 +500,41 @@ async fn durable_stages_task_once_and_diary_conflict() {
         .unwrap();
     worker::run_once(h.state.clone()).await.unwrap();
     worker::run_once(h.state.clone()).await.unwrap();
+    let recording = store::recording(&h.state.lock().unwrap(), &diary.to_string())
+        .unwrap()
+        .unwrap();
+    assert_eq!(recording["state"], "transcribed");
+    assert_eq!(
+        store::diary_list(&h.state.lock().unwrap()).unwrap()["files"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    // Historical diary Markdown remains editable after removing the old adapter.
+    {
+        let mut db = h.state.lock().unwrap();
+        let tx = db.transaction().unwrap();
+        store::publish_diary(
+            &tx,
+            &h.state.root,
+            &diary.to_string(),
+            "transcript",
+            "saved diary",
+            &now(),
+        )
+        .unwrap();
+        store::publish_diary(
+            &tx,
+            &h.state.root,
+            &diary.to_string(),
+            "processed",
+            "historical diary",
+            &now(),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
     let list = store::diary_list(&h.state.lock().unwrap()).unwrap();
     assert_eq!(list["files"].as_array().unwrap().len(), 2);
     let fid = list["files"][0]["id"].as_str().unwrap();
@@ -411,10 +616,9 @@ async fn bounded_model_stream_and_long_transcript_are_safe() {
     let h = harness(Some(Models {
         asr_url: url.clone(),
         asr_key: "test".into(),
-        llm_url: url,
-        llm_key: "test".into(),
+        processor_url: url,
+        processor_key: "test".into(),
         asr_ca_pem: None,
-        llm_ca_pem: None,
         ..Models::default()
     }))
     .await;
@@ -448,15 +652,14 @@ async fn bounded_model_stream_and_long_transcript_are_safe() {
     let h = harness(Some(Models {
         asr_url: url.clone(),
         asr_key: "test".into(),
-        llm_url: url,
-        llm_key: "test".into(),
+        processor_url: url,
+        processor_key: "test".into(),
         asr_ca_pem: None,
-        llm_ca_pem: None,
         ..Models::default()
     }))
     .await;
     let id = Uuid::new_v4();
-    upload(&h, id, "diary", b"fixture")
+    upload(&h, id, "task", b"fixture")
         .await
         .error_for_status()
         .unwrap();
@@ -555,7 +758,7 @@ async fn prolonged_model_outages_resume_each_stage_and_create_only_one_task() {
             }),
         )
         .route(
-            "/v1/process",
+            "/v2/process",
             post(move |Json(input): Json<Value>| {
                 let offline = llm_control.clone();
                 let count = llm_count.clone();
@@ -568,7 +771,7 @@ async fn prolonged_model_outages_resume_each_stage_and_create_only_one_task() {
                             Json(json!({"error":"offline"})),
                         );
                     }
-                    (StatusCode::OK, Json(json!({"text":"Название задачи"})))
+                    (StatusCode::OK, Json(json!({"mode":"task","title":"Название задачи","description":"Сохранённая расшифровка","model":"fixture","prompt_version":"test","mock":false})))
                 }
             }),
         );
@@ -578,10 +781,9 @@ async fn prolonged_model_outages_resume_each_stage_and_create_only_one_task() {
     let h = harness(Some(Models {
         asr_url: url.clone(),
         asr_key: "test".into(),
-        llm_url: url,
-        llm_key: "test".into(),
+        processor_url: url,
+        processor_key: "test".into(),
         asr_ca_pem: None,
-        llm_ca_pem: None,
         ..Models::default()
     }))
     .await;
@@ -658,13 +860,13 @@ async fn optional_processing_asr_only_preserves_transcripts_and_resumes_after_re
             }),
         )
         .route(
-            "/v1/process",
+            "/v2/process",
             post(move |Json(input): Json<Value>| {
                 let calls = llm_count.clone();
                 async move {
                     calls.fetch_add(1, Ordering::SeqCst);
                     assert_eq!(input["text"], "Сохранённая расшифровка");
-                    Json(json!({"text":"Готовая задача"}))
+                    Json(json!({"mode":"task","title":"Готовая задача","description":"Сохранённая расшифровка","model":"fixture","prompt_version":"test","mock":false}))
                 }
             }),
         );
@@ -674,10 +876,9 @@ async fn optional_processing_asr_only_preserves_transcripts_and_resumes_after_re
     let mut h = harness(Some(Models {
         asr_url: url.clone(),
         asr_key: "fixture-asr-key".into(),
-        llm_url: String::new(),
-        llm_key: String::new(),
+        processor_url: String::new(),
+        processor_key: String::new(),
         asr_ca_pem: None,
-        llm_ca_pem: None,
         ..Models::default()
     }))
     .await;
@@ -707,6 +908,13 @@ async fn optional_processing_asr_only_preserves_transcripts_and_resumes_after_re
             .unwrap();
         assert_eq!(attempts, 0);
     }
+    // A row paused by the removed direct v2 adapter is retained and becomes
+    // eligible for the new processor; no ASR replay or queue reset is needed.
+    h.state
+        .lock()
+        .unwrap()
+        .execute("UPDATE recordings SET blocked_protocol='v2'", [])
+        .unwrap();
     let root = h.state.root.clone();
     h.server.abort();
     let _ = (&mut h.server).await;
@@ -716,10 +924,9 @@ async fn optional_processing_asr_only_preserves_transcripts_and_resumes_after_re
         Some(Models {
             asr_url: url.clone(),
             asr_key: "fixture-asr-key".into(),
-            llm_url: url,
-            llm_key: "fixture-llm-key".into(),
+            processor_url: url,
+            processor_key: "fixture-llm-key".into(),
             asr_ca_pem: None,
-            llm_ca_pem: None,
             ..Models::default()
         }),
     )
@@ -730,6 +937,10 @@ async fn optional_processing_asr_only_preserves_transcripts_and_resumes_after_re
             .unwrap()
             .unwrap();
         assert_eq!(record["state"], "ready");
+        assert_eq!(
+            std::fs::read(h.state.root.join("audio").join(format!("{id}.mp3"))).unwrap(),
+            b"fixture"
+        );
     }
     assert!(!worker::run_once(h.state.clone()).await.unwrap());
     assert_eq!(asr_calls.load(Ordering::SeqCst), 2);
@@ -752,13 +963,13 @@ async fn optional_processing_llm_only_skips_new_audio_and_processes_saved_transc
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let router = Router::new().route(
-        "/v1/process",
+        "/v2/process",
         post(move |Json(input): Json<Value>| {
             let count = count.clone();
             async move {
                 count.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(input["text"], "Ранее сохранённый текст");
-                Json(json!({"text":"Восстановленная задача"}))
+                Json(json!({"mode":"task","title":"Восстановленная задача","description":"Ранее сохранённый текст","model":"fixture","prompt_version":"test","mock":false}))
             }
         }),
     );
@@ -768,10 +979,9 @@ async fn optional_processing_llm_only_skips_new_audio_and_processes_saved_transc
     let h = harness(Some(Models {
         asr_url: String::new(),
         asr_key: String::new(),
-        llm_url: url,
-        llm_key: "fixture-key".into(),
+        processor_url: url,
+        processor_key: "fixture-key".into(),
         asr_ca_pem: None,
-        llm_ca_pem: None,
         ..Models::default()
     }))
     .await;
@@ -817,14 +1027,7 @@ async fn optional_processing_llm_only_skips_new_audio_and_processes_saved_transc
 }
 
 #[tokio::test]
-async fn v2_structured_task_retains_transcript_and_does_not_overwrite_existing_task() {
-    structured_task_retains_transcript_and_does_not_overwrite_existing_task("v2").await;
-}
-#[tokio::test]
 async fn processor_structured_task_retains_transcript_and_does_not_overwrite_existing_task() {
-    structured_task_retains_transcript_and_does_not_overwrite_existing_task("processor").await;
-}
-async fn structured_task_retains_transcript_and_does_not_overwrite_existing_task(protocol: &str) {
     let router=Router::new()
         .route("/v1/transcribe",post(||async{Json(json!({"text":"исходная надиктованная задача"}))}))
         .route("/v2/process",post(|Json(value):Json<Value>|async move {
@@ -840,9 +1043,8 @@ async fn structured_task_retains_transcript_and_does_not_overwrite_existing_task
     let h = harness(Some(Models {
         asr_url: url.clone(),
         asr_key: "key".into(),
-        llm_url: url,
-        llm_key: "key".into(),
-        llm_protocol: protocol.into(),
+        processor_url: url,
+        processor_key: "key".into(),
         shared_gpu: true,
         ..Models::default()
     }))
@@ -929,7 +1131,7 @@ async fn structured_task_retains_transcript_and_does_not_overwrite_existing_task
 }
 
 #[tokio::test]
-async fn v2_invalid_outputs_retry_without_publishing_or_losing_transcript() {
+async fn processor_invalid_outputs_retry_without_publishing_or_losing_transcript() {
     for payload in [
         json!({"mode":"task","title":"x".repeat(301),"description":"body","model":"phi4","prompt_version":"p","mock":false}),
         json!({"mode":"task","title":"title","description":"x".repeat(65537),"model":"phi4","prompt_version":"p","mock":false}),
@@ -947,9 +1149,8 @@ async fn v2_invalid_outputs_retry_without_publishing_or_losing_transcript() {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let h = harness(Some(Models {
-            llm_url: url,
-            llm_key: "key".into(),
-            llm_protocol: "v2".into(),
+            processor_url: url,
+            processor_key: "key".into(),
             ..Models::default()
         }))
         .await;

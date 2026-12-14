@@ -52,6 +52,13 @@ fn inactive_tasks_do_not_consume_dashboard_pages_or_counts() {
                 date,
                 json!({"pts.inactive": true}),
             );
+            create(
+                &store,
+                &project,
+                &format!("Idea {number}"),
+                date,
+                json!({"pts.idea": true}),
+            );
         }
         let absent = create(&store, &project, "Active absent", date, json!({}));
         let explicit = create(
@@ -79,6 +86,56 @@ fn inactive_tasks_do_not_consume_dashboard_pages_or_counts() {
         expected.sort_by_key(Value::to_string);
         assert_eq!(actual, expected);
     }
+}
+
+#[test]
+fn ideas_reactivate_without_losing_metadata_and_conflicting_updates_are_not_written() {
+    let (_root, store, project) = fixture();
+    let task = create(
+        &store,
+        &project,
+        "Idea",
+        "2026-12-01",
+        json!({"pts.idea":true,"custom":"keep"}),
+    );
+    assert_eq!(dashboard(&store, "today", Value::Null, 10)["total"], 0);
+    assert_eq!(dashboard(&store, "all", Value::Null, 10)["total"], 1);
+    let listed = store
+        .request("tasks.list", json!({"project_id":project}))
+        .unwrap();
+    assert_eq!(listed["tasks"][0]["task"]["extensions"]["pts.idea"], true);
+    let invalid = store.request("tasks.update", json!({
+        "project_id":project,"task_id":task["task"]["id"],"expected_etag":task["etag"],"request_id":Uuid::new_v4(),
+        "patch":{"extensions":{"pts.idea":true,"pts.inactive":true,"custom":"keep"}}
+    })).unwrap_err();
+    assert!(matches!(invalid.code, ErrorCode::ValidationError));
+    let unchanged = store
+        .request(
+            "tasks.get",
+            json!({"project_id":project,"task_id":task["task"]["id"]}),
+        )
+        .unwrap();
+    assert_eq!(unchanged["etag"], task["etag"]);
+    let saved = store.request("tasks.update", json!({
+        "project_id":project,"task_id":task["task"]["id"],"expected_etag":task["etag"],"request_id":Uuid::new_v4(),
+        "patch":{"extensions":{"pts.idea":false,"pts.inactive":false,"custom":"keep"}}
+    })).unwrap();
+    assert_eq!(saved["task"]["status"], "todo");
+    assert_eq!(saved["task"]["planned_on"], task["task"]["planned_on"]);
+    assert_eq!(saved["task"]["extensions"]["custom"], "keep");
+    assert_eq!(dashboard(&store, "today", Value::Null, 10)["total"], 1);
+    let stale = store.request("tasks.update", json!({
+        "project_id":project,"task_id":task["task"]["id"],"expected_etag":task["etag"],"request_id":Uuid::new_v4(),
+        "patch":{"extensions":{"pts.idea":true,"custom":"stale"}}
+    })).unwrap_err();
+    assert!(matches!(stale.code, ErrorCode::Conflict));
+    let current = store
+        .request(
+            "tasks.get",
+            json!({"project_id":project,"task_id":task["task"]["id"]}),
+        )
+        .unwrap();
+    assert_eq!(current["etag"], saved["etag"]);
 }
 
 #[test]

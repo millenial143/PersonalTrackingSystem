@@ -4,10 +4,10 @@ import styles from './App.module.css';
 export const TASK_PAGE_SIZE_KEY = 'pts.task-page-size';
 export const TASK_PAGE_SIZES_KEY = 'pts.task-page-sizes';
 export const DEFAULT_TASK_PAGE_SIZE = 20;
-export const taskPageCategories = ['active', 'inactive', 'completed', 'dashboard'] as const;
+export const taskPageCategories = ['active', 'inactive', 'idea', 'completed', 'dashboard'] as const;
 export type TaskPageCategory = typeof taskPageCategories[number];
 export type TaskPageSizes = Record<TaskPageCategory, number>;
-const labels: Record<TaskPageCategory, string> = { active: 'Открытые задачи', inactive: 'Неактивные задачи', completed: 'Завершённые задачи', dashboard: 'Задачи в обзоре' };
+const labels: Record<TaskPageCategory, string> = { active: 'Открытые задачи', inactive: 'Неактивные задачи', idea: 'Идеи', completed: 'Завершённые задачи', dashboard: 'Задачи в обзоре' };
 const changed = 'pts:task-page-size';
 const valid = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 500;
 
@@ -41,12 +41,12 @@ export function saveTaskPageSize(value: number, category?: TaskPageCategory) {
 }
 
 export function TaskDisplaySettings({ disabled = false }: { disabled?: boolean }) {
-  const active = useTaskPageSize('active'), inactive = useTaskPageSize('inactive'), completed = useTaskPageSize('completed'), dashboard = useTaskPageSize('dashboard');
-  const saved = { active, inactive, completed, dashboard };
+  const active = useTaskPageSize('active'), inactive = useTaskPageSize('inactive'), idea = useTaskPageSize('idea'), completed = useTaskPageSize('completed'), dashboard = useTaskPageSize('dashboard');
+  const saved = { active, inactive, idea, completed, dashboard };
   const [draft, setDraft] = useState(() => Object.fromEntries(taskPageCategories.map(category => [category, String(saved[category])])) as Record<TaskPageCategory, string>);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  useEffect(() => { setDraft({ active: String(active), inactive: String(inactive), completed: String(completed), dashboard: String(dashboard) }); }, [active, inactive, completed, dashboard]);
+  useEffect(() => { setDraft({ active: String(active), inactive: String(inactive), idea: String(idea), completed: String(completed), dashboard: String(dashboard) }); }, [active, inactive, idea, completed, dashboard]);
   return <section className={styles.settingsSection} aria-label="Отображение задач">
     <h3>Отображение задач</h3>
     <form onSubmit={event => {

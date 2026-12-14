@@ -1,0 +1,12 @@
+{
+  "name": "pts-dozzle-setup",
+  "services": {
+    "auth-generator": {
+      "image": "amir20/dozzle:v11.6.2",
+      "network_mode": "none",
+      "environment": {"DOZZLE_NO_ANALYTICS": "true"},
+      "stdin_open": true,
+      "tty": false
+    }
+  }
+}

@@ -234,11 +234,7 @@ fn normalized_payload(method: &str, value: &Value) -> Result<Value> {
             json!(p)
         }
         "tasks.update" => {
-            let mut p: UpdateTask = decode(value.clone())?;
-            if let Some(title) = &mut p.patch.title {
-                *title = title.trim().into();
-            }
-            json!(p)
+            json!(decode::<UpdateTask>(value.clone())?)
         }
         "tasks.delete" | "tasks.restore" => json!(decode::<MutateTask>(value.clone())?),
         "tasks.copy" => json!(decode::<CopyTask>(value.clone())?),

@@ -18,9 +18,9 @@ export function calendarDay(now: Date, timezone: string): string {
 }
 function displayDay(day: string): string { return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`)); }
 
-export function DashboardView({ view, filters, onFilters, projects, timezone, disabled, onOpen, onToggle }: {
+export function DashboardView({ view, filters, onFilters, projects, timezone, disabled, onOpen }: {
   view: Overview; filters: OverviewFilters; onFilters: (filters: OverviewFilters) => void; projects: ProjectView[]; timezone: string; disabled: boolean;
-  onOpen: (task: TaskView) => void; onToggle: (task: TaskView) => void;
+  onOpen: (task: TaskView) => void;
 }) {
   const client = useQueryClient();
   const pageSize = useTaskPageSize('dashboard');
@@ -70,14 +70,14 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
           const completed = task.status === 'done' || task.status === 'canceled';
           const writable = owner?.availability === 'available' && !owner.project?.archived_at && item.availability === 'available';
           return <li key={`${task.project_id}:${task.id}`} className={`${styles.taskRow} ${styles.dashboardRow} ${completed ? styles.taskDone : ''}`} onClick={event => { if (!disabled && !(event.target as HTMLElement).closest('button,input,a,select,textarea')) onOpen(item); }}>
-            <input type="checkbox" aria-label={`${completed ? 'Вернуть в работу' : 'Завершить'}: ${task.title}`} checked={completed} disabled={disabled || !writable} onChange={() => onToggle(item)} />
-            <div className={styles.dashboardTaskBody}><button id={`task-open-${task.id}`} type="button" className={`${styles.taskTitle} ${styles.cardTaskLink}`} disabled={disabled} onClick={() => onOpen(item)}>{task.title}{' '}<UserTaskBadge task={task} /></button>
+            <span className={styles.taskUserMarker}><UserTaskBadge task={task} /></span>
+            <div className={styles.dashboardTaskBody}><button id={`task-open-${task.id}`} type="button" className={`${styles.taskTitle} ${styles.cardTaskLink}`} disabled={disabled} onClick={() => onOpen(item)}><span className={styles.taskTitleText}>{task.title}</span></button>
               <div className={styles.dashboardMeta}><span>{owner?.name ?? 'Проект недоступен'}{owner?.project?.archived_at ? ' · Архив' : ''}</span>
                 {task.planned_on && <span>{task.planned_on < today ? 'Было запланировано на' : 'План'} {displayDay(task.planned_on)}</span>}
                 {task.due && <span>Срок: {task.due.kind === 'date' ? displayDay(task.due.date) : new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone }).format(new Date(task.due.at))}</span>}
                 {!writable && <span>Только чтение</span>}
               </div>
-            </div><span className={styles.status}>{taskCategory(task) === 'inactive' ? `Неактивная · ${statusNames[task.status]}` : statusNames[task.status]}</span>
+            </div><span className={styles.status}>{taskCategory(task) === 'idea' ? `Идея · ${statusNames[task.status]}` : taskCategory(task) === 'inactive' ? `Неактивная · ${statusNames[task.status]}` : statusNames[task.status]}</span>
           </li>;
         })}
       </ul>

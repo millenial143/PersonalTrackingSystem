@@ -65,9 +65,9 @@ def init():
     OPERATOR.chmod(0o700)
     secure(OPERATOR, 0o700)
     if not ENV.exists():
-        private_file(ENV, ("PTS_ASR_URL=\nPTS_ASR_KEY=\nPTS_LLM_URL=\nPTS_LLM_KEY=\n"
-                           "PTS_PROCESSOR_URL=\nPTS_PROCESSOR_KEY=\nPTS_LLM_PROTOCOL=legacy_v1\nPTS_LLM_TIMEOUT_SECONDS=1800\nPTS_GPU_MODE=dedicated\n"
-                           "PTS_PROCESSING_ALLOW_HTTP=false\nPTS_ASR_CA_FILE=\nPTS_LLM_CA_FILE=\n"
+        private_file(ENV, ("PTS_ASR_URL=\nPTS_ASR_KEY=\n"
+                           "PTS_PROCESSOR_URL=\nPTS_PROCESSOR_KEY=\nPTS_LLM_TIMEOUT_SECONDS=1800\nPTS_GPU_MODE=dedicated\n"
+                           "PTS_PROCESSING_ALLOW_HTTP=false\nPTS_ASR_CA_FILE=\n"
                            "PTS_TLS_ADDRESS=localhost\nPTS_TLS_BIND=127.0.0.1\nPTS_TLS_PORT=18443\nPTS_HTTP_PORT=18080\nPTS_DEV_HTTP_PORT=18766\n").encode())
     secure(ENV, 0o600)
     print(f"Private operator settings: {ENV}")

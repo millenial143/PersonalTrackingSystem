@@ -141,6 +141,10 @@ def read_state(path: Path, server: str) -> dict:
             raise ValueError()
         if type(state["audio_bytes"]) is not int or not 1 <= state["audio_bytes"] <= MAX_AUDIO or (state["kind"] == "task") != (state["project_id"] is not None):
             raise ValueError()
+        # Version-1 receipts from older clients describe active tasks.
+        state.setdefault("category", "active" if state["kind"] == "task" else None)
+        if (state["kind"] == "task" and state["category"] not in {"active", "inactive", "idea"}) or (state["kind"] == "diary" and state["category"] is not None):
+            raise ValueError()
         if state["project_id"] is not None:
             uuid.UUID(state["project_id"])
         return state
@@ -148,7 +152,7 @@ def read_state(path: Path, server: str) -> dict:
         raise ClientError("Некорректный state-файл или другой сервер; сохраните прежний файл для проверки исходной записи") from None
 
 
-def prepare_upload(path: Path, state_path: Path, server: str, kind: str, project: str | None) -> tuple[dict, bytes]:
+def prepare_upload(path: Path, state_path: Path, server: str, kind: str, project: str | None, category: str | None = None) -> tuple[dict, bytes]:
     try:
         if not path.is_file():
             raise OSError()
@@ -158,7 +162,13 @@ def prepare_upload(path: Path, state_path: Path, server: str, kind: str, project
         raise ClientError("Не удалось прочитать MP3-файл") from None
     if not 1 <= len(audio) <= MAX_AUDIO:
         raise ClientError("MP3 должен быть непустым и не превышать 128 МиБ")
-    identity = {"server": server, "kind": kind, "project_id": project, "audio_sha256": hashlib.sha256(audio).hexdigest(), "audio_bytes": len(audio)}
+    if kind == "task":
+        category = category or "active"
+        if category not in {"active", "inactive", "idea"}:
+            raise ClientError("Некорректная категория задачи")
+    elif category is not None:
+        raise ClientError("diary не должна содержать категорию задачи")
+    identity = {"server": server, "kind": kind, "project_id": project, "category": category, "audio_sha256": hashlib.sha256(audio).hexdigest(), "audio_bytes": len(audio)}
     if state_path.exists() or state_path.is_symlink():
         state = read_state(state_path, server)
         if any(state[key] != value for key, value in identity.items()):
@@ -242,6 +252,7 @@ def parser() -> argparse.ArgumentParser:
     upload = commands.add_parser("upload", help="Отправить один MP3; повтор использует прежний UUID")
     upload.add_argument("file", type=Path)
     upload.add_argument("--kind", choices=("task", "diary"), default="task")
+    upload.add_argument("--category", choices=("active", "inactive", "idea"), help="Категория task; по умолчанию active")
     upload.add_argument("--project", help="UUID проекта для task")
     upload.add_argument("--state", type=Path, help="По умолчанию <MP3>.pts-recording.json")
     status = commands.add_parser("status", help="Прочитать состояние без повторной загрузки MP3")
@@ -272,8 +283,8 @@ def main(argv: list[str] | None = None) -> int:
                     args.project = str(uuid.UUID(args.project))
                 except ValueError:
                     arguments.error("--project должен быть UUID")
-            elif args.project is not None:
-                arguments.error("diary не должна содержать --project")
+            elif args.project is not None or args.category is not None:
+                arguments.error("diary не должна содержать --project или --category")
         if args.command == "retry":
             state = read_state(args.state, server)
             try:
@@ -291,9 +302,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "upload":
             state_path = args.state or Path(str(args.file) + ".pts-recording.json")
-            state, audio = prepare_upload(args.file, state_path, server, args.kind, args.project)
+            state, audio = prepare_upload(args.file, state_path, server, args.kind, args.project, args.category)
             print(json.dumps({"recording_id": state["id"], "state_file": str(state_path)}, ensure_ascii=False), flush=True)
-            query = urllib.parse.urlencode({"kind": state["kind"], **({"project_id": state["project_id"]} if state["project_id"] else {})})
+            if state["kind"] == "task" and state["category"] != "active":
+                info = client.request("GET", "/v1/info")
+                capabilities = info.get("capabilities")
+                supported = capabilities.get("recording_task_categories") if isinstance(capabilities, dict) else None
+                if not isinstance(supported, list) or state["category"] not in supported:
+                    raise ClientError("Сервер не подтвердил поддержку выбранной категории; обновите sync-server и повторите с тем же state-файлом")
+            query = urllib.parse.urlencode({"kind": state["kind"], **({"project_id": state["project_id"]} if state["project_id"] else {}), **({"category": state["category"]} if state["category"] not in {None, "active"} else {})})
             response = client.request("PUT", f"/v1/recordings/{state['id']}?{query}", audio, {"X-Audio-SHA256": state["audio_sha256"], "X-Created-At": state["created_at"]})
         elif args.command == "retry":
             print(json.dumps({"recording_id": state["id"], "request_id": request_id}, ensure_ascii=False), flush=True)
