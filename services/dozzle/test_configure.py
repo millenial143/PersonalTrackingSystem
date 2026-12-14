@@ -44,6 +44,58 @@ class ConfigureTests(unittest.TestCase):
         self.assertIn("server,agent", result.stdout)
         self.assertFalse((self.root / "compose.yaml").exists())
 
+    def test_preflight_missing_cli_stops_without_running_commands(self):
+        with patch.object(CONFIG.shutil, "which", return_value=None), patch.object(CONFIG.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "Команда docker не найдена"):
+                CONFIG.docker_preflight()
+        run.assert_not_called()
+
+    def test_preflight_daemon_access_and_missing_image_have_safe_actionable_errors(self):
+        success = subprocess.CompletedProcess([], 0, b"docker-version", b"")
+        for error, expected, missing_image in (
+                (b"permission denied at unix socket: SECRET", "Нет доступа к Docker", False),
+                (b"Cannot connect to the Docker daemon: SECRET", "Docker daemon недоступен", False),
+                (b"dial unix /var/run/docker.sock: connect: no such file or directory SECRET", "Docker daemon недоступен", False),
+                (b"Error response from daemon: No such image: SECRET", "docker pull " + CONFIG.IMAGE, True),
+                (b"unexpected daemon error SECRET", "docker info", False)):
+            failure = subprocess.CompletedProcess([], 1, b"", error)
+            responses = [success, failure] if missing_image else [failure]
+            with self.subTest(error=error), patch.object(CONFIG.shutil, "which", return_value="/usr/bin/docker"), patch.object(CONFIG.subprocess, "run", side_effect=responses) as run:
+                with self.assertRaises(ValueError) as raised:
+                    CONFIG.docker_preflight()
+                self.assertIn(expected, str(raised.exception))
+                self.assertNotIn("SECRET", str(raised.exception))
+                self.assertEqual(len(run.call_args_list), 2 if missing_image else 1)
+
+    def test_preflight_only_reads_docker_and_never_pulls(self):
+        success = subprocess.CompletedProcess([], 0, b"id", b"")
+        with patch.object(CONFIG.shutil, "which", return_value="/usr/bin/docker"), patch.object(CONFIG.subprocess, "run", return_value=success) as run:
+            CONFIG.docker_preflight()
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            ["docker", "image", "inspect", CONFIG.IMAGE, "--format", "{{.Id}}"]])
+        self.assertTrue(all(call.kwargs["timeout"] == 15 for call in run.call_args_list))
+
+    def test_preflight_timeout_and_launch_errors_do_not_echo_external_text(self):
+        for error, expected in ((subprocess.TimeoutExpired("SECRET", 15, stderr=b"SECRET"), "Docker не ответил"),
+                                (OSError("SECRET"), "Не удалось запустить docker")):
+            with self.subTest(error=type(error).__name__), patch.object(CONFIG.shutil, "which", return_value="/usr/bin/docker"), patch.object(CONFIG.subprocess, "run", side_effect=error):
+                with self.assertRaises(ValueError) as raised:
+                    CONFIG.docker_preflight()
+                self.assertIn(expected, str(raised.exception))
+                self.assertNotIn("SECRET", str(raised.exception))
+
+    def test_preflight_failure_precedes_settings_and_password_for_both_roles(self):
+        for mode in ("server", "agent"):
+            with self.subTest(mode=mode), patch.object(CONFIG, "ROOT", self.root), patch.object(CONFIG, "docker_preflight", side_effect=ValueError("docker pull " + CONFIG.IMAGE)) as preflight, patch.object(CONFIG, "settings") as settings, patch.object(CONFIG, "credentials") as credentials, contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(CONFIG.main([mode]), 1)
+                preflight.assert_called_once_with()
+                settings.assert_not_called()
+                credentials.assert_not_called()
+                self.assertIn("docker pull " + CONFIG.IMAGE, output.getvalue())
+                self.assertFalse((self.root / "compose.yaml").exists())
+                self.assertFalse((self.root / "certs").exists())
+
     def test_server_is_https_authenticated_persistent_and_shell_disabled(self):
         files = self.render()
         compose = json.loads(files["compose.yaml"])

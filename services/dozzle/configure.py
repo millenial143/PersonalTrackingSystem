@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import ssl
 import subprocess
 import tempfile
@@ -17,6 +18,35 @@ ROOT = Path(__file__).resolve().parent
 IMAGE = "amir20/dozzle:v11.6.2"
 GENERATED = ("compose.yaml", "Caddyfile", "users.yml", "configuration.json",
              "certs/dozzle_cert.pem", "certs/dozzle_key.pem")
+
+
+def docker_preflight():
+    """Check prerequisites before collecting settings or a password; never pull or start."""
+    if not shutil.which("docker"):
+        raise ValueError("Команда docker не найдена. Установите Docker с Compose v2 и повторите настройку")
+    commands = (["docker", "info", "--format", "{{.ServerVersion}}"],
+                ["docker", "image", "inspect", IMAGE, "--format", "{{.Id}}"])
+    for command in commands:
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=15, check=False)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Docker не ответил за 15 секунд. Проверьте docker info в этом терминале и повторите настройку") from None
+        except OSError:
+            raise ValueError("Не удалось запустить docker. Проверьте установку командой docker info и повторите настройку") from None
+        if not result.returncode:
+            continue
+        # Interpret diagnostics but never print subprocess output, which may contain
+        # arbitrary values from the user's Docker endpoint or environment.
+        diagnostic = (result.stdout + result.stderr).decode("utf-8", errors="replace").lower()
+        if "permission denied" in diagnostic or "operation not permitted" in diagnostic or "access is denied" in diagnostic:
+            raise ValueError("Нет доступа к Docker (permission denied). Проверьте docker info в этом терминале и права доступа к выбранному Docker endpoint")
+        if any(text in diagnostic for text in ("cannot connect", "connection refused", "is the docker daemon running", "error during connect", "no such file or directory")):
+            raise ValueError("Docker daemon недоступен. Запустите Docker, проверьте docker info в этом терминале и повторите настройку")
+        if command[1] == "image":
+            if "no such image" in diagnostic or "not found" in diagnostic:
+                raise ValueError(f"Локальный образ {IMAGE} не найден. Загрузите его командой docker pull {IMAGE} и повторите настройку")
+            raise ValueError(f"Не удалось проверить локальный образ {IMAGE}. Проверьте docker image inspect {IMAGE}; при отсутствии загрузите: docker pull {IMAGE}")
+        raise ValueError("Не удалось проверить Docker daemon. Проверьте docker info в этом терминале и повторите настройку")
 
 
 def host(value):
@@ -352,6 +382,7 @@ def main(argv=None):
             print("Отменено; файлы не изменены.")
             return 0
         mode = args.mode or ask("Роль", "server", choice("server", "agent"))
+        docker_preflight()
         config = settings(ROOT, mode)
         if (ROOT / "configuration.json").exists():
             previous = json.loads((ROOT / "configuration.json").read_text())
