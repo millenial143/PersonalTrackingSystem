@@ -6,7 +6,7 @@ import { createTask, getTask, normalizeError } from './bridge';
 import type { TaskView } from './bridge';
 import { descendantIds } from './hierarchy';
 import styles from './App.module.css';
-import { requiresUser, UserTaskBadge } from './userTask';
+import { requiresUser, TaskBadges } from './userTask';
 import { projectTaskPositions } from './TaskList';
 import { activityNames, taskActivity, taskCategory, type TaskActivity } from './taskActivity';
 import { useCardAutosave } from './useCardAutosave';
@@ -15,6 +15,7 @@ import { Tooltip } from './Tooltip';
 import { useCardWindowClose } from './cardWindowClose';
 import { DeleteTaskDialog } from './DeleteTaskDialog';
 import controls from './TaskControls.module.css';
+import { PlannedDates } from './PlannedDates';
 
 export type TaskCardHandle = { requestLeave: (action: () => void) => void };
 
@@ -32,14 +33,16 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const writable = canWrite && !projectUnavailable && current.availability === 'available' && !current.task.deleted_at && !detail.error;
   const editor = useCardAutosave(view, detail.data, writable, deleting || deleteBusy);
   const { base, draft, dirty, valid } = editor;
-  const { title, description, outcome, forUser, activity, parentId, plannedOn } = draft;
+  const completedAt = ['done', 'canceled'].includes(base.task.status) ? base.task.completed_at ?? base.task.updated_at : null;
+  const { title, description, outcome, forUser, fromAgent, activity, parentId, plannedDates } = draft;
   const setTitle = (value: string) => editor.change('title', value);
   const setDescription = (value: string) => editor.change('description', value);
   const setOutcome = (value: string) => editor.change('outcome', value);
   const setForUser = (value: boolean) => editor.change('forUser', value);
+  const setFromAgent = (value: boolean) => editor.change('fromAgent', value);
   const setActivity = (value: TaskActivity) => editor.change('activity', value);
   const setParentId = (value: string) => editor.change('parentId', value);
-  const setPlannedOn = (value: string) => editor.change('plannedOn', value);
+  const setPlannedDates = (value: string[]) => editor.change('plannedDates', value);
   const setDate = (value: string) => editor.change('due', value ? { kind: 'date', date: value } : null);
   const date = draft.due?.kind === 'date' ? draft.due.date : '';
   const preservedDatetime = draft.due?.kind === 'datetime';
@@ -48,7 +51,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const titleInputRef = useRef<HTMLTextAreaElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const outcomeRef = useRef<HTMLTextAreaElement>(null);
-  const [editingTitle, setEditingTitle] = useState(initialEditTitle);
+  const [editingTitle, setEditingTitle] = useState(true);
   const selectInitialTitle = useRef(initialEditTitle);
   const restoreTitleFocus = useRef(false);
   useLayoutEffect(() => {
@@ -72,7 +75,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
       titleButtonRef.current?.focus();
     }
   }, [editingTitle]);
-  useEffect(() => { if (!initialEditTitle) headingRef.current?.focus({ preventScroll: true }); window.scrollTo({ top: 0 }); }, []);
+  useEffect(() => { if (!writable) headingRef.current?.focus({ preventScroll: true }); window.scrollTo({ top: 0 }); }, []);
   const blockedParents = useMemo(() => descendantIds(views, view.task.id), [views, view.task.id]);
   const possibleParents = views.filter(item => !blockedParents.has(item.task.id));
   const children = views.filter(item => item.task.parent_task_id === view.task.id);
@@ -82,7 +85,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const dueDay = draft.due?.kind === 'datetime'
     ? new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, calendar: 'gregory', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(draft.due.at))
     : date;
-  const plannedAfterDue = Boolean(plannedOn && dueDay && plannedOn > dueDay);
+  const plannedAfterDue = Boolean(dueDay && plannedDates.some(day => day > dueDay));
 
   const childAttempt = useRef<{ title: string; requestId: string } | null>(null);
   const createChild = useMutation({
@@ -141,11 +144,13 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           <header className={styles.taskCardHeader}>
             <div className={styles.taskHeading}>
               <p className={styles.eyebrow}>{projectName}{position !== undefined && <> · <span aria-label={`Номер задачи: ${position}`}>№{position}</span></>}</p>
+              {completedAt && <p><time dateTime={completedAt}>Завершена: {new Date(completedAt).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time></p>}
               <h1 id="task-page-heading" ref={headingRef} tabIndex={-1} aria-label={title.trim() || 'Без названия'}>
                 {!writable ? <span>{title.trim() || 'Без названия'}</span> : editingTitle ? <textarea ref={titleInputRef} id="card-title" aria-label="Название" rows={1} className={styles.inlineTitleEditor} value={title} disabled={!writable || createChild.isPending || deleteBusy}
                   onChange={event => setTitle(event.target.value.replace(/[\r\n]+/g, ' '))}
                   onBlur={() => setEditingTitle(false)}
                   onKeyDown={event => {
+                    if (event.key === 'Tab' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); descriptionRef.current?.focus(); return; }
                     if (event.key !== 'Enter' && event.key !== 'Escape') return;
                     if (event.nativeEvent.isComposing) { event.stopPropagation(); return; }
                     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) return;
@@ -158,10 +163,11 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
             </div>
             <div className={styles.taskMetadata}>
               <Tooltip content="Требует вашего участия: агент не сможет выполнить её самостоятельно."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={forUser} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setForUser(event.target.checked)} />Задача для пользователя</label></Tooltip>
+              <Tooltip content="Создана агентом. Пометку можно изменить вручную."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={fromAgent} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setFromAgent(event.target.checked)} />Задача от агента</label></Tooltip>
               <div className={styles.taskMetadataRow}>
                 <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
                   <label htmlFor="card-planned">Плановая дата (необязательно)</label>
-                  <div className={styles.dateActions}><input id="card-planned" type="date" className={styles.agentInput} value={plannedOn} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setPlannedOn(event.target.value)} /><button type="button" className={`${styles.dateClearButton} ${plannedOn ? styles.dateClearPopulated : ''}`} aria-label="Убрать плановую дату" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setPlannedOn('')}><X size={17} aria-hidden="true" /></button></div>
+                  <PlannedDates value={plannedDates} onChange={setPlannedDates} disabled={!writable || createChild.isPending || deleteBusy} />
                 </div>
                 <div className={styles.taskDeadline}>
                   <label htmlFor="card-due">Дедлайн (необязательно)</label>
@@ -186,7 +192,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                     {parentId && !possibleParents.some(item => item.task.id === parentId) && <option value={parentId}>Родитель не загружен или недоступен</option>}
                     {possibleParents.map(item => <option key={item.task.id} value={item.task.id}>{item.task.title}{requiresUser(item.task) ? ' · Для пользователя' : ''}</option>)}
                   </select>
-                  {parent && <button type="button" className={styles.textButton} onClick={() => navigate(parent)}>К родительской задаче: {parent.task.title}{' '}<UserTaskBadge task={parent.task} /></button>}
+                  {parent && <button type="button" className={styles.textButton} onClick={() => navigate(parent)}>К родительской задаче: {parent.task.title}{' '}<TaskBadges task={parent.task} /></button>}
                 </div>
               </div>
             </div>
@@ -198,7 +204,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           {current.task.deleted_at && <p className={styles.warning}>Задача перемещена в корзину. Редактирование недоступно.</p>}
           <div className={styles.cardField}>
             <label htmlFor="card-description" className={styles.descriptionLabel}>Описание</label>
-            <textarea ref={descriptionRef} id="card-description" className={styles.cardDescription} value={description} disabled={!writable || createChild.isPending || deleteBusy} placeholder="Что нужно сделать и какой результат ожидается?" onChange={event => setDescription(event.target.value)} />
+            <textarea ref={descriptionRef} id="card-description" className={styles.cardDescription} value={description} disabled={!writable || createChild.isPending || deleteBusy} placeholder="Что нужно сделать и какой результат ожидается?" onChange={event => setDescription(event.target.value)} onKeyDown={event => { if (event.key === 'Tab' && event.shiftKey && writable) { event.preventDefault(); event.stopPropagation(); setEditingTitle(true); } }} />
           </div>
           <div className={styles.cardField}>
             <Tooltip content="Для завершения задачи заполните итог."><label htmlFor="card-outcome">Итог</label></Tooltip>
@@ -216,7 +222,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
         </form>
         <section className={styles.subtasks} aria-labelledby="subtasks-heading">
           <Tooltip content="Каждая подзадача имеет собственный статус и дедлайн."><h3 id="subtasks-heading">Подзадачи ({children.length}{hasMore ? '+' : ''})</h3></Tooltip>
-          <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button type="button" className={styles.cardTaskLink} onClick={() => navigate(child)}>{child.task.title}{' '}<UserTaskBadge task={child.task} /></button><span className={styles.status}>{taskCategory(child.task) === 'idea' ? 'Идея' : taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
+          <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button type="button" className={styles.cardTaskLink} onClick={() => navigate(child)}>{child.task.title}{' '}<TaskBadges task={child.task} /></button><span className={styles.status}>{taskCategory(child.task) === 'idea' ? 'Идея' : taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
           {!children.length && <p className={styles.agentHint}>{hasMore ? 'Подзадачи могут находиться на следующих страницах.' : 'Подзадач пока нет.'}</p>}
           {hasMore && <button type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё задачи проекта</button>}
           <button type="button" className={styles.primary} disabled={busy || !writable || Boolean(conflictView)} onClick={submitChild}>Добавить подзадачу</button>

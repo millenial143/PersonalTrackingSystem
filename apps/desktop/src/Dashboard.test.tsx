@@ -115,7 +115,7 @@ describe('P04 common task overview', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Завершённые' }));
     await user.click(screen.getByRole('checkbox', { name: 'Архивные проекты' }));
     await user.click(screen.getByRole('button', { name: 'Предстоящие' }));
-    expect(await screen.findByRole('heading', { name: /2 января 2030/ })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: '02.01.2030' })).toBeVisible();
     expect(api.getDashboard).toHaveBeenLastCalledWith({ view: 'upcoming', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, limit: 20 });
     expect(screen.queryByRole('checkbox', { name: 'Архивные проекты' })).not.toBeInTheDocument();
   });

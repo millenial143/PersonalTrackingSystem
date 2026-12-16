@@ -59,6 +59,25 @@ beforeEach(() => {
 });
 
 describe('P02 task interface', () => {
+  it('keeps the existing project screen and refresh control stable during background polling', async () => {
+    taskViews = [task('Тихое обновление')];
+    const client = createQueryClient();
+    render(<QueryClientProvider client={client}><Tracker /></QueryClientProvider>);
+    await ready();
+    const rowBefore = await screen.findByRole('button', { name: 'Тихое обновление' });
+    const refresh = screen.getByRole('button', { name: 'Обновить задачи' });
+    let reply!: (value: unknown) => void;
+    api.bootstrap.mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+    let polling!: Promise<void>;
+    await act(async () => { polling = client.refetchQueries({ queryKey: ['projects'], exact: true }); });
+    expect(refresh).toBeEnabled();
+    expect(refresh.querySelector('svg')?.getAttribute('class')).not.toContain('spinning');
+    expect(screen.getByRole('button', { name: 'Тихое обновление' })).toBe(rowBefore);
+    expect(screen.queryByText('Открываем локальные проекты…')).not.toBeInTheDocument();
+    await act(async () => { reply({ projects: structuredClone(projectViews), personal_project_id: personalId }); await polling; });
+    expect(screen.getByRole('button', { name: 'Тихое обновление' })).toBe(rowBefore);
+    client.clear();
+  });
   it('creates a saved task by button, opens its card and selects the generated title', async () => {
     const user = userEvent.setup(); mount(); await ready();
     expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
@@ -455,7 +474,7 @@ describe('Task page and user responsibility', () => {
     Object.defineProperty(window, 'scrollY', { configurable: true, value: 440 });
     await user.click(open);
     const main = screen.getByRole('main');
-    expect(within(main).getByRole('heading', { name: 'Страница проекта', level: 1 })).toHaveFocus();
+    expect(within(main).getByRole('textbox', { name: 'Название' })).toHaveFocus();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Список проектов' })).toBeVisible();
@@ -469,8 +488,6 @@ describe('Task page and user responsibility', () => {
     taskViews = [task('Исходное название')];
     const user = userEvent.setup(); mount(); await ready();
     await user.click(await screen.findByRole('button', { name: 'Исходное название' }));
-    expect(screen.queryByRole('textbox', { name: 'Название' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Редактировать название' }));
     const editor = screen.getByRole('textbox', { name: 'Название' });
     expect(editor).toHaveFocus();
     await user.clear(editor);
@@ -614,7 +631,7 @@ describe('Project task order and row interaction', () => {
     expect(within(row('Вторая')).getByLabelText('Номер задачи: 2')).toHaveTextContent('2');
     expect(within(row('Первая')).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(api.updateTask).not.toHaveBeenCalled();
-    await user.click(within(row('Вторая')).getByText('2026-12-20'));
+    await user.click(within(row('Вторая')).getByText('20.12.2026'));
     expect(screen.getByRole('heading', { name: 'Вторая', level: 1 })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
     await user.click(row('Вторая'));
@@ -759,13 +776,13 @@ describe('A76 category drag and drop', () => {
       expect(screen.queryByText('Для завершения задачи, заполните итог')).not.toBeInTheDocument();
     } finally { vi.useRealTimers(); }
   });
-  it.each(['done', 'canceled'] as const)('returns %s to todo with the selected category while preserving outcome and dates', async status => {
+  it.each(['done', 'canceled'] as const)('does not drag %s out of the chronologically sorted section', async status => {
     const item = task('Вернуть'); item.task.status = status; item.task.outcome = 'Сохранённый итог'; item.task.planned_on = '2027-01-03'; item.task.extensions = { custom: 8, 'pts.idea': true, 'ltt.inactive': false };
     taskViews = [item]; mount(); await ready();
     await userEvent.click(screen.getByRole('button', { name: 'Завершённые (1)' }));
     dragTo('Вернуть', screen.getByRole('button', { name: 'Неактивные (0)' }));
-    await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1));
-    expect(api.patchTask.mock.calls[0][1]).toEqual({ status: 'todo', extensions: { custom: 8, 'pts.idea': false, 'pts.inactive': true, 'ltt.inactive': true } });
+    expect(api.patchTask).not.toHaveBeenCalled();
+    expect(taskViews[0].task.status).toBe(status);
     expect(taskViews[0].task.outcome).toBe('Сохранённый итог'); expect(taskViews[0].task.planned_on).toBe('2027-01-03');
   });
   it('completes with an outcome and refuses manual reordering between completed rows', async () => {

@@ -5,6 +5,7 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 mod appearance;
+mod external_launch;
 
 struct TrackerState {
     data_dir: PathBuf,
@@ -190,6 +191,15 @@ fn checked_project_folder(view: &Value, project_id: &str) -> Result<PathBuf, Val
     if view["project_id"].as_str() != Some(project_id) {
         return Err(bridge_error("Служба вернула другой проект"));
     }
+    if view["diagnostics"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["code"] == "PROJECT_UNAVAILABLE")
+    }) {
+        return Err(bridge_error(
+            "Папка проекта недоступна или её маркер изменился. Подключите актуальную папку",
+        ));
+    }
     let path = PathBuf::from(view["canonical_path"].as_str().unwrap_or(""));
     if path.as_os_str().is_empty() {
         return Err(bridge_error("У личного проекта нет папки"));
@@ -212,14 +222,41 @@ fn checked_project_folder(view: &Value, project_id: &str) -> Result<PathBuf, Val
 }
 
 fn folder_command(path: &std::path::Path) -> std::process::Command {
-    let mut command = std::process::Command::new("xdg-open");
-    // The verified absolute path is one argument; project names are never shell code.
-    command
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    command
+    external_launch::folder_command(path)
+}
+
+#[tauri::command]
+async fn open_project_terminal(
+    state: State<'_, TrackerState>,
+    project_id: String,
+    expected_database: Option<String>,
+) -> Result<(), Value> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let context = expected_database
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| bridge_error("Обновите выбранную базу перед открытием терминала"))?;
+        let view = pts_service::tracker_request(
+            &data_dir,
+            "projects.get",
+            json!({"project_id":project_id,"expected_database":context}),
+        )
+        .map_err(|error| {
+            serde_json::to_value(error).unwrap_or_else(|_| bridge_error("Ошибка службы"))
+        })?;
+        let path = checked_project_folder(&view, &project_id)?;
+        let mut child = external_launch::terminal_command(&path)
+            .map_err(bridge_error)?
+            .spawn()
+            .map_err(|error| bridge_error(format!("Не удалось открыть терминал: {error}")))?;
+        // Reap the GUI child without waiting for the user to close their terminal.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    })
+    .await
+    .map_err(|error| bridge_error(error.to_string()))?
 }
 
 #[tauri::command]
@@ -338,6 +375,7 @@ fn main() {
             agent_test_service,
             choose_project_folder,
             open_project_folder,
+            open_project_terminal,
             choose_database_file
         ])
         .run(tauri::generate_context!())
@@ -363,7 +401,12 @@ mod tests {
     fn folder_open_uses_one_literal_argument_and_rejects_personal_or_wrong_project() {
         let path = std::path::Path::new("/tmp/Проект с пробелами;$(touch no)");
         let command = folder_command(path);
-        assert_eq!(command.get_program(), "xdg-open");
+        assert_eq!(
+            std::path::Path::new(command.get_program())
+                .file_name()
+                .unwrap(),
+            "xdg-open"
+        );
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
             vec![path.as_os_str()]

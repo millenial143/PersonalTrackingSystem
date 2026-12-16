@@ -448,13 +448,14 @@ fn serve(data_dir: &Path) -> Result<(), String> {
     }
     let listener = UnixListener::bind(&paths.socket).map_err(display)?;
     fs::set_permissions(&paths.socket, fs::Permissions::from_mode(0o600)).map_err(display)?;
+    let automatic_sync = sync::automatic::Scheduler::start(paths.data.clone());
     eprintln!(
         "stage1 service ready pid={} api={API_VERSION}",
         std::process::id()
     );
     for incoming in listener.incoming() {
         match incoming {
-            Ok(stream) => match handle_connection(stream, &paths, &secret) {
+            Ok(stream) => match handle_connection(stream, &paths, &secret, &automatic_sync) {
                 Ok(true) => break,
                 Ok(false) => (),
                 Err(_) => eprintln!("stage1 request rejected"), // No user text or credentials in logs.
@@ -493,7 +494,12 @@ fn peer_uid(stream: &UnixStream) -> Result<u32, String> {
     Ok(credential.uid)
 }
 
-fn handle_connection(mut stream: UnixStream, paths: &Paths, secret: &str) -> Result<bool, String> {
+fn handle_connection(
+    mut stream: UnixStream,
+    paths: &Paths,
+    secret: &str,
+    automatic_sync: &sync::automatic::Scheduler,
+) -> Result<bool, String> {
     if peer_uid(&stream)? != uid() {
         return Err("ACCESS_DENIED".into());
     }
@@ -587,6 +593,7 @@ fn handle_connection(mut stream: UnixStream, paths: &Paths, secret: &str) -> Res
         }
         match result {
             Ok(mut value) => {
+                automatic_sync.changed(method);
                 if let Some(p) = &current_profile {
                     access::redact(&mut value, p);
                 }

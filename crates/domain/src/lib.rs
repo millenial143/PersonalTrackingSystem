@@ -611,10 +611,25 @@ impl Registry {
         Ok(())
     }
 }
+pub const PLANNED_DATES_KEY: &str = "pts.planned_dates";
+
+/// Canonical multi-day planning, falling back to the historical scalar field.
+/// The extension is validated with the task and survives older clients/sync.
+pub fn task_planned_dates(task: &Task) -> Vec<&str> {
+    match task
+        .extensions
+        .get(PLANNED_DATES_KEY)
+        .and_then(Value::as_array)
+    {
+        Some(values) => values.iter().filter_map(Value::as_str).collect(),
+        None => task.planned_on.as_deref().into_iter().collect(),
+    }
+}
+
 impl Task {
     pub fn from_create(input: CreateTask, id: Uuid) -> Result<Self> {
         let time = now();
-        let task = Self {
+        let mut task = Self {
             schema_version: 2,
             id,
             project_id: input.project_id,
@@ -637,6 +652,13 @@ impl Task {
             revision: 1,
             extensions: input.extensions,
         };
+        if let Some(values) = task
+            .extensions
+            .get(PLANNED_DATES_KEY)
+            .and_then(Value::as_array)
+        {
+            task.planned_on = values.first().and_then(Value::as_str).map(str::to_owned);
+        }
         task.validate()?;
         Ok(task)
     }
@@ -681,6 +703,37 @@ impl Task {
         }
         if let Some(v) = &self.planned_on {
             date(v)?;
+        }
+        if let Some(value) = self.extensions.get(PLANNED_DATES_KEY) {
+            let values = value.as_array().ok_or_else(|| {
+                ApiError::field(
+                    "extensions.pts.planned_dates",
+                    "Плановые даты должны быть массивом YYYY-MM-DD",
+                )
+            })?;
+            let mut previous: Option<&str> = None;
+            for value in values {
+                let current = value.as_str().ok_or_else(|| {
+                    ApiError::field(
+                        "extensions.pts.planned_dates",
+                        "Плановая дата должна быть строкой YYYY-MM-DD",
+                    )
+                })?;
+                date(current)?;
+                if previous.is_some_and(|previous| previous >= current) {
+                    return Err(ApiError::field(
+                        "extensions.pts.planned_dates",
+                        "Даты должны быть уникальны и отсортированы",
+                    ));
+                }
+                previous = Some(current);
+            }
+            if self.planned_on.as_deref() != values.first().and_then(Value::as_str) {
+                return Err(ApiError::field(
+                    "planned_on",
+                    "planned_on должен совпадать с первой плановой датой",
+                ));
+            }
         }
         if let Some(due) = &self.due {
             match due {
@@ -772,6 +825,16 @@ impl Task {
                 }
             }
         }
+        if self
+            .extensions
+            .get("pts.from_agent")
+            .is_some_and(|value| !value.is_boolean())
+        {
+            return Err(ApiError::field(
+                "extensions.pts.from_agent",
+                "Пометка «Задача от агента» должна быть boolean",
+            ));
+        }
         for key in ["pts.requires_user", "ltt.requires_user"] {
             if self
                 .extensions
@@ -850,6 +913,15 @@ impl Task {
             self.priority = priority;
         }
         if let Some(planned_on) = patch.planned_on {
+            // An explicit legacy scalar edit replaces planning, unrelated edits
+            // never discard the multi-date extension.
+            if patch
+                .extensions
+                .as_ref()
+                .is_none_or(|values| !values.contains_key(PLANNED_DATES_KEY))
+            {
+                self.extensions.remove(PLANNED_DATES_KEY);
+            }
             self.planned_on = planned_on;
         }
         if let Some(due) = patch.due {
@@ -865,6 +937,9 @@ impl Task {
             self.file_links = file_links;
         }
         if let Some(extensions) = patch.extensions {
+            if let Some(values) = extensions.get(PLANNED_DATES_KEY).and_then(Value::as_array) {
+                self.planned_on = values.first().and_then(Value::as_str).map(str::to_owned);
+            }
             self.extensions = extensions;
         }
         if let Some(title) = patch.title {
@@ -972,6 +1047,48 @@ pub fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
 mod tests {
     use super::*;
     #[test]
+    fn planned_dates_validate_and_preserve_unrelated_changes() {
+        let create = decode::<CreateTask>(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Plan","extensions":{"pts.planned_dates":["2026-12-01","2026-12-03"]}})).unwrap();
+        let mut task = Task::from_create(create, Uuid::new_v4()).unwrap();
+        assert_eq!(task.planned_on.as_deref(), Some("2026-12-01"));
+        assert_eq!(task_planned_dates(&task), vec!["2026-12-01", "2026-12-03"]);
+        task.apply(decode(serde_json::json!({"description":"Edited by an old client"})).unwrap())
+            .unwrap();
+        assert_eq!(task_planned_dates(&task).len(), 2);
+        let round_trip: Task =
+            serde_json::from_value(serde_json::to_value(&task).unwrap()).unwrap();
+        round_trip.validate().unwrap();
+        task.apply(decode(serde_json::json!({"planned_on":"2026-12-05"})).unwrap())
+            .unwrap();
+        assert!(!task.extensions.contains_key(PLANNED_DATES_KEY));
+        assert_eq!(task_planned_dates(&task), vec!["2026-12-05"]);
+        task.apply(
+            decode(
+                serde_json::json!({"extensions":{"pts.planned_dates":["2026-12-06","2026-12-07"]}}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(task.planned_on.as_deref(), Some("2026-12-06"));
+        task.apply(decode(serde_json::json!({"planned_on":null})).unwrap())
+            .unwrap();
+        assert!(task_planned_dates(&task).is_empty());
+    }
+    #[test]
+    fn planned_dates_reject_invalid_noncanonical_values() {
+        for dates in [
+            serde_json::json!(null),
+            serde_json::json!("2026-12-01"),
+            serde_json::json!([1]),
+            serde_json::json!(["2026-02-30"]),
+            serde_json::json!(["2026-12-01", "2026-12-01"]),
+            serde_json::json!(["2026-12-03", "2026-12-01"]),
+        ] {
+            let create = decode::<CreateTask>(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Plan","extensions":{"pts.planned_dates":dates}})).unwrap();
+            assert!(Task::from_create(create, Uuid::new_v4()).is_err());
+        }
+    }
+    #[test]
     fn title_updates_preserve_spaces_and_validate_raw_length() {
         let create = decode::<CreateTask>(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Title"})).unwrap();
         let mut task = Task::from_create(create, Uuid::new_v4()).unwrap();
@@ -1010,6 +1127,21 @@ mod tests {
         ] {
             let input = decode(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Idea","extensions":extensions})).unwrap();
             assert!(Task::from_create(input, Uuid::new_v4()).is_ok());
+        }
+    }
+    #[test]
+    fn agent_origin_is_an_optional_independent_boolean() {
+        for value in [serde_json::json!(true), serde_json::json!(false)] {
+            let input = decode(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Agent","extensions":{"pts.from_agent":value,"pts.requires_user":true,"pts.idea":true}})).unwrap();
+            assert!(Task::from_create(input, Uuid::new_v4()).is_ok());
+        }
+        for value in [
+            serde_json::json!(null),
+            serde_json::json!("true"),
+            serde_json::json!(1),
+        ] {
+            let input = decode(serde_json::json!({"project_id":Uuid::new_v4(),"request_id":Uuid::new_v4(),"title":"Agent","extensions":{"pts.from_agent":value}})).unwrap();
+            assert!(Task::from_create(input, Uuid::new_v4()).is_err());
         }
     }
     #[test]

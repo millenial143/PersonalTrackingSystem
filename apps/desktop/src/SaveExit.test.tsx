@@ -62,7 +62,7 @@ describe('automatic save before leaving', () => {
   });
 
   it('keeps invalid title drafts in the card without writing or navigating', async () => {
-    const ui = mount(); fireEvent.click(screen.getByRole('button', { name: 'Редактировать название' }));
+    const ui = mount();
     fireEvent.change(screen.getByRole('textbox', { name: 'Название' }), { target: { value: '' } });
     act(() => ui.navigationRef.current!.requestLeave(vi.fn()));
     expect(screen.getByRole('alert')).toHaveTextContent('Укажите название');

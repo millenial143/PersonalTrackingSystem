@@ -1,4 +1,5 @@
 //! Desktop-owned sync coordinator; never runs inside the serial local RPC loop.
+pub(crate) mod automatic;
 mod diary;
 use super::{atomic_write, safe_open};
 use pts_domain::{ApiError, ErrorCode, Result};
@@ -23,6 +24,7 @@ pub(super) struct Settings {
     server_id: Option<Uuid>,
     diary_folder: String,
     allow_loopback_http: bool,
+    automatic_paused: bool,
 }
 pub(super) fn error(message: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::IntegrationUnavailable, message)
@@ -210,6 +212,9 @@ fn check_context(root: &Path, expected: &str) -> Result<()> {
 /// Called only by the owner desktop command. Never added to MCP allowlists.
 pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Result<Value> {
     check_context(root, expected)?;
+    if method == "automatic" {
+        return automatic::run(root, expected);
+    }
     let lock = safe_open(&root.join("sync-operation.lock"), true, false).map_err(error)?;
     lock.try_lock()
         .map_err(|_| ApiError::new(ErrorCode::Busy, "Синхронизация уже выполняется"))?;
@@ -236,6 +241,7 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
             // Only forget the identity. Per-server history and all local data remain intact.
             if settings.server_id.is_some() {
                 settings.server_id = None;
+                settings.automatic_paused = true;
                 write_json(&root.join("sync-settings.json"), &settings)?;
             }
             Ok(exposed(&settings))
@@ -258,14 +264,16 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
             if address_changed && settings.server_id.is_some() {
                 Remote::new(settings.clone())?.snapshot()?;
             }
+            settings.automatic_paused = false;
             write_json(&root.join("sync-settings.json"), &settings)?;
             Ok(exposed(&settings))
         }
         "test" | "database" | "restore" | "diary" | "diary.resolve" => {
             let remote = Remote::new(settings.clone())?;
             let snapshot = remote.snapshot()?;
-            if settings.server_id.is_none() {
+            if settings.server_id.is_none() || settings.automatic_paused {
                 settings.server_id = Some(snapshot.server_id);
+                settings.automatic_paused = false;
                 write_json(&root.join("sync-settings.json"), &settings)?;
             }
             check_context(root, expected)?;

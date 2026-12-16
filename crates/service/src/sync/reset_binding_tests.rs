@@ -13,6 +13,206 @@ struct Fixture {
     settings: Settings,
 }
 
+#[test]
+fn automatic_exchange_waits_for_real_ack_and_keeps_stale_server_protection() {
+    let mut f = Fixture::new();
+    f.task("Автоматическая отправка");
+    let server = f.settings.server_id.unwrap();
+    let pending = f.prepare(server);
+    let result = snapshot(server, &pending);
+    let (origin, handle) = peer(vec![
+        ("GET /v1/snapshot", json!(f.empty(server))),
+        ("POST /v1/sync", json!(result)),
+    ]);
+    f.connect(origin);
+    let response = f.request("automatic", json!({})).unwrap();
+    assert_eq!(response["skipped"], false);
+    assert_eq!(response["database"]["conflicts"], 0);
+    let requests = handle.join().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0], pending.request);
+
+    // A changed server UUID must never receive local data automatically.
+    let (origin, handle) = peer(vec![("GET /v1/snapshot", json!(f.empty(Uuid::new_v4())))]);
+    f.connect(origin);
+    assert!(matches!(
+        f.request("automatic", json!({})).unwrap_err().code,
+        ErrorCode::Conflict
+    ));
+    assert!(handle.join().unwrap().is_empty());
+}
+
+#[test]
+fn automatic_retry_reuses_durable_pending_after_a_lost_acknowledgement() {
+    let mut f = Fixture::new();
+    f.task("Повтор без потери данных");
+    let server = f.settings.server_id.unwrap();
+    let (origin, handle) = peer(vec![
+        ("GET /v1/snapshot", json!(f.empty(server))),
+        ("POST /v1/sync", json!({"disconnect":true})),
+    ]);
+    f.connect(origin);
+    assert!(f.request("automatic", json!({})).is_err());
+    let original = handle.join().unwrap().remove(0);
+    let pending = f.prepare(server);
+    assert_eq!(pending.request, original);
+    let (origin, handle) = peer(vec![
+        ("GET /v1/snapshot", json!(f.empty(server))),
+        ("POST /v1/sync", json!(snapshot(server, &pending))),
+    ]);
+    f.connect(origin);
+    assert_eq!(f.request("automatic", json!({})).unwrap()["skipped"], false);
+    assert_eq!(handle.join().unwrap()[0], original);
+}
+
+#[test]
+fn daemon_syncs_startup_and_debounced_owner_and_mcp_writes_without_blocking_rpc() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::{
+        collections::BTreeMap,
+        io::{BufRead, BufReader},
+        sync::mpsc,
+    };
+    let mut f = Fixture::new();
+    fs::set_permissions(f.dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let id = f.settings.server_id.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    f.connect(format!("http://{}", listener.local_addr().unwrap()));
+    let (sent, received) = mpsc::channel();
+    let remote = thread::spawn(move || {
+        let mut current = Snapshot {
+            server_id: id,
+            database_id: None,
+            personal_project_id: None,
+            revision: 0,
+            records: vec![],
+            conflicts: vec![],
+        };
+        let mut records = BTreeMap::new();
+        for _ in 0..4 {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "background request missing");
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            };
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut route = String::new();
+            reader.read_line(&mut route).unwrap();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            if route.starts_with("POST /v1/sync ") {
+                let mut bytes = vec![0; length];
+                reader.read_exact(&mut bytes).unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                current.database_id = serde_json::from_value(body["database_id"].clone()).unwrap();
+                current.personal_project_id =
+                    serde_json::from_value(body["personal_project_id"].clone()).unwrap();
+                for change in body["changes"].as_array().unwrap() {
+                    current.revision += 1;
+                    let row = storage::Record {
+                        kind: change["kind"].as_str().unwrap().into(),
+                        id: change["id"].as_str().unwrap().into(),
+                        revision: current.revision,
+                        value: change["value"].clone(),
+                        deleted: false,
+                    };
+                    records.insert(row.key(), row);
+                }
+                current.records = records.values().cloned().collect();
+                // Deliberately hold the POST open: local writer must remain usable.
+                sent.send(body).unwrap();
+                thread::sleep(Duration::from_millis(150));
+            } else {
+                assert!(route.starts_with("GET /v1/snapshot "));
+            }
+            let body = serde_json::to_string(&current).unwrap();
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let root = f.dir.path().to_owned();
+    let daemon_root = root.clone();
+    let daemon = thread::spawn(move || crate::serve(&daemon_root));
+    struct Stop(PathBuf);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = crate::stop_service(&self.0);
+        }
+    }
+    let stop = Stop(root.clone());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Err(error) = crate::get_status(&root) {
+        if daemon.is_finished() {
+            panic!(
+                "test daemon exited before readiness: {:?}; status: {error}",
+                daemon.join().unwrap()
+            );
+        }
+        assert!(Instant::now() < deadline, "test daemon readiness: {error}");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let initial = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(!initial["changes"].as_array().unwrap().is_empty());
+    let projects = crate::tracker_request(&root, "projects.list", json!({})).unwrap();
+    let project = projects["personal_project_id"].clone();
+    let profile = crate::tracker_request(&root,"access.create",json!({"request_id":Uuid::new_v4(),"name":"auto-sync test","project_ids":[project],"write":true,"project_context":false})).unwrap();
+    let start = Instant::now();
+    let owner = crate::tracker_request(
+        &root,
+        "tasks.create",
+        json!({"project_id":project,"title":"Owner debounce","request_id":Uuid::new_v4()}),
+    )
+    .unwrap();
+    let agent = crate::profile_request(
+        &root,
+        profile["profile"]["id"].as_str().unwrap(),
+        "tasks.create",
+        json!({"project_id":project,"title":"MCP debounce","request_id":Uuid::new_v4()}),
+    )
+    .unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "RPC blocked by sync HTTP"
+    );
+    let changed = received.recv_timeout(Duration::from_secs(6)).unwrap();
+    let changes = changed["changes"].as_array().unwrap();
+    for task in [&owner, &agent] {
+        let wanted = format!(
+            "{}/{}",
+            project.as_str().unwrap(),
+            task["task"]["id"].as_str().unwrap()
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|row| row["kind"] == "task" && row["id"] == wanted)
+        );
+    }
+    remote.join().unwrap();
+    drop(stop);
+    daemon.join().unwrap().unwrap();
+}
+
 impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -25,6 +225,7 @@ impl Fixture {
             server_id: Some(Uuid::new_v4()),
             diary_folder: dir.path().join("missing-diary").to_string_lossy().into(),
             allow_loopback_http: true,
+            automatic_paused: false,
         };
         write_json(&dir.path().join("sync-settings.json"), &settings).unwrap();
         Self {
@@ -164,6 +365,9 @@ fn peer(script: Vec<(&'static str, Value)>) -> (String, thread::JoinHandle<Vec<V
                 payloads
                     .push(serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap());
             }
+            if response == json!({"disconnect":true}) {
+                continue;
+            }
             let body = serde_json::to_string(&response).unwrap();
             write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
         }
@@ -238,11 +442,16 @@ fn reset_is_offline_idempotent_and_preserves_settings_database_and_server_histor
     let db_before = fs::read(db_path).unwrap();
     let mut expected = serde_json::to_value(&f.settings).unwrap();
     expected["server_id"] = Value::Null;
+    expected["automatic_paused"] = json!(true);
 
     let result = f.request("reset_binding", f.reset_params()).unwrap();
     assert_eq!(result["server_id"], Value::Null);
     assert_eq!(result["has_token"], true);
     assert!(result.get("token").is_none());
+    assert_eq!(
+        f.request("automatic", json!({})).unwrap()["reason"],
+        "binding_reset"
+    );
     assert_eq!(
         serde_json::to_value(load(f.dir.path()).unwrap()).unwrap(),
         expected

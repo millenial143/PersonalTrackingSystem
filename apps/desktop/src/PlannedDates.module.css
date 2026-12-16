@@ -1,0 +1,11 @@
+.planning { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
+.actions { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; }
+.actions input { font: inherit; background: transparent; color: inherit; border: 0; min-width: 0; }
+.actions button, .calendar button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: .3rem; padding: .2rem .4rem; cursor: pointer; }
+.actions button:disabled, .calendar button:disabled { cursor: default; opacity: .5; }
+.calendar { padding: .5rem; border: 1px solid var(--line); border-radius: .4rem; max-width: 22rem; background: var(--surface); user-select: none; }
+.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .4rem; }
+.grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: .15rem; }
+.weekday { text-align: center; font-size: .75rem; opacity: .7; }
+.calendar .selected { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.hint { font-size: .75rem; opacity: .75; margin: .4rem 0 0; }

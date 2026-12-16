@@ -1,0 +1,70 @@
+import type { ReactNode } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SyncExitGuard } from './SyncExitGuard';
+import { useCardWindowClose } from './cardWindowClose';
+
+const native = vi.hoisted(() => ({ isTauri: vi.fn(), onCloseRequested: vi.fn(), destroy: vi.fn(), stop: vi.fn() }));
+const api = vi.hoisted(() => ({ syncRequest: vi.fn() }));
+vi.mock('@tauri-apps/api/core', async original => ({ ...await original<typeof import('@tauri-apps/api/core')>(), isTauri: native.isTauri }));
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => native }));
+vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), isDesktop: true, ...api }));
+let close: (event: { preventDefault: () => void }) => void;
+beforeEach(() => {
+  vi.resetAllMocks(); native.isTauri.mockReturnValue(true); native.destroy.mockResolvedValue(undefined);
+  native.onCloseRequested.mockImplementation(async listener => { close = listener; return native.stop; });
+  api.syncRequest.mockResolvedValue({ skipped: false });
+});
+function Card() { useCardWindowClose(action => action()); return <p>Карточка</p>; }
+function mount(requestLeave: (action: () => void) => void = action => action(), children: ReactNode = <Card />) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><SyncExitGuard requestLeave={requestLeave}>{children}</SyncExitGuard></QueryClientProvider>);
+}
+describe('sync before native window exit', () => {
+  it('starts on window mount, flushes card first, waits for acknowledged exchange, and installs only one close listener', async () => {
+    let flush!: () => void;
+    mount(action => { flush = action; });
+    await waitFor(() => expect(api.syncRequest).toHaveBeenCalledOnce());
+    expect(api.syncRequest).toHaveBeenCalledWith('automatic');
+    expect(native.onCloseRequested).toHaveBeenCalledOnce();
+    let acknowledge!: () => void;
+    api.syncRequest.mockImplementationOnce(() => new Promise<void>(resolve => { acknowledge = resolve; }));
+    const preventDefault = vi.fn(); act(() => close({ preventDefault }));
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(api.syncRequest).toHaveBeenCalledOnce();
+    act(() => flush());
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Отправляем изменения');
+    expect(native.destroy).not.toHaveBeenCalled();
+    act(() => close({ preventDefault }));
+    expect(api.syncRequest).toHaveBeenCalledTimes(2);
+    await act(async () => acknowledge());
+    await waitFor(() => expect(native.destroy).toHaveBeenCalledOnce());
+  });
+  it('keeps the window open on offline errors and supports retry and return to app', async () => {
+    mount(); await waitFor(() => expect(api.syncRequest).toHaveBeenCalledOnce());
+    api.syncRequest.mockRejectedValueOnce({ code: 'INTEGRATION_UNAVAILABLE', message: 'Сервер недоступен' });
+    act(() => close({ preventDefault: vi.fn() }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Сервер недоступен');
+    expect(native.destroy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуться в приложение' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    api.syncRequest.mockRejectedValueOnce({ code: 'CONFLICT', message: 'Разрешите конфликт в настройках' });
+    act(() => close({ preventDefault: vi.fn() }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Разрешите конфликт');
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить отправку' }));
+    await waitFor(() => expect(native.destroy).toHaveBeenCalledOnce());
+  });
+  it('waits for pending local list mutations before sending the final exchange', async () => {
+    const client = new QueryClient();
+    const wrap = (pending: boolean) => <QueryClientProvider client={client}><SyncExitGuard requestLeave={action => action()} pendingWrites={pending}><p>Список</p></SyncExitGuard></QueryClientProvider>;
+    const ui = render(wrap(true));
+    await waitFor(() => expect(api.syncRequest).toHaveBeenCalledOnce());
+    act(() => close({ preventDefault: vi.fn() }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Сохраняем изменения');
+    expect(api.syncRequest).toHaveBeenCalledOnce(); expect(native.destroy).not.toHaveBeenCalled();
+    ui.rerender(wrap(false));
+    await waitFor(() => expect(native.destroy).toHaveBeenCalledOnce());
+    expect(api.syncRequest).toHaveBeenCalledTimes(2);
+  });
+});

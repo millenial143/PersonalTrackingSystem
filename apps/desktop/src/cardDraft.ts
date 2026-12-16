@@ -1,15 +1,16 @@
 import type { TaskPatch } from '../../../packages/contracts';
 import type { TaskView } from './bridge';
-import { requiresUser } from './userTask';
+import { fromAgent, requiresUser } from './userTask';
 import { taskActivity, type TaskActivity } from './taskActivity';
+import { plannedDates, plannedDatesKey } from './plannedDates';
 
 export type CardDraft = {
-  title: string; description: string; outcome: string; forUser: boolean; activity: TaskActivity;
-  parentId: string; plannedOn: string; due: TaskView['task']['due']; status: TaskView['task']['status'];
+  title: string; description: string; outcome: string; forUser: boolean; fromAgent: boolean; activity: TaskActivity;
+  parentId: string; plannedDates: string[]; due: TaskView['task']['due']; status: TaskView['task']['status'];
 };
 export function taskDraft(view: TaskView): CardDraft {
   const task = view.task;
-  return { title: task.title, description: task.description, outcome: task.outcome ?? '', forUser: requiresUser(task), activity: taskActivity(task), parentId: task.parent_task_id ?? '', plannedOn: task.planned_on ?? '', due: task.due, status: task.status };
+  return { title: task.title, description: task.description, outcome: task.outcome ?? '', forUser: requiresUser(task), fromAgent: fromAgent(task), activity: taskActivity(task), parentId: task.parent_task_id ?? '', plannedDates: plannedDates(task), due: task.due, status: task.status };
 }
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 export function cardPatch(base: TaskView, draft: CardDraft): TaskPatch {
@@ -18,11 +19,17 @@ export function cardPatch(base: TaskView, draft: CardDraft): TaskPatch {
   if (draft.description !== original.description) patch.description = draft.description;
   if (draft.outcome !== original.outcome) patch.outcome = draft.outcome;
   if (draft.parentId !== original.parentId) patch.parent_task_id = draft.parentId || null;
-  if (draft.plannedOn !== original.plannedOn) patch.planned_on = draft.plannedOn || null;
+  const planningChanged = !same(draft.plannedDates, original.plannedDates);
+  if (planningChanged) patch.planned_on = draft.plannedDates[0] ?? null;
   if (!same(draft.due, original.due)) patch.due = draft.due;
   if (draft.status !== original.status) patch.status = draft.status;
-  if (draft.forUser !== original.forUser || draft.activity !== original.activity) {
+  if (draft.fromAgent !== original.fromAgent || draft.forUser !== original.forUser || draft.activity !== original.activity || (planningChanged && (draft.plannedDates.length > 1 || Object.hasOwn(base.task.extensions, plannedDatesKey)))) {
     patch.extensions = { ...base.task.extensions };
+    if (draft.fromAgent !== original.fromAgent) patch.extensions['pts.from_agent'] = draft.fromAgent;
+    if (planningChanged) {
+      if (draft.plannedDates.length > 1 || Object.hasOwn(base.task.extensions, plannedDatesKey)) patch.extensions[plannedDatesKey] = draft.plannedDates;
+      else delete patch.extensions[plannedDatesKey];
+    }
     if (draft.forUser !== original.forUser) {
       patch.extensions['pts.requires_user'] = draft.forUser;
       if (Object.hasOwn(patch.extensions, 'ltt.requires_user')) patch.extensions['ltt.requires_user'] = draft.forUser;

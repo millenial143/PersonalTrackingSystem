@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient
 import * as Collapsible from '@radix-ui/react-collapsible';
 import * as Dialog from '@radix-ui/react-dialog';
 import { CalendarDays, Check, ChevronDown, Folder, ListTodo, Plus, RefreshCw, Settings, Sun, X } from 'lucide-react';
-import { bootstrap, chooseProjectFolder, connectProject, createTask, isDesktop, normalizeError, openProjectFolder, reorderTask, patchTask, listTasks } from './bridge';
+import { bootstrap, chooseProjectFolder, connectProject, createTask, isDesktop, normalizeError, openProjectFolder, openProjectTerminal, reorderTask, patchTask, listTasks } from './bridge';
 import type { ApiError, ProjectView, TaskView } from './bridge';
 import type { ProjectsListResult, ReorderTask } from '../../../packages/contracts';
 import styles from './App.module.css';
@@ -22,6 +22,7 @@ import { ProjectDropButton } from './ProjectDropButton';
 import { TaskDragProvider, TaskDropZone, type TaskCategory } from './TaskDrag';
 import { Tooltip } from './Tooltip';
 import { nextTaskTitle } from './cardDraft';
+import { SyncExitGuard } from './SyncExitGuard';
 
 export function createQueryClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true }, mutations: { retry: false } } });
@@ -47,6 +48,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const [overviewFilters, setOverviewFilters] = useState<OverviewFilters>({ done: false, canceled: false, archived: false });
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [notice, setNotice] = useState('');
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const [initialEditTitle, setInitialEditTitle] = useState(false);
   const [completionToast, setCompletionToast] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -116,10 +118,14 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const diagnostics = [...new Map([...(selected?.diagnostics ?? []), ...(tasks.data?.pages.flatMap(page => page.diagnostics) ?? [])].map(item => [`${item.path}:${item.code}:${item.message}`, item])).values()];
 
   async function refresh() {
+    if (manualRefreshing) return;
+    setManualRefreshing(true);
     setNotice('');
-    await projects.refetch();
-    await queryClient.resetQueries({ queryKey: tasksKey, exact: true });
-    await queryClient.resetQueries({ queryKey: ['dashboard'] });
+    try {
+      await projects.refetch();
+      await queryClient.resetQueries({ queryKey: tasksKey, exact: true });
+      await queryClient.resetQueries({ queryKey: ['dashboard'] });
+    } finally { setManualRefreshing(false); }
   }
   const create = useMutation({
     mutationFn: (attempt: { projectId: string; title: string; requestId: string }) => createTask(attempt.projectId, attempt.title, attempt.requestId),
@@ -185,6 +191,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     onSuccess: (project, attempt) => { dropAttempts.current.delete(attempt.path); connectedProject(project); },
   });
   const openFolder = useMutation({ mutationFn: openProjectFolder });
+  const openTerminal = useMutation({ mutationFn: openProjectTerminal });
   const operationsPending = create.isPending || changeOrder.isPending || changeCategory.isPending || activeListBusy || inactiveListBusy || ideaListBusy || completedListBusy || dropConnect.isPending;
   const databaseBlocked = Boolean(databaseSession?.observed || databaseSession?.error);
   const writing = operationsPending || cardBusy || databaseBlocked;
@@ -283,7 +290,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
 
   if (!isDesktop) return <main className={styles.browserWarning}><h1>Откройте настольное приложение</h1><p>Задачи доступны в окне Tauri. Запустите приложение через <code>npm run tauri:dev</code>.</p></main>;
 
-  return <TaskDragProvider disabled={writing || !canWrite} onDrop={dropTask}><div className={styles.app}>
+  return <SyncExitGuard requestLeave={requestPageChange} pendingWrites={operationsPending}><TaskDragProvider disabled={writing || !canWrite} onDrop={dropTask}><div className={styles.app}>
     <aside className={styles.sidebar} aria-label="Проекты">
       <div className={styles.brand}><span className={styles.brandMark}><Check size={20} /></span><span>Personal Tracking System</span></div>
       <nav className={styles.overviewNav} aria-label="Общие представления">
@@ -292,7 +299,8 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       <div className={styles.navHeader}><span>Мои проекты</span><span className={styles.count}>{visibleProjects.length}</span></div>
       <nav className={styles.projectList} aria-label="Список проектов">
         <ProjectTree projects={visibleProjects} personalId={projects.data?.personal_project_id} selectedId={openedTask?.task.project_id ?? (overview ? '' : projectId)} disabled={navigationDisabled}
-          onSelect={selectProject} onOpenFolder={id => { setProjectActionError(null); openFolder.mutate(id); }} />
+          onSelect={selectProject} onOpenFolder={id => { setProjectActionError(null); requestPageChange(() => openFolder.mutate(id)); }}
+          onOpenTerminal={id => { setProjectActionError(null); requestPageChange(() => openTerminal.mutate(id)); }} />
       </nav>
       <ProjectDropButton disabled={navigationDisabled || projects.isPending} onClick={() => requestPageChange(() => { setOpenedTask(null); setConnectOpen(true); })} onDrop={droppedProject} onError={setProjectActionError} />
       <button type="button" className={styles.connectButton} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
@@ -302,6 +310,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     <main className={styles.main}>
       {Boolean(projectActionError) && <ErrorMessage error={projectActionError} context="project" />}
       {openFolder.error && <ErrorMessage error={openFolder.error} context="project" />}
+      {openTerminal.error && <ErrorMessage error={openTerminal.error} context="project" />}
       {dropConnect.error && <ErrorMessage error={dropConnect.error} context="project" />}
       {dropConnect.isPending && <p role="status" className={styles.notice}>Подключаем папку проекта…</p>}
       {databaseBlocked && <div role="alert" className={styles.warning}>
@@ -320,7 +329,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
         }} /> : <>
       <header className={styles.header}>
         <div className={styles.headerTitle}><p className={styles.eyebrow}>{overview ? 'ОБЩИЙ ОБЗОР' : 'ПРОЕКТ'}</p><h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1></div>
-        <button id="refresh-tasks-button" type="button" className={styles.iconButton} aria-label="Обновить задачи" title="Обновить задачи" disabled={writing || projects.isFetching || tasks.isFetching} onClick={() => { changeOrder.reset(); void refresh(); }}><RefreshCw size={18} className={projects.isFetching || tasks.isFetching ? styles.spinning : ''} /></button>
+        <button id="refresh-tasks-button" type="button" className={styles.iconButton} aria-label="Обновить задачи" title="Обновить задачи" disabled={writing || manualRefreshing} onClick={() => { changeOrder.reset(); void refresh(); }}><RefreshCw size={18} className={manualRefreshing ? styles.spinning : ''} /></button>
         {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={createNewTask}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : 'Добавить задачу'}</button></Tooltip>}
       </header>
       {!overview && selected && selected.project_id !== projects.data?.personal_project_id && <ProjectInstructions key={selected.project_id} projectId={selected.project_id} projectName={selected.name} disabled={writing} />}
@@ -383,7 +392,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     {databaseSession && <ApplicationSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} database={databaseSession.database} onChanged={databaseSession.adopt} beforeSwitch={requestDatabaseChange} />}
     <ConnectProjectDialog open={connectOpen} onOpenChange={setConnectOpen} onConnected={connectedProject} />
     {completionToast && <div role="status" className={styles.completionToast}>Для завершения задачи, заполните итог</div>}
-  </div></TaskDragProvider>;
+  </div></TaskDragProvider></SyncExitGuard>;
 }
 
 function OpenTaskCard({ view, initialEditTitle, project, onNavigate, navigationRef, timezone, backLabel, blocked = false, onBusyChange }: { view: TaskView; initialEditTitle?: boolean; project?: ProjectView; onNavigate: (view: TaskView | null, editTitle?: boolean) => void; navigationRef: Ref<TaskCardHandle>; timezone: string; backLabel?: string; blocked?: boolean; onBusyChange?: (busy: boolean) => void }) {

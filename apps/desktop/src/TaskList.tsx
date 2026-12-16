@@ -1,9 +1,10 @@
+import { plannedDates, plannedDatesLabel, nearestPlannedDate, formatDate } from './plannedDates';
 import { useState } from 'react';
 import type { DragEvent } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { TaskView } from './bridge';
 import styles from './App.module.css';
-import { UserTaskBadge } from './userTask';
+import { TaskBadges } from './userTask';
 import { taskCategory } from './taskActivity';
 import { DeleteTaskDialog } from './DeleteTaskDialog';
 import controls from './TaskControls.module.css';
@@ -54,11 +55,13 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
   }
   return <><ul className={styles.tasks} aria-label={label}>{views.map((view, index) => {
     const done = isCompleted(view);
+    const completedAt = done ? view.task.completed_at ?? view.task.updated_at : null;
+    const days = plannedDates(view.task), nearest = nearestPlannedDate(days);
     const writable = movable && view.availability === 'available' && !view.task.deleted_at;
     return <li key={view.task.id} data-task-id={view.task.id} className={`${styles.taskRow} ${styles.clickableTaskRow} ${done ? styles.taskDone : ''} ${drag.source?.view.task.id === view.task.id ? styles.taskDragging : ''} ${hint?.id === view.task.id ? (hint.placement === 'before' ? styles.dropBefore : styles.dropAfter) : ''}`}
-      draggable={writable}
+      draggable={writable && !done}
       onDragStart={event => {
-        if (!writable || !orderEtag || (event.target as Element).closest('input, select, textarea')) { event.preventDefault(); return; }
+        if (!writable || done || !orderEtag || (event.target as Element).closest('input, select, textarea')) { event.preventDefault(); return; }
         drag.start(view, orderEtag, event); setHint(null);
       }} onDragEnd={clearDrag}
       onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) open(view); }}
@@ -76,7 +79,7 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
         drag.drop(taskCategory(view.task), view, placement);
       }}>
       <span className={styles.taskNumber} aria-label={`Номер задачи: ${startNumber + index}`}>{startNumber + index}</span>
-      <span className={styles.taskUserMarker}><UserTaskBadge task={view.task} /></span>
+      <span className={styles.taskUserMarker}><TaskBadges task={view.task} /></span>
       <button type="button" id={`task-open-${view.task.id}`} className={`${styles.taskTitle} ${styles.cardTaskLink}`} disabled={openingDisabled} title={view.task.title} aria-keyshortcuts={writable && !done ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         onKeyDown={event => {
           if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
@@ -88,9 +91,10 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
       {view.task.status === 'doing' && <span className={styles.status}>В работе</span>}
       {view.task.status === 'waiting' && <span className={styles.status}>Ожидание</span>}
       {view.task.status === 'canceled' && <span className={styles.status}>Отменено</span>}
-      {(view.task.planned_on || view.task.due) && <span className={styles.taskDates}>
-        {view.task.planned_on && <time className={styles.taskPlanned} dateTime={view.task.planned_on} aria-label={`План: ${view.task.planned_on}`}>{view.task.planned_on}</time>}
-        {view.task.due && <time className={styles.taskDue} dateTime={view.task.due.kind === 'date' ? view.task.due.date : view.task.due.at} aria-label={`Дедлайн: ${view.task.due.kind === 'date' ? view.task.due.date : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone })}`}>{view.task.due.kind === 'date' ? view.task.due.date : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone })}</time>}
+      {(nearest || view.task.due || completedAt) && <span className={styles.taskDates}>
+        {completedAt && <time dateTime={completedAt} aria-label="Дата завершения">{new Date(completedAt).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
+        {nearest && <time className={styles.taskPlanned} dateTime={nearest} title={days.map(formatDate).join(', ')} aria-label={`План: ${nearest}`}>{plannedDatesLabel(days)}</time>}
+        {view.task.due && <time className={styles.taskDue} dateTime={view.task.due.kind === 'date' ? view.task.due.date : view.task.due.at} aria-label={`Дедлайн: ${view.task.due.kind === 'date' ? view.task.due.date : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone })}`}>{view.task.due.kind === 'date' ? formatDate(view.task.due.date) : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
       </span>}
       <button type="button" className={`${controls.deleteButton} ${controls.rowDelete}`} aria-label={`Удалить задачу: ${view.task.title}`} title="Удалить задачу" disabled={disabled || view.availability !== 'available' || Boolean(view.task.deleted_at)} onClick={event => { event.stopPropagation(); clearDrag(); setDeleting(view); }}><Trash2 size={17} aria-hidden="true" /></button>
     </li>;

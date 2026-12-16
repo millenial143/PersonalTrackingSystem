@@ -1,9 +1,10 @@
+import { plannedDates, plannedDatesLabel, nearestPlannedDate, formatDate } from './plannedDates';
 import { useEffect, useMemo, useRef } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { getDashboard, normalizeError } from './bridge';
 import type { DashboardQuery, DashboardSection, ProjectView, TaskStatus, TaskView } from '../../../packages/contracts';
 import styles from './App.module.css';
-import { UserTaskBadge } from './userTask';
+import { TaskBadges } from './userTask';
 import { useTaskPageSize } from './TaskDisplaySettings';
 import { taskCategory } from './taskActivity';
 
@@ -16,7 +17,7 @@ export function calendarDay(now: Date, timezone: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
   return ['year', 'month', 'day'].map(part => parts.find(item => item.type === part)?.value).join('-');
 }
-function displayDay(day: string): string { return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`)); }
+function displayDay(day: string): string { return formatDate(day); }
 
 export function DashboardView({ view, filters, onFilters, projects, timezone, disabled, onOpen }: {
   view: Overview; filters: OverviewFilters; onFilters: (filters: OverviewFilters) => void; projects: ProjectView[]; timezone: string; disabled: boolean;
@@ -66,15 +67,18 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
       <ul className={styles.tasks}>
         {section.tasks.map(item => {
           const task = item.task;
+          const days = plannedDates(task), nearest = nearestPlannedDate(days, today);
           const owner = projects.find(project => project.project_id === task.project_id);
           const completed = task.status === 'done' || task.status === 'canceled';
+          const completedAt = completed ? task.completed_at ?? task.updated_at : null;
           const writable = owner?.availability === 'available' && !owner.project?.archived_at && item.availability === 'available';
           return <li key={`${task.project_id}:${task.id}`} className={`${styles.taskRow} ${styles.dashboardRow} ${completed ? styles.taskDone : ''}`} onClick={event => { if (!disabled && !(event.target as HTMLElement).closest('button,input,a,select,textarea')) onOpen(item); }}>
-            <span className={styles.taskUserMarker}><UserTaskBadge task={task} /></span>
+            <span className={styles.taskUserMarker}><TaskBadges task={task} /></span>
             <div className={styles.dashboardTaskBody}><button id={`task-open-${task.id}`} type="button" className={`${styles.taskTitle} ${styles.cardTaskLink}`} disabled={disabled} onClick={() => onOpen(item)}><span className={styles.taskTitleText}>{task.title}</span></button>
               <div className={styles.dashboardMeta}><span>{owner?.name ?? 'Проект недоступен'}{owner?.project?.archived_at ? ' · Архив' : ''}</span>
-                {task.planned_on && <span>{task.planned_on < today ? 'Было запланировано на' : 'План'} {displayDay(task.planned_on)}</span>}
-                {task.due && <span>Срок: {task.due.kind === 'date' ? displayDay(task.due.date) : new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone }).format(new Date(task.due.at))}</span>}
+                {nearest && <span title={days.map(formatDate).join(', ')}>{nearest < today ? 'Было запланировано на' : 'План'} {plannedDatesLabel(days, today)}</span>}
+                {task.due && <span>Срок: {task.due.kind === 'date' ? formatDate(task.due.date) : new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(task.due.at))}</span>}
+                {completedAt && <time dateTime={completedAt}>Завершена: {new Date(completedAt).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
                 {!writable && <span>Только чтение</span>}
               </div>
             </div><span className={styles.status}>{taskCategory(task) === 'idea' ? `Идея · ${statusNames[task.status]}` : taskCategory(task) === 'inactive' ? `Неактивная · ${statusNames[task.status]}` : statusNames[task.status]}</span>
