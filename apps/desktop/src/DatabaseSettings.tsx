@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -9,6 +9,7 @@ import { DiscardDialog, InstructionsEditor } from './ProjectInstructions';
 import styles from './App.module.css';
 import { TaskDisplaySettings } from './TaskDisplaySettings';
 import { SyncSettings } from './SyncSettings';
+import { SettingsLeaveContext } from './settingsLeave';
 import { TooltipSettings } from './TooltipSettings';
 
 export type DatabaseSession = { database: DatabaseInfo; observed: DatabaseInfo | null; error: unknown; adopt: (database: DatabaseInfo) => Promise<void> };
@@ -123,6 +124,12 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
   const [pending, setPending] = useState<{ action: () => void } | null>(null);
   const busy = editorBusy || databaseBusy || syncBusy;
   function leave(action: () => void) { if (busy) return; if (dirty || syncDirty) setPending({ action }); else action(); }
+  const registerLeave = useContext(SettingsLeaveContext);
+  useEffect(() => {
+    if (!open || !registerLeave) return;
+    registerLeave(action => { if (busy) return; if (dirty || syncDirty) setPending({ action }); else action(); });
+    return () => registerLeave(null);
+  }, [open, registerLeave, busy, dirty, syncDirty]);
   return <>
     <Dialog.Root open={open} onOpenChange={next => { if (next) onOpenChange(true); else leave(() => onOpenChange(false)); }}><Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={`${styles.dialog} ${styles.settingsDialog}`}>
       <Dialog.Title className={styles.dialogTitle}>Настройки приложения</Dialog.Title>

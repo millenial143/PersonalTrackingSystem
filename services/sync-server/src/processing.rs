@@ -177,9 +177,6 @@ fn configuration(read: impl Fn(&str) -> Option<String>) -> crate::Result<Configu
             asr_ca_pem,
         })
     };
-    if models.as_ref().is_some_and(|m| m.processor_enabled()) {
-        warnings.push(json!({"timestamp":now(),"level":"warning","event":"processing_mode_disabled","stage":"llm","mode":"diary","code":"MODE_NOT_SUPPORTED","message":"Structured diary processing is not enabled; transcripts are retained without attempts."}));
-    }
     Ok(Configuration { models, warnings })
 }
 

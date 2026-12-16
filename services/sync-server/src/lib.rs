@@ -1,4 +1,5 @@
 pub mod api;
+pub mod diary;
 pub mod processing;
 mod request_log;
 pub mod store;

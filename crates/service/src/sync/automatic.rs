@@ -108,9 +108,43 @@ pub(super) fn run(root: &Path, expected: &str) -> Result<Value> {
     if settings.origin.is_empty() || settings.token.is_empty() {
         return Ok(json!({"skipped":true,"reason":"not_configured"}));
     }
-    let database = request(root, expected, "database", json!({}))?;
+    let database = request(
+        root,
+        expected,
+        "database",
+        json!({"automatic_server_id":settings.server_id}),
+    )?;
+    // Even without a selected diary folder, refresh/send processing configuration.
+    let settings = load(root)?;
+    if settings.automatic_paused {
+        return Ok(json!({"skipped":true,"reason":"binding_reset"}));
+    }
+    let bound_server = settings
+        .server_id
+        .ok_or_else(|| error("Сервер не подключён"))?;
+    let remote = Remote::new(settings.clone())?;
+    let info = remote.request(Method::GET, "/v1/info", None)?;
+    let processing = if info["capabilities"]["processing_config"].as_bool() == Some(true) {
+        let state = request(
+            root,
+            expected,
+            "processing.sync",
+            json!({"automatic_server_id":bound_server}),
+        )?;
+        if !state["conflict"].is_null() {
+            return Err(conflict("Разрешите конфликт настроек обработки"));
+        }
+        Some(state)
+    } else {
+        None
+    };
     let diary = if !settings.diary_folder.is_empty() {
-        Some(request(root, expected, "diary", json!({}))?)
+        Some(request(
+            root,
+            expected,
+            "diary",
+            json!({"automatic_server_id":bound_server}),
+        )?)
     } else {
         None
     };
@@ -128,7 +162,7 @@ pub(super) fn run(root: &Path, expected: &str) -> Result<Value> {
             "Нужно разрешить конфликты или подтвердить удаления в настройках синхронизации. Локальные данные сохранены",
         ));
     }
-    Ok(json!({"skipped":false,"database":database,"diary":diary}))
+    Ok(json!({"skipped":false,"database":database,"diary":diary,"processing":processing}))
 }
 
 #[cfg(test)]

@@ -73,6 +73,8 @@ pub fn open(root: PathBuf, models: Option<Models>) -> Result<Shared> {
         "result_model",
         "result_prompt_version",
         "blocked_protocol",
+        "diary_type",
+        "diary_date",
     ] {
         let exists: bool = migration
             .prepare("PRAGMA table_info(recordings)")?
@@ -111,6 +113,7 @@ pub fn open(root: PathBuf, models: Option<Models>) -> Result<Shared> {
         db: Mutex::new(conn),
         models,
     });
+    crate::diary::init(&state)?;
     Ok(state)
 }
 pub fn meta(conn: &Connection, key: &str) -> Result<Option<String>> {
@@ -137,7 +140,7 @@ pub fn bump(conn: &Connection) -> Result<u64> {
 }
 pub fn info(conn: &Connection) -> Result<Value> {
     Ok(
-        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"recording_task_categories":["active","inactive","idea"]}}),
+        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"diary_types":true,"diary_assets":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
     )
 }
 pub fn record(conn: &Connection, kind: &str, id: &str) -> Result<Option<Record>> {
@@ -539,6 +542,17 @@ pub fn recording(conn: &Connection, id: &str) -> Result<Option<Value>> {
         } else {
             Value::Null
         };
+        let (diary_type, diary_date): (Option<String>, Option<String>) = conn.query_row(
+            "SELECT diary_type,diary_date FROM recordings WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        value["diary_type"] = if value["kind"] == "diary" {
+            json!(diary_type.unwrap_or_else(|| "diary".into()))
+        } else {
+            Value::Null
+        };
+        value["diary_date"] = json!(diary_date);
         Ok(Some(value))
     } else {
         Ok(None)

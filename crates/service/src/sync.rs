@@ -1,6 +1,8 @@
 //! Desktop-owned sync coordinator; never runs inside the serial local RPC loop.
+mod assets;
 pub(crate) mod automatic;
 mod diary;
+mod processing;
 use super::{atomic_write, safe_open};
 use pts_domain::{ApiError, ErrorCode, Result};
 use pts_storage::sync::{self as storage, Snapshot};
@@ -268,7 +270,24 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
             write_json(&root.join("sync-settings.json"), &settings)?;
             Ok(exposed(&settings))
         }
-        "test" | "database" | "restore" | "diary" | "diary.resolve" => {
+        "processing.get" | "processing.save" | "processing.resolve" => {
+            processing::local(root, &settings, method, &params)
+        }
+        "test" | "database" | "restore" | "diary" | "diary.resolve" | "assets.resolve"
+        | "processing.sync" => {
+            if let Some(server) = params.get("automatic_server_id") {
+                if settings.automatic_paused
+                    || settings
+                        .server_id
+                        .map(|id| json!(id))
+                        .unwrap_or(Value::Null)
+                        != *server
+                {
+                    return Err(conflict(
+                        "Привязка изменена; автоматическая синхронизация остановлена",
+                    ));
+                }
+            }
             let remote = Remote::new(settings.clone())?;
             let snapshot = remote.snapshot()?;
             if settings.server_id.is_none() || settings.automatic_paused {
@@ -301,7 +320,22 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                     storage::restore_file(root, expected, Path::new(path), &snapshot)?;
                     Ok(json!({"path":path,"database_id":snapshot.database_id}))
                 }
-                "diary" => diary::run(root, &settings, &remote, &params),
+                "processing.sync" => processing::synchronize(root, &settings, &remote),
+                "assets.resolve" => assets::resolve(root, &settings, &remote, &params),
+                "diary" => {
+                    let info = remote.request(Method::GET, "/v1/info", None)?;
+                    if info["capabilities"]["processing_config"].as_bool() == Some(true) {
+                        let state = processing::synchronize(root, &settings, &remote)?;
+                        if !state["conflict"].is_null() {
+                            return Err(conflict("Разрешите конфликт настроек обработки"));
+                        }
+                    }
+                    if info["capabilities"]["diary_assets"].as_bool() == Some(true) {
+                        assets::run(root, &settings, &remote, &params)
+                    } else {
+                        diary::run(root, &settings, &remote, &params)
+                    }
+                }
                 _ => diary::resolve(root, &settings, &remote, &params),
             }
         }
@@ -316,7 +350,9 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                     serde_json::to_string(&row["local"]).unwrap().as_bytes()
                 ));
             }
-            Ok(json!({"records":rows,"files":diary::conflicts(root,&settings)?}))
+            let mut files = diary::conflicts(root, &settings)?;
+            files.extend(assets::conflicts(root, &settings)?);
+            Ok(json!({"records":rows,"files":files}))
         }
         "resolve" => {
             let server = settings

@@ -4,9 +4,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SyncExitGuard } from './SyncExitGuard';
 import { useCardWindowClose } from './cardWindowClose';
+import { ApplicationSettingsDialog } from './DatabaseSettings';
+import userEvent from '@testing-library/user-event';
 
 const native = vi.hoisted(() => ({ isTauri: vi.fn(), onCloseRequested: vi.fn(), destroy: vi.fn(), stop: vi.fn() }));
-const api = vi.hoisted(() => ({ syncRequest: vi.fn() }));
+const api = vi.hoisted(() => ({ syncRequest: vi.fn(), getInstructions: vi.fn() }));
 vi.mock('@tauri-apps/api/core', async original => ({ ...await original<typeof import('@tauri-apps/api/core')>(), isTauri: native.isTauri }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => native }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), isDesktop: true, ...api }));
@@ -15,6 +17,7 @@ beforeEach(() => {
   vi.resetAllMocks(); native.isTauri.mockReturnValue(true); native.destroy.mockResolvedValue(undefined);
   native.onCloseRequested.mockImplementation(async listener => { close = listener; return native.stop; });
   api.syncRequest.mockResolvedValue({ skipped: false });
+  api.getInstructions.mockResolvedValue({ project_id: null, text: '', effective_text: '', inherited: false, etag: 'instructions' });
 });
 function Card() { useCardWindowClose(action => action()); return <p>Карточка</p>; }
 function mount(requestLeave: (action: () => void) => void = action => action(), children: ReactNode = <Card />) {
@@ -22,6 +25,34 @@ function mount(requestLeave: (action: () => void) => void = action => action(), 
   return render(<QueryClientProvider client={client}><SyncExitGuard requestLeave={requestLeave}>{children}</SyncExitGuard></QueryClientProvider>);
 }
 describe('sync before native window exit', () => {
+  it('routes native close through the processing draft guard and keeps edits after cancelling discard and a background refresh', async () => {
+    const user = userEvent.setup();
+    const config = { schema_version: 1, task_prompt: 'Task prompt', diary_types: [{ id: 'diary', name: 'Дневник', enabled: true, append_date: true, correct_prompt: 'Correct', metadata_prompt: 'Metadata' }] };
+    api.syncRequest.mockImplementation(async (method: string) => {
+      if (method === 'get') return { origin: 'https://example.test', has_token: true, ca_pem: '', server_id: 'server', diary_folder: '/tmp/diary', allow_loopback_http: false };
+      if (method === 'processing.get') return { server_id: 'server', config, local_hash: 'hash', etag: 'one', pending: false, conflict: null };
+      return { skipped: false };
+    });
+    const database = { database_id: 'db', context: 'ctx', path: '/tmp/db.sqlite', schema_version: 1, available: true, message: null };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><SyncExitGuard requestLeave={action => action()}><ApplicationSettingsDialog open onOpenChange={vi.fn()} database={database} onChanged={async () => {}} beforeSwitch={action => action()} /></SyncExitGuard></QueryClientProvider>);
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    await user.click(screen.getByRole('button', { name: 'Открыть настройки обработки' }));
+    await user.type(screen.getByLabelText('Промпт задач'), ' draft');
+    const exchanges = api.syncRequest.mock.calls.filter(([method]) => method === 'automatic').length;
+    act(() => close({ preventDefault: vi.fn() }));
+    expect(await screen.findByRole('button', { name: 'Остаться' })).toBeVisible();
+    expect(native.destroy).not.toHaveBeenCalled();
+    expect(api.syncRequest.mock.calls.filter(([method]) => method === 'automatic')).toHaveLength(exchanges);
+    await user.click(screen.getByRole('button', { name: 'Остаться' }));
+    await act(async () => { await client.invalidateQueries(); });
+    expect(screen.getByLabelText('Промпт задач')).toHaveValue('Task prompt draft');
+    act(() => close({ preventDefault: vi.fn() }));
+    await user.click(await screen.findByRole('button', { name: 'Остаться' }));
+    expect(screen.getByLabelText('Промпт задач')).toHaveValue('Task prompt draft');
+    expect(native.destroy).not.toHaveBeenCalled();
+    expect(api.syncRequest).not.toHaveBeenCalledWith('processing.save', expect.anything());
+  });
   it('starts on window mount, flushes card first, waits for acknowledged exchange, and installs only one close listener', async () => {
     let flush!: () => void;
     mount(action => { flush = action; });

@@ -9,7 +9,7 @@ use axum::{
     routing::{get, post, put},
 };
 use futures_util::StreamExt;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -37,7 +37,10 @@ async fn auth(State(state): State<Shared>, mut req: Request, next: Next) -> Resu
     let (id, role) = store::authenticate(&*state.lock()?, token)?;
     let path = req.uri().path();
     if role == "mobile"
-        && !(path == "/v1/info" || path == "/v1/projects" || path.starts_with("/v1/recordings/"))
+        && !(path == "/v1/diary/types"
+            || path == "/v1/info"
+            || path == "/v1/projects"
+            || path.starts_with("/v1/recordings/"))
     {
         return Err(Error::new(
             StatusCode::FORBIDDEN,
@@ -56,6 +59,13 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/sync", post(sync))
         .route("/v1/recordings/{id}", put(upload).get(recording))
         .route("/v1/recordings/{id}/retry", post(retry))
+        .route(
+            "/v1/processing/config",
+            get(processing_config).put(processing_put),
+        )
+        .route("/v1/diary/types", get(diary_types))
+        .route("/v1/diary/assets", get(assets_list))
+        .route("/v1/diary/assets/{id}", get(asset_get).put(asset_put))
         .route("/v1/diary/files", get(diary_list))
         .route("/v1/diary/files/{id}", get(diary_get).put(diary_put))
         .layer(DefaultBodyLimit::max(SNAPSHOT_LIMIT))
@@ -120,6 +130,8 @@ struct UploadQuery {
     kind: String,
     project_id: Option<String>,
     category: Option<String>,
+    diary_type: Option<String>,
+    diary_date: Option<String>,
 }
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str> {
     headers
@@ -144,6 +156,31 @@ async fn upload(
     }
     if q.kind == "diary" && q.category.is_some() {
         return Err(Error::bad("Diary must not specify task category"));
+    }
+    if q.kind == "task" && (q.diary_type.is_some() || q.diary_date.is_some()) {
+        return Err(Error::bad("Task must not specify diary metadata"));
+    }
+    if let Some(date) = &q.diary_date {
+        if date.len() != 10 || chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+            return Err(Error::bad("Invalid diary date"));
+        }
+    }
+    let diary_type = if q.kind == "diary" {
+        Some(q.diary_type.as_deref().unwrap_or("diary"))
+    } else {
+        None
+    };
+    {
+        let db = s.lock()?;
+        if q.kind == "diary"
+            && store::recording(&db, &id)?.is_none()
+            && !crate::diary::config(&db)?
+                .diary_types
+                .iter()
+                .any(|t| Some(t.id.as_str()) == diary_type && t.enabled)
+        {
+            return Err(Error::bad("Diary type is disabled or unknown"));
+        }
     }
     let category = if q.kind == "task" {
         let category = q.category.as_deref().unwrap_or("active");
@@ -201,7 +238,7 @@ async fn upload(
         if size==0||format!("{:x}",digest.finalize())!=sha{return Err(Error::bad("Audio hash or size mismatch"))}file.sync_all().await?;drop(file);
         let mut db=s.lock()?;let tx=db.transaction()?;
         if let Some(old)=store::recording(&tx,&id)?{
-            if old["kind"]!=q.kind||old["category"]!=json!(category)||old["project_id"]!=json!(q.project_id)||old["created_at"]!=created||old["audio_sha256"]!=sha||old["audio_bytes"]!=json!(size){return Err(Error::conflict("RECORDING_MISMATCH","Recording ID already has different data"))}
+            if old["diary_type"]!=json!(diary_type)||old["diary_date"]!=json!(q.diary_date)||old["kind"]!=q.kind||old["category"]!=json!(category)||old["project_id"]!=json!(q.project_id)||old["created_at"]!=created||old["audio_sha256"]!=sha||old["audio_bytes"]!=json!(size){return Err(Error::conflict("RECORDING_MISMATCH","Recording ID already has different data"))}
             return Ok((StatusCode::OK,Json(json!({"recording":old}))));
         }
         if let Some(project)=&q.project_id{store::project_available(&tx,project)?;}
@@ -210,7 +247,9 @@ async fn upload(
         else{fs::rename(&temp,&final_path)?;fs::File::open(final_path.parent().unwrap())?.sync_all()?;}
         let task_id=if q.kind=="task"{Some(Uuid::new_v4().to_string())}else{None};
         tx.execute("INSERT INTO recordings(id,kind,project_id,created_at,audio_sha256,audio_bytes,state,stage,task_id,category) VALUES(?1,?2,?3,?4,?5,?6,'accepted','asr',?7,?8)",params![id,q.kind,q.project_id,created,sha,size as i64,task_id,category.unwrap_or("active")])?;
-        let response=store::recording(&tx,&id)?.unwrap();tx.commit()?;Ok((StatusCode::CREATED,Json(json!({"recording":response}))))
+        tx.execute("UPDATE recordings SET diary_type=?1,diary_date=?2 WHERE id=?3",params![diary_type,q.diary_date,id])?;
+        if q.kind=="diary"{crate::diary::source_in_tx(&s,&tx,&id,"Recordings","mp3",&store::safe_read(&final_path,AUDIO_LIMIT)?)?;}
+        let response=store::recording(&tx,&id)?.unwrap();tx.commit()?;drop(db);crate::diary::reconcile(&s)?;Ok((StatusCode::CREATED,Json(json!({"recording":response}))))
     }.await;
     let _ = tokio::fs::remove_file(temp).await;
     result
@@ -304,6 +343,9 @@ async fn diary_put(
     let mut db = s.lock()?;
     let tx = db.transaction()?;
     if let Some(v) = store::receipt(&tx, &d.id, "diary", &input.request_id, &payload)? {
+        drop(tx);
+        drop(db);
+        crate::diary::reconcile(&s)?;
         return Ok(Json(v));
     }
     let old = store::diary_file(&tx, &id)?.ok_or_else(not_found)?;
@@ -346,8 +388,141 @@ async fn diary_put(
         "INSERT INTO diary_versions VALUES(?1,?2,?3,?4,?5)",
         params![id, rev as i64, text, input.name, input.deleted],
     )?;
+    crate::diary::legacy_to_asset(&s, &tx, &id)?;
     let response = store::diary_file(&tx, &id)?.unwrap();
     store::save_receipt(&tx, &d.id, "diary", &input.request_id, &payload, &response)?;
     tx.commit()?;
+    drop(db);
+    crate::diary::reconcile(&s)?;
     Ok(Json(response))
+}
+
+async fn processing_config(State(s): State<Shared>) -> Result<Json<Value>> {
+    Ok(Json(crate::diary::envelope(&crate::diary::config(
+        &*s.lock()?,
+    )?)?))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProcessingPut {
+    request_id: Uuid,
+    expected_etag: String,
+    config: crate::diary::Config,
+}
+async fn processing_put(
+    State(s): State<Shared>,
+    Extension(d): Extension<Device>,
+    Json(input): Json<ProcessingPut>,
+) -> Result<Json<Value>> {
+    Ok(Json(crate::diary::set_config(
+        &s,
+        &d.id,
+        input.request_id,
+        &input.expected_etag,
+        input.config,
+    )?))
+}
+async fn diary_types(State(s): State<Shared>) -> Result<Json<Value>> {
+    Ok(Json(
+        json!({"types":crate::diary::config(&*s.lock()?)?.diary_types.into_iter().filter(|t|t.enabled).map(|t|json!({"id":t.id,"name":t.name})).collect::<Vec<_>>()}),
+    ))
+}
+async fn assets_list(State(s): State<Shared>) -> Result<Json<Value>> {
+    let value = {
+        let mut db = s.lock()?;
+        let tx = db.transaction()?;
+        crate::diary::ensure_legacy(&s, &tx)?;
+        let value = crate::diary::list(&tx)?;
+        tx.commit()?;
+        value
+    };
+    crate::diary::reconcile(&s)?;
+    Ok(Json(value))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssetGet {
+    revision: Option<u64>,
+}
+async fn asset_get(
+    State(s): State<Shared>,
+    Path(id): Path<String>,
+    Query(q): Query<AssetGet>,
+) -> Result<Response> {
+    use std::os::unix::fs::OpenOptionsExt;
+    uuid(&id)?;
+    let meta = crate::diary::asset(&*s.lock()?, &id)?.ok_or_else(not_found)?;
+    if q.revision.is_some_and(|r| meta["revision"] != r) {
+        let mut e = Error::conflict("ASSET_CONFLICT", "Asset changed");
+        e.current = Some(meta);
+        return Err(e);
+    }
+    if meta["deleted"] == true {
+        return Err(not_found());
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(
+            s.root
+                .join("asset_blobs")
+                .join(meta["sha256"].as_str().unwrap()),
+        )?;
+    if !file.metadata()?.is_file() || file.metadata()?.len() != meta["size"].as_u64().unwrap() {
+        return Err(Error::bad("Asset integrity failure"));
+    }
+    let stream =
+        futures_util::stream::try_unfold(tokio::fs::File::from_std(file), |mut file| async move {
+            use tokio::io::AsyncReadExt;
+            let mut buf = vec![0u8; 65536];
+            let n = file.read(&mut buf).await?;
+            buf.truncate(n);
+            Ok::<_, std::io::Error>(if n == 0 { None } else { Some((buf, file)) })
+        });
+    Response::builder()
+        .header("content-type", "application/octet-stream")
+        .header("content-length", meta["size"].as_u64().unwrap())
+        .header("x-content-sha256", meta["sha256"].as_str().unwrap())
+        .body(Body::from_stream(stream))
+        .map_err(|_| Error::bad("Invalid asset response"))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssetPut {
+    request_id: Uuid,
+    base_revision: u64,
+    path: String,
+    #[serde(default)]
+    deleted: bool,
+}
+async fn asset_put(
+    State(s): State<Shared>,
+    Extension(d): Extension<Device>,
+    Path(id): Path<String>,
+    Query(q): Query<AssetPut>,
+    body: Body,
+) -> Result<Json<Value>> {
+    uuid(&id)?;
+    crate::diary::safe_path(&s.root.join("diary"), &q.path)?;
+    let temp = s
+        .root
+        .join("uploads")
+        .join(format!("{}.part", Uuid::new_v4()));
+    let result=async {
+        let mut file=tokio::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temp).await?;let mut size=0u64;let mut digest=Sha256::new();let mut stream=body.into_data_stream();
+        while let Some(chunk)=stream.next().await {let chunk=chunk.map_err(|_|Error::bad("Incomplete asset"))?;size+=chunk.len() as u64;if size>AUDIO_LIMIT as u64{return Err(Error::new(StatusCode::PAYLOAD_TOO_LARGE,"TOO_LARGE","Asset exceeds 128 MiB"))}digest.update(&chunk);file.write_all(&chunk).await?;}
+        if q.deleted&&size!=0{return Err(Error::bad("Deleted asset requires empty body"))}file.sync_all().await?;drop(file);let sha=format!("{:x}",digest.finalize());
+        let payload=json!({"id":id,"path":q.path,"base_revision":q.base_revision,"deleted":q.deleted,"sha256":sha,"size":size});
+        let response={let mut db=s.lock()?;let tx=db.transaction()?;
+        if let Some(old)=store::receipt(&tx,&d.id,"diary_assets",&q.request_id,&payload)?{drop(tx);drop(db);crate::diary::reconcile(&s)?;return Ok(Json(old))}
+        let old=crate::diary::asset(&tx,&id)?;if old.as_ref().map(|m|m["revision"].as_u64().unwrap()).unwrap_or(0)!=q.base_revision {let mut e=Error::conflict("ASSET_CONFLICT","Asset changed");e.current=old;return Err(e)}
+        let occupied:Option<String>=tx.query_row("SELECT id FROM diary_assets WHERE path=?1 AND id!=?2",params![q.path,id],|r|r.get(0)).optional()?;if let Some(occupied)=occupied{let mut e=Error::conflict("PATH_CONFLICT","Path belongs to another asset");e.current=crate::diary::asset(&tx,&occupied)?;return Err(e)}
+        let blob=s.root.join("asset_blobs").join(&sha);if !blob.exists(){fs::rename(&temp,&blob)?;fs::File::open(blob.parent().unwrap())?.sync_all()?;}else if hash(&store::safe_read(&blob,AUDIO_LIMIT)?)!=sha{return Err(Error::bad("Asset integrity failure"))}
+        let kind=old.as_ref().and_then(|v|v["kind"].as_str()).unwrap_or_else(||if q.path.ends_with(".md"){"note"}else if q.path.ends_with(".mp3"){"audio"}else{"text"});let recording=old.as_ref().and_then(|v|v["recording_id"].as_str());
+        let meta=crate::diary::put_asset(&tx,&id,&q.path,&sha,size,kind,recording,q.deleted)?;crate::diary::asset_to_legacy(&s,&tx,&meta)?;let response=json!({"file":meta});store::save_receipt(&tx,&d.id,"diary_assets",&q.request_id,&payload,&response)?;tx.commit()?;
+        response};
+        crate::diary::reconcile(&s)?;Ok(Json(response))
+    }.await;
+    let _ = tokio::fs::remove_file(temp).await;
+    result
 }

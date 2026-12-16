@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { isDesktop, normalizeError, syncRequest } from './bridge';
 import { NativeCloseManagedContext, useCardWindowClose } from './cardWindowClose';
 import styles from './App.module.css';
+import { SettingsLeaveContext, type SettingsLeaveGuard } from './settingsLeave';
 
 /** Wait for the acknowledged server exchange after the active card has flushed. */
 export function SyncExitGuard({ children, requestLeave, pendingWrites = false }: { children: ReactNode; requestLeave: (action: () => void) => void; pendingWrites?: boolean }) {
@@ -14,6 +15,7 @@ export function SyncExitGuard({ children, requestLeave, pendingWrites = false }:
   const [queuedClose, setQueuedClose] = useState<{ action: () => void } | null>(null);
   const closeAction = useRef<(() => void) | null>(null);
   const inFlight = useRef(false);
+  const settingsLeave = useRef<SettingsLeaveGuard | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -45,10 +47,11 @@ export function SyncExitGuard({ children, requestLeave, pendingWrites = false }:
   }
   function prepareClose(action: () => void) {
     if (closeAction.current) return;
-    requestLeave(() => {
+    const proceed = () => requestLeave(() => {
       closeAction.current = action;
       setOpen(true); void synchronize();
     });
+    if (settingsLeave.current) settingsLeave.current(proceed); else proceed();
   }
   useEffect(() => {
     if (queuedClose && !pendingWrites) {
@@ -64,7 +67,7 @@ export function SyncExitGuard({ children, requestLeave, pendingWrites = false }:
     closeAction.current = null; setOpen(false); setError('');
   }
   return <NativeCloseManagedContext.Provider value={true}>
-    {children}
+    <SettingsLeaveContext.Provider value={guard => { settingsLeave.current = guard; }}>{children}</SettingsLeaveContext.Provider>
     {closeError && <p role="alert" className={styles.error}>{closeError}</p>}
     <Dialog.Root open={open || Boolean(queuedClose)} onOpenChange={next => { if (!next && !queuedClose) cancel(); }}>
       <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog}

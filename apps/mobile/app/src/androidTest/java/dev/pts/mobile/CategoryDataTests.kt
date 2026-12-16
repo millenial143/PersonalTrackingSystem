@@ -47,10 +47,13 @@ class CategoryDataTests {
             repo.mp3(queued).writeBytes(ByteArray(128) { 9 })
             repo.initialize(false)
             assertEquals(cfg, repo.settings.load())
-            assertEquals(2, repo.database.openHelper.readableDatabase.version)
+            assertEquals(4, repo.database.openHelper.readableDatabase.version)
             assertEquals(3, repo.dao.recordings().size)
             for (row in repo.dao.recordings()) {
                 assertEquals(TaskCategory.ACTIVE, row.category)
+                assertEquals("diary", row.diaryType)
+                assertNull(row.diaryDate)
+                assertNull(row.diaryMetadataSent)
                 assertEquals("Сохранённый текст", row.transcript)
                 assertEquals("66666666-6666-4666-8666-666666666666", row.retryRequestId)
             }
@@ -166,6 +169,96 @@ class CategoryDataTests {
             server.rejectProject = false
             assertFalse(repo.uploadOrPoll(idea.id))
             assertEquals(TaskCategory.IDEA, server.records[idea.id]!!.getString("category"))
+        } }
+    }
+
+    @Test fun diaryTypeAndDateSurviveRestartLostAckAndCapabilityDowngrade() {
+        FakeApi().use { server ->
+            server.diarySupport = true
+            val name = "diary-${UUID.randomUUID()}.sqlite"
+            val namespace = "diary-${UUID.randomUUID()}"
+            var repo = Repository(context, name, namespace)
+            try {
+                repo.connect(server.endpoint, "", server.token, "")
+                assertEquals(listOf("diary", "custom"), repo.diaryTypes.value.map { it.id })
+                val draft = repo.createDraft("diary", null, diaryType = "custom")
+                assertEquals(java.time.LocalDate.now().toString(), draft.diaryDate)
+                queued(repo, draft)
+                repo.scope.cancel(); repo.database.close()
+                repo = Repository(context, name, namespace)
+                repo.initialize(false)
+                assertEquals("custom", repo.dao.recording(draft.id)!!.diaryType)
+                assertEquals(draft.diaryDate, repo.dao.recording(draft.id)!!.diaryDate)
+                assertTrue(repo.diaryTypes.value.any { it.id == "custom" })
+                server.diarySupport = false
+                assertEquals("DIARY_TYPE_UNSUPPORTED", assertThrows(ApiException::class.java) { repo.uploadOrPoll(draft.id) }.code)
+                assertEquals(0, server.uploads)
+                server.diarySupport = true
+                server.loseFirstUploadResponse = true
+                assertThrows(Exception::class.java) { repo.uploadOrPoll(draft.id) }
+                assertFalse(repo.dao.recording(draft.id)!!.serverAck)
+                assertEquals(1, server.uploads)
+                for (field in listOf("diary_type", "diary_date")) {
+                    server.corruptAckField = field
+                    assertEquals("DIARY_METADATA_MISMATCH", assertThrows(ApiException::class.java) { repo.uploadOrPoll(draft.id) }.code)
+                    assertFalse(repo.dao.recording(draft.id)!!.serverAck)
+                    assertEquals(0, repo.clearSent())
+                }
+                server.corruptAckField = null
+                assertFalse(repo.uploadOrPoll(draft.id))
+                assertEquals(1, server.uploads)
+                assertTrue(repo.dao.recording(draft.id)!!.serverAck)
+                assertEquals("custom", server.records[draft.id]!!.getString("diary_type"))
+                assertEquals(draft.diaryDate, server.records[draft.id]!!.getString("diary_date"))
+            } finally { cleanup(repo, name, namespace) }
+        }
+    }
+
+    @Test fun legacyDiaryWirePolicySurvivesCapabilityUpgradeAndLostAck() {
+        for (loseAck in listOf(false, true)) FakeApi().use { server ->
+            val name = "diary-wire-${UUID.randomUUID()}.sqlite"
+            val namespace = "diary-wire-${UUID.randomUUID()}"
+            var repo = Repository(context, name, namespace)
+            try {
+                repo.connect(server.endpoint, "", server.token, "")
+                val draft = queued(repo, repo.createDraft("diary", null))
+                server.loseFirstUploadResponse = loseAck
+                if (loseAck) assertThrows(Exception::class.java) { repo.uploadOrPoll(draft.id) }
+                else assertFalse(repo.uploadOrPoll(draft.id))
+                assertEquals(false, repo.dao.recording(draft.id)!!.diaryMetadataSent)
+                assertEquals(!loseAck, repo.dao.recording(draft.id)!!.serverAck)
+                repo.scope.cancel(); repo.database.close()
+                server.diarySupport = true
+                // Real sync migration defaults the type but preserves the omitted date.
+                server.records[draft.id]!!.put("diary_type", "diary")
+                repo = Repository(context, name, namespace)
+                repo.initialize(false)
+                assertEquals(false, repo.dao.recording(draft.id)!!.diaryMetadataSent)
+                if (loseAck) assertFalse(repo.uploadOrPoll(draft.id))
+                assertTrue(repo.uploadOrPoll(draft.id))
+                assertEquals(1, server.uploads)
+                assertTrue(server.uploadRoutes.all { !it.contains("diary_date") && !it.contains("diary_type") })
+                assertEquals(1, server.uploadRoutes.distinct().size)
+                assertTrue(repo.dao.recording(draft.id)!!.serverAck)
+                assertEquals(draft.diaryDate, repo.dao.recording(draft.id)!!.diaryDate)
+            } finally { cleanup(repo, name, namespace) }
+        }
+    }
+
+    @Test fun migratedUnknownDiaryPolicyRecoversAcceptedUuidBeforeAnotherPut() {
+        FakeApi().use { server -> withRepository(server) { repo ->
+            repo.connect(server.endpoint, "", server.token, "")
+            val draft = queued(repo, repo.createDraft("diary", null))
+            server.loseFirstUploadResponse = true
+            assertThrows(Exception::class.java) { repo.uploadOrPoll(draft.id) }
+            // A pre-v4 row has no durable wire-policy field, even after an attempted PUT.
+            repo.dao.update(repo.dao.recording(draft.id)!!.copy(diaryMetadataSent = null))
+            server.diarySupport = true
+            server.records[draft.id]!!.put("diary_type", "diary")
+            assertTrue(repo.uploadOrPoll(draft.id))
+            assertEquals(1, server.uploadRoutes.size)
+            assertEquals(false, repo.dao.recording(draft.id)!!.diaryMetadataSent)
+            assertTrue(repo.dao.recording(draft.id)!!.serverAck)
         } }
     }
 

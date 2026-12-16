@@ -548,6 +548,18 @@ pub(super) fn run(
     // Missing frontmatter in a previously managed path is not a deletion.
     for (id, entry) in &m.entries {
         if !local.contains_key(id) && dir.join(&entry.local_name).exists() {
+            // Legacy names can be reused after deletion. An acknowledged
+            // tombstone owns no local inode; a separately identified live
+            // document may legitimately occupy its former name. Keep the
+            // identity check for every live managed entry unchanged.
+            let reused_deleted_name = entry.remote.deleted
+                && entry.local_hash.is_none()
+                && local
+                    .iter()
+                    .any(|(other_id, (name, _))| other_id != id && name == &entry.local_name);
+            if reused_deleted_name {
+                continue;
+            }
             return Err(conflict(
                 "Управляемый файл потерял pts_file_id. Восстановите frontmatter перед синхронизацией",
             ));
@@ -838,4 +850,32 @@ mod tests {
                 && fs::read_to_string(e.path()).unwrap() == local
         }));
     }
+}
+
+/// Import only identity/baselines, never Markdown content into the binary namespace.
+pub(super) fn asset_baselines(
+    root: &Path,
+    settings: &Settings,
+) -> Result<Vec<(Uuid, String, Option<String>, String, u64)>> {
+    let m = load(root, settings)?;
+    if !m.pending.is_empty() || !m.conflicts.is_empty() {
+        return Err(conflict(
+            "Завершите прежнюю синхронизацию дневника перед обновлением формата",
+        ));
+    }
+    let actual = scan(&folder(settings)?, &m.entries.keys().copied().collect())?;
+    Ok(m.entries
+        .into_iter()
+        .map(|(id, e)| {
+            let path = actual
+                .get(&id)
+                .map(|(name, _)| name.clone())
+                .unwrap_or(e.local_name);
+            (id, path, e.local_hash, e.remote.name, e.remote.revision)
+        })
+        .collect())
+}
+
+pub(super) fn has_manifest(root: &Path, settings: &Settings) -> Result<bool> {
+    Ok(manifest_path(root, settings)?.exists())
 }

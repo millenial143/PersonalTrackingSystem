@@ -5,6 +5,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY vendor ./vendor
 COPY src ./src
 COPY docs ./docs
+COPY processor/prompts ./processor/prompts
 RUN --mount=type=cache,id=pts-sync-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=pts-sync-target,target=/src/target \
     CARGO_BUILD_JOBS=2 cargo build --release --locked && cp target/release/pts-sync-server /usr/local/bin/pts-sync-server

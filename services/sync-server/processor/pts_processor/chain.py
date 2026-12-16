@@ -9,7 +9,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 from langsmith import tracing_context
 from pydantic import ValidationError
-from .contracts import BODY_LIMIT, TEXT_LIMIT, GatewayOutput, TaskResult, ProcessOutput, ServiceError
+from .contracts import BODY_LIMIT, TEXT_LIMIT, GatewayOutput, TaskResult, ProcessOutput, ServiceError, CorrectedText, DiaryMetadata, DiaryOutput
 from .events import log
 
 # Safe, stable error codes only: never forward gateway exception/message content.
@@ -44,9 +44,6 @@ class TaskChain:
             raise ValueError("Invalid processor task prompt")
         self.prompt = prompt
         self.prompt_version = "sha256:" + hashlib.sha256(prompt.encode()).hexdigest()
-        # The static prompt is a value, not a template; user braces remain data.
-        template = ChatPromptTemplate.from_messages([("system", "{instructions}"), ("human", "{transcript}")]).partial(instructions=prompt)
-        self.chain = template | RunnableLambda(self._generate) | RunnableLambda(self._parse)
 
     async def _generate(self, prompt, config):
         request_id = config["configurable"]["request_id"]
@@ -55,9 +52,10 @@ class TaskChain:
         if sum(len(message["content"].encode()) for message in messages) > TEXT_LIMIT:
             raise ServiceError("TEXT_TOO_LARGE", 413, False)
         payload = {"request_id": request_id, "messages": messages,
-                   "response_format": TaskResult.model_json_schema(), "options": {"temperature": 0.0}}
+                   "response_format": config["configurable"].get("schema", TaskResult.model_json_schema()), "options": {"temperature": 0.0}}
         began, status, outcome = time.monotonic(), None, "error"
-        log("gateway_request_started", method="POST", route="/v1/generate")
+        stage = config["configurable"].get("stage", "task")
+        log("gateway_request_started", stage=stage, method="POST", route="/v1/generate")
         # A per-invocation client owns the actual connection. Cancellation closes
         # both response stream and pool before returning control to the caller.
         client = httpx.AsyncClient(base_url=self.settings.gateway_url.rstrip("/") + "/", verify=self.verify,
@@ -111,25 +109,52 @@ class TaskChain:
             raise ServiceError("LLM_GATEWAY_UNAVAILABLE") from None
         finally:
             await client.aclose()
-            log("gateway_transport_closed")
-            log("gateway_request_finished", method="POST", route="/v1/generate", status=status,
+            log("gateway_transport_closed", stage=stage)
+            log("gateway_request_finished", stage=stage, method="POST", route="/v1/generate", status=status,
                 outcome=outcome, duration_ms=int((time.monotonic() - began) * 1000))
 
-    async def _parse(self, result):
+    async def _stage(self, instructions, text, schema, payload, stage):
+        template = ChatPromptTemplate.from_messages([("system", "{instructions}"), ("human", "{transcript}")])
+        pipeline = template | RunnableLambda(self._generate)
+        result = await pipeline.ainvoke({"instructions": instructions, "transcript": text}, config={"configurable": {
+            "request_id": payload.request_id, "recording_id": payload.recording_id,
+            "schema": schema.model_json_schema(), "stage": stage}, "callbacks": []})
         if result.done_reason != "stop":
             raise ServiceError("INVALID_MODEL_OUTPUT", 502)
         try:
-            parsed = TaskResult.model_validate(strict_json(result.content))
+            parsed = schema.model_validate(strict_json(result.content))
         except (ValidationError, ValueError, UnicodeError):
             raise ServiceError("INVALID_MODEL_OUTPUT", 502) from None
-        return ProcessOutput(**parsed.model_dump(), model=result.model, prompt_version=self.prompt_version)
+        return parsed, result.model
 
     async def process(self, payload):
-        if payload.mode != "task":
+        if payload.mode not in ("task", "diary"):
             raise ServiceError("MODE_NOT_SUPPORTED", 422, False)
         if len(payload.text.encode()) > TEXT_LIMIT:
             raise ServiceError("TEXT_TOO_LARGE", 413, False)
-        # Explicit tracing disable also wins over operator telemetry env settings.
         with tracing_context(enabled=False):
-            return await self.chain.ainvoke({"transcript": payload.text},
-                       config={"configurable": {"request_id": payload.request_id, "recording_id": payload.recording_id}, "callbacks": []})
+            if payload.mode == "task":
+                prompt = payload.prompts["task"] if payload.prompts else self.prompt
+                parsed, model = await self._stage(prompt, payload.text, TaskResult, payload, "task")
+                version = "sha256:" + hashlib.sha256(prompt.encode()).hexdigest()
+                return ProcessOutput(**parsed.model_dump(), model=model, prompt_version=version)
+            # Snapshot both prompts before either call. The selected type is user data,
+            # never an LLM classification result. Defaults support older callers.
+            prompts = dict(payload.prompts) if payload.prompts else {
+                stage: (Path(__file__).parent.parent / "prompts" / (stage + ".txt")).read_text()
+                for stage in ("correct", "metadata")}
+            if any(not prompt.strip() or len(prompt.encode()) >= TEXT_LIMIT for prompt in prompts.values()):
+                raise ServiceError("INVALID_REQUEST", 422, False)
+            version = "sha256:" + hashlib.sha256(json.dumps(prompts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            corrected, correction_model = await self._stage(prompts["correct"], payload.text, CorrectedText, payload, "diary_correct")
+            known_themes = list(payload.known_themes or [])
+            metadata_input = json.dumps({"text": corrected.text, "known_themes": known_themes}, ensure_ascii=False)
+            # Suggestions are auxiliary. Budget against the actual correction and
+            # both serialized messages; never shorten either source or correction.
+            while known_themes and len(prompts["metadata"].encode()) + len(metadata_input.encode()) > TEXT_LIMIT:
+                known_themes.pop()
+                metadata_input = json.dumps({"text": corrected.text, "known_themes": known_themes}, ensure_ascii=False)
+            metadata, model = await self._stage(prompts["metadata"], metadata_input, DiaryMetadata, payload, "diary_metadata")
+            if model != correction_model:
+                raise ServiceError("INVALID_GATEWAY_RESPONSE", 502)
+            return DiaryOutput(**metadata.model_dump(), text=corrected.text, model=model, prompt_version=version)

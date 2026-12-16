@@ -31,7 +31,10 @@ data class RecordingRow(
     val errorCode: String? = null,
     val localAudioDeleted: Boolean = false,
     val retryRequestId: String? = null,
-    @ColumnInfo(defaultValue = "'active'") val category: String = TaskCategory.ACTIVE
+    @ColumnInfo(defaultValue = "'active'") val category: String = TaskCategory.ACTIVE,
+    @ColumnInfo(defaultValue = "'diary'") val diaryType: String = "diary",
+    val diaryDate: String? = null,
+    val diaryMetadataSent: Boolean? = null
 )
 
 @Dao
@@ -48,10 +51,21 @@ interface TrackerDao {
     @Query("DELETE FROM recordings WHERE id = :id") fun delete(id: String)
 }
 
-@Database(entities = [ProjectRow::class, RecordingRow::class], version = 2, exportSchema = false)
+@Database(entities = [ProjectRow::class, RecordingRow::class], version = 4, exportSchema = false)
 abstract class TrackerDatabase : RoomDatabase() {
     abstract fun dao(): TrackerDao
     companion object {
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE recordings ADD COLUMN diaryMetadataSent INTEGER")
+            }
+        }
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE recordings ADD COLUMN diaryType TEXT NOT NULL DEFAULT 'diary'")
+                db.execSQL("ALTER TABLE recordings ADD COLUMN diaryDate TEXT")
+            }
+        }
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE recordings ADD COLUMN category TEXT NOT NULL DEFAULT 'active'")

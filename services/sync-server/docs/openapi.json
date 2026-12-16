@@ -599,6 +599,24 @@
               "type": "string",
               "format": "date-time"
             }
+          },
+          {
+            "name": "diary_type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "diary"
+            },
+            "description": "Immutable client-selected type; only for diary. Must be enabled when accepting a new UUID."
+          },
+          {
+            "name": "diary_date",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Immutable local recording/import date YYYY-MM-DD. If absent, creation day is used for rendering."
           }
         ],
         "requestBody": {
@@ -741,7 +759,7 @@
           "Diary"
         ],
         "summary": "List managed diary files",
-        "description": "Includes tombstones and historical transcript/processed documents with stable IDs. New diary recordings retain their transcript without model processing or Markdown publication until a diary chain is implemented.\n\nRole: desktop only.",
+        "description": "Legacy Markdown API retained for existing clients and historical diary files. New diary output and sources are available through the assets API. Desktop only.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -1003,6 +1021,633 @@
                 "name": "note.md",
                 "text": "---\npts_file_id: 00000000-0000-4000-8000-000000000006\n---\n\nEdited note.",
                 "deleted": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/processing/config": {
+      "get": {
+        "tags": [
+          "Processing"
+        ],
+        "summary": "Read processing settings",
+        "description": "Desktop only. Authoritative durable settings; etag is a content hash. API edits apply to the next processing attempt without restarting services.",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Missing, invalid or revoked device key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key role cannot access this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body, record count or response limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed JSON, query, UUID or invalid data; request not committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary storage or I/O failure; retryable=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Processing"
+        ],
+        "summary": "Update processing settings",
+        "description": "Desktop only. CAS expected_etag, durable request_id receipt. 409 current contains ProcessingEnvelope. Retain every used type; disable instead of deleting. Prompt files under processing/ are a repairable projection; edit via API. Existing completed diary notes are not regenerated.",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Missing, invalid or revoked device key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key role cannot access this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body, record count or response limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed JSON, query, UUID or invalid data; request not committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary storage or I/O failure; retryable=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcessingPut"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/diary/types": {
+      "get": {
+        "tags": [
+          "Diary"
+        ],
+        "summary": "List enabled diary types",
+        "description": "Mobile or desktop. Contains id and name only, never prompts.",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Missing, invalid or revoked device key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key role cannot access this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body, record count or response limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed JSON, query, UUID or invalid data; request not committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary storage or I/O failure; retryable=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "types": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/diary/assets": {
+      "get": {
+        "tags": [
+          "Diary"
+        ],
+        "summary": "List all diary assets",
+        "description": "Desktop only. Includes Recordings audio, Texts original transcripts, Notes corrected notes, Links themes and tombstones. Immutable source recording history remains separate from editable copies.",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Missing, invalid or revoked device key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key role cannot access this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body, record count or response limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed JSON, query, UUID or invalid data; request not committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary storage or I/O failure; retryable=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiaryAssetList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/diary/assets/{id}": {
+      "get": {
+        "tags": [
+          "Diary"
+        ],
+        "summary": "Download raw diary asset",
+        "description": "Desktop only. Streamed raw bytes from the committed snapshot. Optional revision guards against a changed manifest. Deleted assets return 404. x-content-sha256 and content-length support integrity verification.",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Missing, invalid or revoked device key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key role cannot access this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body, record count or response limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed JSON, query, UUID or invalid data; request not committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary storage or I/O failure; retryable=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Raw file bytes.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or deleted asset."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Diary"
+        ],
+        "summary": "Create, edit, rename or delete diary asset",
+        "description": "Desktop only. Raw stream limited to 128 MiB. base_revision=0 creates a UUID. Revision CAS and durable request_id receipt prevent duplicate retries. 409 current is the current DiaryAsset. Paths are safe relative Unicode names; traversal and symlinks are rejected. deleted=true requires an empty body. Every committed version retains immutable bytes for crash recovery.",
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Missing, invalid or revoked device key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key role cannot access this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body, record count or response limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed JSON, query, UUID or invalid data; request not committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary storage or I/O failure; retryable=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "$ref": "#/components/schemas/DiaryAsset"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "base_revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deleted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
               }
             }
           }
@@ -1971,6 +2616,15 @@
             ],
             "nullable": true,
             "description": "Immutable upload category for task recordings; active for historical tasks and omitted task query. Always null for diary."
+          },
+          "diary_type": {
+            "type": "string",
+            "nullable": true
+          },
+          "diary_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
           }
         },
         "required": [
@@ -2150,6 +2804,172 @@
               "current"
             ]
           }
+        ]
+      },
+      "DiaryAsset": {
+        "type": "object",
+        "required": [
+          "id",
+          "path",
+          "revision",
+          "sha256",
+          "size",
+          "kind",
+          "recording_id",
+          "deleted",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "path": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 134217728
+          },
+          "kind": {
+            "type": "string"
+          },
+          "recording_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DiaryAssetList": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaryAsset"
+            }
+          }
+        }
+      },
+      "DiaryTypeConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "append_date",
+          "correct_prompt",
+          "metadata_prompt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "append_date": {
+            "type": "boolean"
+          },
+          "correct_prompt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "At most 32768 UTF-8 bytes."
+          },
+          "metadata_prompt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "At most 32768 UTF-8 bytes."
+          }
+        }
+      },
+      "ProcessingConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "task_prompt",
+          "diary_types"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "task_prompt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "At most 32768 UTF-8 bytes."
+          },
+          "diary_types": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/DiaryTypeConfig"
+            }
+          }
+        }
+      },
+      "ProcessingEnvelope": {
+        "type": "object",
+        "properties": {
+          "etag": {
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ProcessingConfig"
+          }
+        },
+        "required": [
+          "etag",
+          "config"
+        ]
+      },
+      "ProcessingPut": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_etag": {
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ProcessingConfig"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_etag",
+          "config"
         ]
       }
     }

@@ -23,6 +23,7 @@ fn automatic_exchange_waits_for_real_ack_and_keeps_stale_server_protection() {
     let (origin, handle) = peer(vec![
         ("GET /v1/snapshot", json!(f.empty(server))),
         ("POST /v1/sync", json!(result)),
+        ("GET /v1/info", json!({"capabilities":{}})),
     ]);
     f.connect(origin);
     let response = f.request("automatic", json!({})).unwrap();
@@ -59,6 +60,7 @@ fn automatic_retry_reuses_durable_pending_after_a_lost_acknowledgement() {
     let (origin, handle) = peer(vec![
         ("GET /v1/snapshot", json!(f.empty(server))),
         ("POST /v1/sync", json!(snapshot(server, &pending))),
+        ("GET /v1/info", json!({"capabilities":{}})),
     ]);
     f.connect(origin);
     assert_eq!(f.request("automatic", json!({})).unwrap()["skipped"], false);
@@ -90,7 +92,7 @@ fn daemon_syncs_startup_and_debounced_owner_and_mcp_writes_without_blocking_rpc(
             conflicts: vec![],
         };
         let mut records = BTreeMap::new();
-        for _ in 0..4 {
+        for _ in 0..6 {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut socket = loop {
                 match listener.accept() {
@@ -120,6 +122,11 @@ fn daemon_syncs_startup_and_debounced_owner_and_mcp_writes_without_blocking_rpc(
                 {
                     length = value.trim().parse::<usize>().unwrap();
                 }
+            }
+            if route.starts_with("GET /v1/info ") {
+                let body = r#"{"capabilities":{}}"#;
+                write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+                continue;
             }
             if route.starts_with("POST /v1/sync ") {
                 let mut bytes = vec![0; length];
