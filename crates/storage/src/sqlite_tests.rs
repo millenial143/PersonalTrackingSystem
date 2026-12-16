@@ -48,7 +48,8 @@ fn sqlite_is_authoritative_and_folder_contains_only_marker() {
         .request("projects.get", json!({"project_id":id}))
         .unwrap();
     assert_eq!(view["availability"], "available");
-    assert!(!view["diagnostics"].as_array().unwrap().is_empty());
+    assert!(view["diagnostics"].as_array().unwrap().is_empty());
+    assert_eq!(view["canonical_path"], json!(moved));
     let changed = update(&store, &task, json!({"description":"Folder offline"})).unwrap();
     assert_eq!(changed["task"]["description"], "Folder offline");
     assert_eq!(connect(&store, &moved), id);

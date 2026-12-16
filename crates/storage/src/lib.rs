@@ -4,6 +4,9 @@ mod database;
 #[cfg(test)]
 mod legacy;
 mod queries;
+mod project_locations;
+#[cfg(test)]
+mod project_location_tests;
 #[cfg(test)]
 mod sqlite_tests;
 pub mod sync;
@@ -97,6 +100,9 @@ impl Store {
                 .transaction_with_behavior(behavior)
                 .map_err(sql)?;
             let store = SqlStore { conn: &transaction };
+            if matches!(method, "projects.list" | "projects.get" | "projects.connect") {
+                store.refresh_project_locations()?;
+            }
             let mut receipt_key = None;
             if mutation {
                 if method.starts_with("tasks.") {
@@ -300,6 +306,8 @@ impl SqlStore<'_> {
         let mut diagnostics = vec![];
         if id != self.personal()? && database::directory(Path::new(&path)).is_err() {
             diagnostics.push(Diagnostic { path:path.clone(),code:ErrorCode::ProjectUnavailable,message:"Папка проекта недоступна. Задачи сохранены в базе; подключите новое расположение папки.".into() });
+        } else if id != self.personal()? && !database::project_marker(Path::new(&path)).ok().flatten().is_some_and(|marker| marker.project_id == id) {
+            diagnostics.push(Diagnostic { path:path.clone(),code:ErrorCode::ProjectUnavailable,message:"Маркер папки отсутствует или относится к другому проекту. Подключите актуальную папку; задачи сохранены в базе.".into() });
         }
         let pending = self
             .conn
@@ -324,7 +332,7 @@ impl SqlStore<'_> {
         }
         Ok(ProjectView {
             project_id: id,
-            name: project.name.clone(),
+            name: project_locations::folder_name(&path).unwrap_or_else(|| project.name.clone()),
             project: Some(project),
             canonical_path: path,
             parent_project_id: sync::project_parent(self.conn, id)?,
@@ -499,13 +507,14 @@ impl SqlStore<'_> {
                 )
                 .map_err(sql)?;
         } else {
-            let name = input.name.unwrap_or_else(|| {
+            let name = {
                 root.file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into()
-            });
+            };
             let mut project = legacy.clone().unwrap_or_else(|| Project::new(name));
+            project.name = project_locations::folder_name(path).unwrap_or(project.name);
             project.id = id;
             project.validate()?;
             if legacy.is_some() {
@@ -520,6 +529,7 @@ impl SqlStore<'_> {
             }
             database::ensure_marker(&root, id)?;
         }
+        self.refresh_project_locations()?;
         Ok(json!(self.project(id)?))
     }
     fn task(&self, project: Uuid, id: Uuid) -> Result<TaskView> {
