@@ -34,6 +34,20 @@ fn host_environment(mut vars: BTreeMap<OsString, OsString>) -> BTreeMap<OsString
                 }
             }
         }
+        // Python prefix variables are not search paths: keeping only half of
+        // PYTHONHOME (prefix:exec_prefix) still breaks the host interpreter.
+        for key in [
+            "PYTHONHOME",
+            "PYTHONUSERBASE",
+            "PYTHONEXECUTABLE",
+            "__PYVENV_LAUNCHER__",
+        ] {
+            if vars.get(&OsString::from(key)).is_some_and(|value| {
+                std::env::split_paths(value).any(|path| path.starts_with(appdir))
+            }) {
+                vars.remove(&OsString::from(key));
+            }
+        }
         for key in [
             "GTK_DATA_PREFIX",
             "GSETTINGS_SCHEMA_DIR",
@@ -251,5 +265,85 @@ mod tests {
         );
         assert_eq!(command.get_current_dir(), Some(path));
         std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn host_python_starts_after_bundle_prefixes_are_removed() {
+        let input = [
+            ("APPDIR", "/tmp/.mount_pts"),
+            ("APPIMAGE", "/home/me/PTS.AppImage"),
+            ("PATH", "/tmp/.mount_pts/usr/bin:/usr/bin:/bin"),
+            ("PYTHONHOME", "/tmp/.mount_pts/usr/"),
+            ("PYTHONPATH", "/tmp/.mount_pts/usr/lib/python3.14"),
+            ("PYTHONUSERBASE", "/tmp/.mount_pts/usr/"),
+            ("PYTHONEXECUTABLE", "/tmp/.mount_pts/usr/bin/python3"),
+            ("__PYVENV_LAUNCHER__", "/tmp/.mount_pts/usr/bin/python3"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.into(), value.into()))
+        .collect();
+        let vars = host_environment(input);
+        for key in [
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "PYTHONUSERBASE",
+            "PYTHONEXECUTABLE",
+            "__PYVENV_LAUNCHER__",
+            "APPDIR",
+        ] {
+            assert!(!vars.contains_key(&OsString::from(key)), "{key}");
+        }
+        let mut command = Command::new("/usr/bin/python3");
+        configure(&mut command, &std::env::temp_dir(), &vars);
+        let output = command
+            .args(["-c", "import encodings, sys; assert sys.prefix != '/tmp/.mount_pts/usr/'; print('host-python-ok')"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "host-python-ok"
+        );
+    }
+
+    #[test]
+    fn host_python_configuration_is_preserved_and_mixed_bundle_home_is_removed() {
+        let input: BTreeMap<OsString, OsString> = [
+            ("APPDIR", "/tmp/.mount_pts"),
+            ("PYTHONHOME", "/opt/host-python:/opt/host-python-exec"),
+            ("PYTHONUSERBASE", "/home/me/.local"),
+            ("PYTHONEXECUTABLE", "/opt/venv/bin/python3"),
+            ("__PYVENV_LAUNCHER__", "/opt/venv/bin/python3"),
+            ("VIRTUAL_ENV", "/opt/venv"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.into(), value.into()))
+        .collect();
+        let vars = host_environment(input.clone());
+        for key in [
+            "PYTHONHOME",
+            "PYTHONUSERBASE",
+            "PYTHONEXECUTABLE",
+            "__PYVENV_LAUNCHER__",
+            "VIRTUAL_ENV",
+        ] {
+            assert_eq!(
+                vars.get(&OsString::from(key)),
+                input.get(&OsString::from(key)),
+                "{key}"
+            );
+        }
+        let mut mixed = input;
+        mixed.insert(
+            "PYTHONHOME".into(),
+            "/opt/host-python:/tmp/.mount_pts/usr".into(),
+        );
+        assert!(!host_environment(mixed).contains_key(&OsString::from("PYTHONHOME")));
     }
 }
