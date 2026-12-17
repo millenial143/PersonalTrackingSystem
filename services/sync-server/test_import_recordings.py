@@ -255,6 +255,23 @@ class ImportTests(unittest.TestCase):
         self.assertTrue(staged.stat().st_size>0); self.assertNotEqual(before,staged.read_bytes())
         self.assertFalse(list(self.stage.glob("*.part.mp3")))
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg not installed")
+    def test_real_synthetic_m4a_conversion_preserves_original_and_resume_uuid(self):
+        m4a = self.input / "voice.M4A"
+        subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "0.1", "-codec:a", "aac", str(m4a)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.utime(m4a, (1609497000, 1609497000))
+        before = (m4a.read_bytes(), m4a.stat().st_mtime_ns)
+        self.assertEqual(0, self.run_main("--prepare-only")[0])
+        state = importer.load(self.journal)
+        entry = next(row for row in state["entries"] if row["source"] == str(m4a))
+        target = self.stage / (entry["id"] + ".mp3")
+        expected = (entry["id"], target.read_bytes())
+        self.assertEqual(0, self.run_main("--prepare-only")[0])
+        again = next(row for row in importer.load(self.journal)["entries"] if row["source"] == str(m4a))
+        self.assertEqual(expected, (again["id"], target.read_bytes()))
+        self.assertEqual(before, (m4a.read_bytes(), m4a.stat().st_mtime_ns))
+        self.assertFalse(self.server.requests)
+
     def test_conversion_resource_failure_does_not_publish_partial_mp3(self):
         wav=self.input/"bad.wav"; wav.write_bytes(b"synthetic invalid WAV")
         with patch.object(importer.subprocess,"run",return_value=subprocess.CompletedProcess([],1)):

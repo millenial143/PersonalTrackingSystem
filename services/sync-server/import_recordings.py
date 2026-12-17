@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import legacy WAV/MP3 without modifying originals; standard-library CLI + FFmpeg."""
+"""Import legacy WAV/MP3/M4A without modifying originals; standard-library CLI + FFmpeg."""
 from __future__ import annotations
 
 import argparse
@@ -94,13 +94,13 @@ def sources(paths, stage):
         else:
             raise ClientError("Исходный файл или папка недоступны")
         for item in candidates:
-            if item.suffix.lower() not in {".wav", ".mp3"} or stage.resolve() in item.resolve().parents:
+            if item.suffix.lower() not in {".wav", ".mp3", ".m4a"} or stage.resolve() in item.resolve().parents:
                 continue
             if item.is_symlink() or not item.is_file():
-                raise ClientError("Источник должен быть обычным WAV/MP3 без символической ссылки")
+                raise ClientError("Источник должен быть обычным WAV/MP3/M4A без символической ссылки")
             result.add(str(item.resolve()))
     if not result or len(result) > 10000:
-        raise ClientError("Нужно от 1 до 10000 WAV/MP3 файлов")
+        raise ClientError("Нужно от 1 до 10000 WAV/MP3/M4A файлов")
     return sorted(result)
 
 
@@ -175,7 +175,7 @@ def prepared_file(stage, entry):
 
 
 def encode(source, target, ffmpeg):
-    # Hard output limit prevents a malformed/very long WAV from exhausting disk.
+    # Hard output limit prevents a malformed/very long audio from exhausting disk.
     def output_limit():
         resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_AUDIO + 1, MAX_AUDIO + 1))
     try:
@@ -184,9 +184,9 @@ def encode(source, target, ffmpeg):
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 timeout=600, preexec_fn=output_limit)
     except (OSError, subprocess.SubprocessError):
-        raise ClientError("Не удалось конвертировать WAV: проверьте FFmpeg, свободное место и длительность файла") from None
+        raise ClientError("Не удалось конвертировать WAV/M4A: проверьте FFmpeg, свободное место и длительность файла") from None
     if result.returncode != 0:
-        raise ClientError("FFmpeg не смог подготовить WAV в пределах ресурсов; исходник сохранён")
+        raise ClientError("FFmpeg не смог подготовить WAV/M4A в пределах ресурсов; исходник сохранён")
 
 
 def prepare(args, state, stage):
@@ -306,7 +306,7 @@ def send(args, state, stage, client):
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
-    result.add_argument("sources", nargs="+", type=Path, help="WAV/MP3 или папки (включая вложенные)")
+    result.add_argument("sources", nargs="+", type=Path, help="WAV/MP3/M4A или папки (включая вложенные)")
     result.add_argument("--server", required=True)
     result.add_argument("--journal", required=True, type=Path, help="Постоянный журнал; повторяйте с прежним путём")
     result.add_argument("--diary-type", required=True, help="Явно выбранный стабильный ID типа")
@@ -315,7 +315,7 @@ def parser():
     result.add_argument("--dry-run", action="store_true", help="Предпросмотр без записи файлов и сети; новые UUID предварительные")
     result.add_argument("--prepare-only", action="store_true", help="Подготовить копии и журнал без сети")
     result.add_argument("--retry-failed", action="store_true", help="Повторить обработку принятых failed с durable request_id")
-    result.add_argument("--ffmpeg", default="ffmpeg", help="Путь к FFmpeg для WAV")
+    result.add_argument("--ffmpeg", default="ffmpeg", help="Путь к FFmpeg для WAV/M4A")
     result.add_argument("--ca", type=Path)
     result.add_argument("--key-file", type=Path)
     result.add_argument("--allow-http", action="store_true", help="Только изолированный loopback")
