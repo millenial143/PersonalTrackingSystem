@@ -2,6 +2,7 @@
 import asyncio
 import json
 import time
+from uuid import UUID, uuid4
 import httpx
 from contracts import BODY_LIMIT, ServiceError, GenerateOutput, resolved_options
 from context_guard import check_context
@@ -161,6 +162,59 @@ class OllamaRunner:
             await self._json("POST", "/api/generate", json={"model": name, "keep_alive": 0, "stream": False})
         while await self.running():
             await asyncio.sleep(.2)
+
+    async def restart_runtime(self, request_id=None):
+        """The supervisor proves the previous owned process group is gone.
+
+        A mere empty /api/ps cannot prove that a pending load has stopped. Only
+        this authenticated control operation can authorize automatic recovery.
+        """
+        if not self.settings.control_url or not self.settings.control_key:
+            raise ServiceError("GPU_RECOVERY_UNAVAILABLE")
+        request_id = str(UUID(request_id)) if request_id else str(uuid4())
+        began, status, outcome = time.monotonic(), None, "error"
+        log("ollama_restart_request_started", recovery_request_id=request_id)
+        def object_pairs(items):
+            result = {}
+            for key, value in items:
+                if key in result:
+                    raise ValueError("duplicate key")
+                result[key] = value
+            return result
+        try:
+            async with httpx.AsyncClient(base_url=self.settings.control_url.rstrip("/") + "/",
+                    timeout=httpx.Timeout(self.settings.recovery_timeout, connect=10), trust_env=False,
+                    follow_redirects=False, transport=self.transport) as client:
+                async with client.stream("POST", "restart", json={"request_id": request_id},
+                        headers={"Authorization": "Bearer " + self.settings.control_key}) as response:
+                    status = response.status_code
+                    if status != 200 or response.headers.get("content-length", "").isdigit() and int(response.headers["content-length"]) > 65536:
+                        raise ServiceError("OLLAMA_RESTART_FAILED")
+                    body = bytearray()
+                    async for part in response.aiter_bytes():
+                        body.extend(part)
+                        if len(body) > 65536:
+                            raise ServiceError("OLLAMA_RESTART_FAILED")
+                    proof = json.loads(body, object_pairs_hook=object_pairs)
+                    if (not isinstance(proof, dict) or set(proof) != {"request_id", "stopped", "ready", "epoch"}
+                            or proof["request_id"] != request_id or proof["stopped"] is not True
+                            or proof["ready"] is not True or not isinstance(proof["epoch"], str)):
+                        raise ServiceError("OLLAMA_RESTART_FAILED")
+                    UUID(proof["epoch"])
+                    outcome = "success"
+                    return proof
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except ServiceError:
+            raise
+        except httpx.TimeoutException:
+            raise ServiceError("OLLAMA_RESTART_TIMEOUT") from None
+        except (httpx.HTTPError, ValueError, UnicodeError, RecursionError):
+            raise ServiceError("OLLAMA_RESTART_FAILED") from None
+        finally:
+            log("ollama_restart_request_finished", recovery_request_id=request_id,
+                status=status, outcome=outcome, duration_ms=int((time.monotonic()-began)*1000))
 
     async def close(self):
         await self.http.aclose()

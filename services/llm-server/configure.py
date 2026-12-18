@@ -237,9 +237,121 @@ def existing_project(directory: Path) -> str | None:
     return next(iter(names), None)
 
 
-def generate(args):
+def supervised_ollama(service: dict, control_key: str) -> dict:
+    """Change only the owned Ollama launcher, retaining GPU/model mounts."""
+    service = dict(service)
+    environment = service.get("environment", {})
+    if not isinstance(environment, dict):
+        raise ValueError("Для обновления нужен environment Ollama в JSON-формате объекта")
+    service.pop("image", None)
+    service["build"] = {"context": ".", "dockerfile": "Dockerfile.ollama"}
+    # Compose interpolates environment values before handing them to the
+    # container. runtime.env uses raw format; the direct value needs escaping.
+    service["environment"] = dict(environment, PTS_OLLAMA_CONTROL_KEY=control_key.replace("$", "$$"))
+    return service
+
+
+def upgrade_recovery(args):
+    """Narrow migration of generated deployments, without resetting inputs."""
     directory = args.output.resolve()
-    if not all((directory / f).is_file() for f in ("Dockerfile", "app.py", "requirements.lock")):
+    for name in ("compose.yaml", "runtime.env", "Dockerfile.ollama", "ollama_supervisor.py"):
+        path = directory / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Для обновления нужен обычный файл {name}")
+    try:
+        compose = json.loads((directory / "compose.yaml").read_text())
+    except (ValueError, UnicodeError):
+        raise ValueError("Обновление поддерживает сгенерированный compose.yaml в JSON-формате") from None
+    if not isinstance(compose, dict) or not isinstance(compose.get("services"), dict):
+        raise ValueError("Некорректная структура Compose")
+    if not existing_project(directory):
+        raise ValueError("Не найдено стабильное имя Compose-проекта")
+    api, ollama = (compose["services"].get(name) for name in ("api", "ollama"))
+    if not isinstance(api, dict) or not isinstance(ollama, dict):
+        raise ValueError("Для обновления нужны сервисы api и ollama")
+    if any(service.get("network_mode") for service in (api, ollama)):
+        raise ValueError("Внутреннее управление требует обычной сети Compose без network_mode")
+    if ollama.get("ports"):
+        raise ValueError("Уберите опубликованные порты Ollama перед включением внутреннего управления")
+    if ollama.get("entrypoint") is not None or ollama.get("command") is not None:
+        raise ValueError("Нестандартные entrypoint/command Ollama требуют отдельной проверки")
+    image = ollama.get("image")
+    build = ollama.get("build")
+    if not ((image == "ollama/ollama:0.13.5" and build is None)
+            or (image is None and build == {"context": ".", "dockerfile": "Dockerfile.ollama"})):
+        raise ValueError("Обновляется только собственный Ollama 0.13.5 или уже настроенный supervisor")
+    api_files = api.get("env_file", [])
+    if (not isinstance(api_files, list) or len(api_files) != 1
+            or not isinstance(api_files[0], dict) or api_files[0].get("path") != "runtime.env"
+            or api_files[0].get("format") != "raw"):
+        raise ValueError("API должен использовать единственный локальный runtime.env с format: raw")
+    api_environment = api.get("environment", {})
+    if (not isinstance(api_environment, dict)
+            or any(key in api_environment for key in ("OLLAMA_HOST", "PTS_OLLAMA_CONTROL_URL", "PTS_OLLAMA_CONTROL_KEY", "PTS_LLM_RECOVERY_SECONDS"))):
+        raise ValueError("Параметры управления API не должны переопределяться вне runtime.env")
+    if not isinstance(ollama.get("environment"), dict) or ollama["environment"].get("OLLAMA_HOST") not in ("0.0.0.0:11434", "http://0.0.0.0:11434"):
+        raise ValueError("Ollama должен слушать внутренний порт 11434")
+    raw = (directory / "runtime.env").read_bytes()
+    try:
+        original = raw.decode("utf-8")
+    except UnicodeError:
+        raise ValueError("runtime.env должен быть UTF-8") from None
+    previous = {}
+    for line in original.splitlines():
+        if line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key in previous:
+            raise ValueError("runtime.env содержит повторяющиеся переменные")
+        previous[key] = value
+    if previous.get("OLLAMA_HOST") != "http://ollama:11434":
+        raise ValueError("Автовосстановление требует собственного Ollama по http://ollama:11434")
+    token(previous.get("PTS_LLM_KEY", ""))
+    old_control = previous.get("PTS_OLLAMA_CONTROL_URL", "")
+    if old_control not in ("", "http://ollama:11435"):
+        raise ValueError("Настроен другой адрес управления Ollama; автоматическая замена запрещена")
+    control_key = token(previous.get("PTS_OLLAMA_CONTROL_KEY") or secrets.token_urlsafe(32))
+    if control_key == previous["PTS_LLM_KEY"]:
+        raise ValueError("Ключ управления Ollama должен отличаться от ключа API")
+    values = {"PTS_OLLAMA_CONTROL_URL": "http://ollama:11435",
+              "PTS_OLLAMA_CONTROL_KEY": control_key,
+              "PTS_LLM_RECOVERY_SECONDS": previous.get("PTS_LLM_RECOVERY_SECONDS", "75")}
+    try:
+        if not 1 <= float(values["PTS_LLM_RECOVERY_SECONDS"]) <= 3600:
+            raise ValueError()
+    except ValueError:
+        raise ValueError("Некорректный таймаут восстановления") from None
+    updated = []
+    for line in original.splitlines(keepends=True):
+        key = line.split("=", 1)[0] if "=" in line else ""
+        if key in values:
+            ending = "\r\n" if line.endswith("\r\n") else "\n"
+            updated.append(f"{key}={values.pop(key)}{ending}")
+        else:
+            updated.append(line)
+    content = "".join(updated)
+    if values and content and not content.endswith("\n"):
+        content += "\n"
+    content += "".join(f"{key}={value}\n" for key, value in values.items())
+    compose["services"]["ollama"] = supervised_ollama(ollama, control_key)
+    print("Будут обновлены только запуск Ollama и настройки автоматического восстановления.")
+    print("Ключ API, модель, лимиты, порты, сертификаты, имя проекта и тома сохраняются.")
+    if input("Для перезаписи compose.yaml и runtime.env введите y: ").strip().lower() != "y":
+        print("Отменено")
+        return
+    publish_configuration(directory, {
+        "compose.yaml": (json.dumps(compose, indent=2) + "\n").encode(),
+        "runtime.env": content.encode(),
+    }, {"compose.yaml", "runtime.env"})
+    print("Автовосстановление настроено. compose.yaml и runtime.env содержат секреты; не публикуйте их.")
+    print("Применение: docker compose up -d --build api ollama")
+
+
+def generate(args):
+    if getattr(args, "upgrade_recovery", False):
+        return upgrade_recovery(args)
+    directory = args.output.resolve()
+    if not all((directory / f).is_file() for f in ("Dockerfile", "Dockerfile.ollama", "ollama_supervisor.py", "app.py", "requirements.lock")):
         raise ValueError("Укажите самостоятельную папку llm-server")
     names = ("compose.yaml", "runtime.env", ".env", "Caddyfile")
     existing = {n for n in names if (directory / n).exists()}
@@ -310,7 +422,12 @@ def generate(args):
     if not 128 <= args.context <= 16384 or not 1 <= args.output_tokens < args.context or args.timeout <= 0:
         raise ValueError("Некорректный контекст/резерв ответа/deadline")
     mounts = []
+    control_key = token(previous.get("PTS_OLLAMA_CONTROL_KEY") or secrets.token_urlsafe(32))
+    if control_key == key:
+        raise ValueError("Ключ управления Ollama должен отличаться от ключа API")
     env = {"PTS_LLM_KEY": key, "PTS_LLM_MODEL": args.model, "OLLAMA_HOST": "http://ollama:11434",
+           "PTS_OLLAMA_CONTROL_URL": "http://ollama:11435", "PTS_OLLAMA_CONTROL_KEY": control_key,
+           "PTS_LLM_RECOVERY_SECONDS": 75,
            "PTS_GPU_MODE": args.gpu_mode, "PTS_GPU_STATE_DIR": "/gpu-state", "PTS_GPU_ID": args.gpu_device,
            "PTS_LLM_CONTEXT": args.context, "PTS_LLM_OUTPUT_TOKENS": args.output_tokens,
            "PTS_LLM_TIMEOUT_SECONDS": args.timeout, "PTS_LLM_CLEANUP_SECONDS": 30,
@@ -340,6 +457,7 @@ def generate(args):
                               "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_NO_CLOUD": "1"},
               "restart": "unless-stopped", "deploy": {"resources": {"reservations": {"devices": [
                   {"driver": "nvidia", "device_ids": [args.gpu_device], "capabilities": ["gpu"]}]}}}}
+    ollama = supervised_ollama(ollama, control_key)
     bind = f"[{args.bind}]" if ":" in args.bind else args.bind
     caddy = {"image": "caddy:2.10.2-alpine", "ports": [f"{bind}:{args.https_port}:443"],
              "volumes": ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data", "caddy-config:/config"],
@@ -356,7 +474,7 @@ def generate(args):
                           ".env": f"COMPOSE_PROJECT_NAME={args.project}\n".encode(),
                           "runtime.env": "".join(f"{k}={v}\n" for k,v in env.items()).encode(),
                           "Caddyfile": caddyfile.encode()}, existing)
-    print("Конфигурация создана; секрет находится в runtime.env. Не публикуйте его.")
+    print("Конфигурация создана; runtime.env и compose.yaml содержат секреты. Не публикуйте их.")
     print("Запуск: docker compose up -d --build")
     if args.models_directory:
         print("Используется существующая папка моделей read-only; скачивания и копирования нет.")
@@ -371,6 +489,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT)
     parser.add_argument("--non-interactive", action="store_true")
+    parser.add_argument("--upgrade-recovery", action="store_true", help="Обновить только запуск Ollama и автоматическое восстановление, сохранив текущие настройки")
     parser.add_argument("--init-gpu-state", action="store_true", help="Явная первая инициализация GPU до запуска обработчиков; не сбрасывает существующее состояние")
     parser.add_argument("--models-directory", default=None, help="Существующий Ollama models с blobs/manifests; пусто — Docker volume")
     for name, default in (("address", "localhost"), ("bind", "0.0.0.0"), ("tls", "internal"),

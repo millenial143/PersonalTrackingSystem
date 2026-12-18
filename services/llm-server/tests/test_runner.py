@@ -74,3 +74,95 @@ def test_malformed_stream_not_published(line):
         assert error.value.code == "INVALID_MODEL_OUTPUT"
         await runner.close()
     asyncio.run(run())
+
+
+def test_control_restart_requires_authenticated_matching_stop_proof(capsys):
+    async def run():
+        sent = []
+        request_id = str(uuid4()); epoch = str(uuid4())
+        def handler(request):
+            sent.append(request)
+            assert request.url == 'http://ollama:11435/restart'
+            assert request.headers['authorization'] == 'Bearer control-secret'
+            assert json.loads(request.content) == {'request_id':request_id}
+            assert request.extensions['timeout']['connect'] == 10
+            return httpx.Response(200,json={'request_id':request_id,'stopped':True,'ready':True,'epoch':epoch})
+        settings = Settings(key='k', control_url='http://ollama:11435',control_key='control-secret')
+        runner = OllamaRunner(settings,httpx.MockTransport(handler))
+        proof = await runner.restart_runtime(request_id)
+        assert proof['epoch'] == epoch and len(sent)==1
+        await runner.close()
+    asyncio.run(run())
+    logs = capsys.readouterr().err
+    assert 'control-secret' not in logs and 'ollama_restart_request_finished' in logs
+
+
+@pytest.mark.parametrize('bad', [None, [], {}, {'request_id':'wrong','stopped':True,'ready':True,'epoch':str(uuid4())},
+    {'stopped':1,'ready':True,'epoch':str(uuid4())}, {'stopped':True,'ready':False,'epoch':str(uuid4())},
+    {'stopped':True,'ready':True,'epoch':'bad'}, {'stopped':True,'ready':True,'epoch':str(uuid4()),'extra':True}])
+def test_control_restart_rejects_missing_or_invalid_proof(bad):
+    async def run():
+        def handler(request):
+            data = dict(bad) if isinstance(bad,dict) else bad
+            if isinstance(data,dict): data.setdefault('request_id',json.loads(request.content)['request_id'])
+            return httpx.Response(200,json=data)
+        runner = OllamaRunner(Settings(key='k',control_url='http://ollama:11435',control_key='secret'),httpx.MockTransport(handler))
+        with pytest.raises(ServiceError) as error: await runner.restart_runtime()
+        assert error.value.code == 'OLLAMA_RESTART_FAILED'
+        await runner.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('status,body', [(503,b'{}'),(307,b'{}'),(200,b'bad'),(200,b'x'*65537),
+    (200,b'{"request_id":"x","request_id":"y","stopped":true,"ready":true,"epoch":"bad"}')])
+def test_control_restart_rejects_transport_status_and_untrusted_body(status,body):
+    async def run():
+        runner = OllamaRunner(Settings(key='k',control_url='http://ollama:11435',control_key='secret'),
+            httpx.MockTransport(lambda request:httpx.Response(status,content=body)))
+        with pytest.raises(ServiceError) as error: await runner.restart_runtime()
+        assert error.value.code == 'OLLAMA_RESTART_FAILED'
+        await runner.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('changes', [dict(control_key='x'),dict(control_url='http://ollama:11435'),
+    dict(control_url='http://public.example:11435',control_key='x'),
+    dict(control_url='http://ollama:11434',control_key='x'),
+    dict(control_url='http://ollama:bad',control_key='x'),
+    dict(control_url='http://user:password@ollama:11435',control_key='x'),
+    dict(control_url='http://ollama:11435/restart',control_key='x'),
+    dict(control_url='http://ollama:11435?x=y',control_key='x'),
+    dict(control_url='http://ollama:11435',control_key='x y'),dict(recovery_timeout=float('nan'))])
+def test_control_settings_reject_partial_or_unsafe_endpoint(changes):
+    with pytest.raises(ValueError): Settings(key='k',**changes)
+
+
+def test_control_cancellation_closes_response_stream():
+    async def run():
+        entered,closed = asyncio.Event(),asyncio.Event()
+        class Endless(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                entered.set()
+                await asyncio.Event().wait()
+                yield b'no response'
+            async def aclose(self): closed.set()
+        runner = OllamaRunner(Settings(key='k',control_url='http://ollama:11435',control_key='secret'),
+            httpx.MockTransport(lambda request:httpx.Response(200,stream=Endless())))
+        task = asyncio.create_task(runner.restart_runtime())
+        await asyncio.wait_for(entered.wait(),1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError): await task
+        assert closed.is_set()
+        await runner.close()
+    asyncio.run(run())
+
+
+def test_control_transport_timeout_has_safe_specific_code():
+    async def run():
+        def handler(request): raise httpx.ReadTimeout('private transport details')
+        runner = OllamaRunner(Settings(key='k',control_url='http://ollama:11435',control_key='secret'),httpx.MockTransport(handler))
+        with pytest.raises(ServiceError) as error: await runner.restart_runtime()
+        assert error.value.code == 'OLLAMA_RESTART_TIMEOUT'
+        assert 'private' not in str(error.value)
+        await runner.close()
+    asyncio.run(run())

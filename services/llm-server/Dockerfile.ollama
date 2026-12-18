@@ -1,0 +1,7 @@
+FROM ollama/ollama:0.13.5
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY ollama_supervisor.py /opt/pts/ollama_supervisor.py
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENTRYPOINT ["python3", "/opt/pts/ollama_supervisor.py"]
+CMD []

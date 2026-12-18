@@ -1,5 +1,6 @@
 *
 !Dockerfile
+!Dockerfile.ollama
 !requirements.lock
 !*.py
 test*.py
