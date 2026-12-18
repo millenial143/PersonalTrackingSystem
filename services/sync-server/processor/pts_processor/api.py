@@ -8,8 +8,8 @@ from fastapi import FastAPI, Request, Depends
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBearer
-from .chain import TaskChain
-from .contracts import BODY_LIMIT, ProcessInput, ProcessOutput, ServiceError
+from .chain import TaskChain, strict_json
+from .contracts import BODY_LIMIT, ProcessInput, ProcessOutput, DiaryOutput, ServiceError
 from .events import context, log
 from .settings import Settings
 
@@ -72,6 +72,10 @@ class Boundary:
                     body.extend(part)
                     if not message.get("more_body", False):
                         break
+                try:
+                    strict_json(bytes(body))
+                except (ValueError, UnicodeError, RecursionError):
+                    return await failure(ServiceError("INVALID_REQUEST", 422, False), request_id)(scope, receive, send_logged)
                 replayed = False
                 async def replay():
                     nonlocal replayed
@@ -113,15 +117,14 @@ def create_app(settings=None, chain=None):
 
     @api.get("/health")
     async def health():
-        return {"status": "ok"}
+        return {"status": "ok", "capabilities": {"diary": True}}
 
-    @api.post("/v2/process", response_model=ProcessOutput, dependencies=[Depends(documented_bearer)])
+    @api.post("/v2/process", response_model=ProcessOutput | DiaryOutput, dependencies=[Depends(documented_bearer)])
     async def process(payload: ProcessInput, request: Request):
         request.state.request_id = payload.request_id
         token = context.set({"request_id": payload.request_id, "recording_id": payload.recording_id})
         began, outcome = time.monotonic(), "error"
-        log("chain_started", mode=payload.mode if payload.mode in ("task", "diary") else "unsupported",
-            prompt_version=chain.prompt_version)
+        log("chain_started", mode=payload.mode if payload.mode in ("task", "diary") else "unsupported")
         task = asyncio.create_task(chain.process(payload))
         async def disconnected():
             while True:

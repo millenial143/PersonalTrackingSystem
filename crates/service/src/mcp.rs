@@ -24,6 +24,9 @@ const INACTIVE_TASK_NOTICE: &str = "Совместимость: старый к�
 
 const IDEA_TASK_NOTICE: &str = "task.extensions[\"pts.idea\"]=true означает «Идея». Категории активная, неактивная и идея взаимоисключающие: pts.idea=true нельзя сочетать с эффективным inactive=true (с учётом ltt.inactive). Для активации установите оба признака false, сохранив остальные extensions; при смене категории согласуйте существующий ltt.inactive. Идеи не берите в работу, не переводите в doing, не выполняйте и не активируйте без явного поручения пользователя.";
 
+const AGENT_TASK_NOTICE: &str = "task.extensions[\"pts.from_agent\"]=true означает «Задача от агента». При создании через pts_create_task пометка устанавливается автоматически; редактирование пользовательской задачи её не устанавливает. Пользователь может изменить её в карточке. Это независимый boolean, не категория задачи.";
+const PLANNED_DATES_NOTICE: &str = "Несколько плановых дат задаются через extensions[\"pts.planned_dates\"]: отсортированный уникальный массив YYYY-MM-DD. При создании и изменении расширение задаёт planned_on первой датой массива; пустой массив очищает план. Явное изменение только planned_on старым клиентом заменяет набор одной датой или очищает его при null; посторонние правки сохраняют набор. При изменении extensions передавайте актуальную карту целиком с сохранением остальных ключей и expected_etag.";
+
 fn tool<T: JsonSchema>(
     name: &'static str,
     description: &str,
@@ -46,9 +49,19 @@ fn tool<T: JsonSchema>(
     } else {
         IDEA_TASK_NOTICE
     };
+    let planning_notice = if task_notice.is_empty() {
+        ""
+    } else {
+        PLANNED_DATES_NOTICE
+    };
+    let agent_notice = if task_notice.is_empty() {
+        ""
+    } else {
+        AGENT_TASK_NOTICE
+    };
     Tool::new(
         name,
-        format!("{description} {task_notice} {inactive_notice} {idea_notice} {DATA_NOTICE}"),
+        format!("{description} {task_notice} {inactive_notice} {idea_notice} {agent_notice} {planning_notice} {DATA_NOTICE}"),
         schema.as_object().expect("object schema").clone(),
     )
     .with_annotations(
@@ -159,12 +172,25 @@ struct Bridge {
     data_dir: PathBuf,
     profile_id: String,
 }
+fn agent_parameters(method: &str, mut params: Value) -> Value {
+    if method == "tasks.create"
+        && let Some(object) = params.as_object_mut()
+    {
+        let extensions = object.entry("extensions").or_insert_with(|| json!({}));
+        // Invalid extension containers still go through normal domain validation.
+        if let Some(extensions) = extensions.as_object_mut() {
+            extensions.insert("pts.from_agent".into(), json!(true));
+        }
+    }
+    params
+}
 impl Bridge {
     async fn request(
         &self,
         method: &'static str,
         params: Value,
     ) -> Result<Value, pts_domain::ApiError> {
+        let params = agent_parameters(method, params);
         let data_dir = self.data_dir.clone();
         let profile_id = self.profile_id.clone();
         tokio::task::spawn_blocking(move || {
@@ -270,6 +296,24 @@ pub fn run(executable: &Path, data_dir: &Path, profile_id: &str) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn origin_is_added_only_to_mcp_creation_and_preserves_extension_data() {
+        let input = json!({"extensions":{"pts.planned_dates":["2026-12-01","2026-12-03"],"custom":42,"pts.from_agent":false}});
+        let marked = agent_parameters(method("ltt_create_task").unwrap(), input.clone());
+        assert_eq!(marked["extensions"]["pts.from_agent"], true);
+        assert_eq!(marked["extensions"]["custom"], 42);
+        assert_eq!(
+            marked["extensions"]["pts.planned_dates"],
+            input["extensions"]["pts.planned_dates"]
+        );
+        assert_eq!(agent_parameters("tasks.create", input.clone()), marked);
+        assert_eq!(agent_parameters("tasks.create", marked.clone()), marked);
+        assert_eq!(agent_parameters("tasks.update", input.clone()), input);
+        assert_eq!(
+            agent_parameters("tasks.create", json!({"extensions":[]}))["extensions"],
+            json!([])
+        );
+    }
     #[test]
     fn legacy_tools_resolve_to_the_same_restricted_methods() {
         let bridge = Bridge {

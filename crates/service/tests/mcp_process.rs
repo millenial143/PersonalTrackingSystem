@@ -955,3 +955,42 @@ async fn sdk_outcome_required_completion_reopen_copy_and_restart() {
     assert_eq!(restored["task"], opened["task"]);
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sdk_agent_origin_marks_creation_replay_and_leaves_user_updates_unmarked() {
+    let f = Fixture::new();
+    let profile = f.profile(vec![f.project.clone()], true, false);
+    let owner = f.owner(
+        "tasks.create",
+        json!({"request_id":Uuid::new_v4(),"project_id":f.project,"title":"Создана пользователем"}),
+    );
+    assert!(owner["task"]["extensions"].get("pts.from_agent").is_none());
+    let (client, _) = f.client(&profile, ProtocolVersion::V_2026_07_28).await;
+    let input = json!({"request_id":Uuid::new_v4(),"project_id":f.project,"title":"Создана агентом","extensions":{"custom":42,"pts.planned_dates":["2026-12-01","2026-12-03"]}});
+    let created = success(call(&client, "ltt_create_task", input.clone()).await);
+    assert_eq!(created["task"]["extensions"]["pts.from_agent"], true);
+    assert_eq!(created["task"]["extensions"]["custom"], 42);
+    assert_eq!(
+        success(call(&client, "pts_create_task", input).await),
+        created
+    );
+    let mut update = mutation(&owner);
+    update["patch"] = json!({"description":"Правка агентом"});
+    let changed = success(call(&client, "pts_update_task", update).await);
+    assert!(
+        changed["task"]["extensions"]
+            .get("pts.from_agent")
+            .is_none()
+    );
+    let mut clear = mutation(&created);
+    let mut flags = created["task"]["extensions"].clone();
+    flags["pts.from_agent"] = json!(false);
+    clear["patch"] = json!({"extensions":flags});
+    let cleared = success(call(&client, "pts_update_task", clear).await);
+    assert_eq!(cleared["task"]["extensions"]["pts.from_agent"], false);
+    assert_eq!(
+        cleared["task"]["extensions"]["pts.planned_dates"],
+        created["task"]["extensions"]["pts.planned_dates"]
+    );
+    client.cancel().await.unwrap();
+}

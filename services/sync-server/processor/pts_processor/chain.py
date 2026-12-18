@@ -3,13 +3,15 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+import re
 import time
+from uuid import uuid4
 import httpx
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 from langsmith import tracing_context
 from pydantic import ValidationError
-from .contracts import BODY_LIMIT, TEXT_LIMIT, GatewayOutput, TaskResult, ProcessOutput, ServiceError
+from .contracts import BODY_LIMIT, TEXT_LIMIT, GatewayOutput, TaskResult, ProcessOutput, ServiceError, CorrectedText, DiaryMetadata, DiaryOutput
 from .events import log
 
 # Safe, stable error codes only: never forward gateway exception/message content.
@@ -44,9 +46,6 @@ class TaskChain:
             raise ValueError("Invalid processor task prompt")
         self.prompt = prompt
         self.prompt_version = "sha256:" + hashlib.sha256(prompt.encode()).hexdigest()
-        # The static prompt is a value, not a template; user braces remain data.
-        template = ChatPromptTemplate.from_messages([("system", "{instructions}"), ("human", "{transcript}")]).partial(instructions=prompt)
-        self.chain = template | RunnableLambda(self._generate) | RunnableLambda(self._parse)
 
     async def _generate(self, prompt, config):
         request_id = config["configurable"]["request_id"]
@@ -54,10 +53,13 @@ class TaskChain:
                      "content": message.content} for message in prompt.to_messages()]
         if sum(len(message["content"].encode()) for message in messages) > TEXT_LIMIT:
             raise ServiceError("TEXT_TOO_LARGE", 413, False)
-        payload = {"request_id": request_id, "messages": messages,
-                   "response_format": TaskResult.model_json_schema(), "options": {"temperature": 0.0}}
+        payload = {"request_id": request_id, "messages": messages, "options": {"temperature": 0.0}}
+        schema = config["configurable"].get("schema", TaskResult.model_json_schema())
+        if schema is not None:
+            payload["response_format"] = schema
         began, status, outcome = time.monotonic(), None, "error"
-        log("gateway_request_started", method="POST", route="/v1/generate")
+        stage = config["configurable"].get("stage", "task")
+        log("gateway_request_started", stage=stage, method="POST", route="/v1/generate")
         # A per-invocation client owns the actual connection. Cancellation closes
         # both response stream and pool before returning control to the caller.
         client = httpx.AsyncClient(base_url=self.settings.gateway_url.rstrip("/") + "/", verify=self.verify,
@@ -111,25 +113,118 @@ class TaskChain:
             raise ServiceError("LLM_GATEWAY_UNAVAILABLE") from None
         finally:
             await client.aclose()
-            log("gateway_transport_closed")
-            log("gateway_request_finished", method="POST", route="/v1/generate", status=status,
+            log("gateway_transport_closed", stage=stage)
+            log("gateway_request_finished", stage=stage, method="POST", route="/v1/generate", status=status,
                 outcome=outcome, duration_ms=int((time.monotonic() - began) * 1000))
 
-    async def _parse(self, result):
+    async def _stage(self, instructions, text, schema, payload, stage):
+        template = ChatPromptTemplate.from_messages([("system", "{instructions}"), ("human", "{transcript}")])
+        pipeline = template | RunnableLambda(self._generate)
+        result = await pipeline.ainvoke({"instructions": instructions, "transcript": text}, config={"configurable": {
+            "request_id": payload.request_id, "recording_id": payload.recording_id,
+            "schema": schema.model_json_schema(), "stage": stage}, "callbacks": []})
         if result.done_reason != "stop":
             raise ServiceError("INVALID_MODEL_OUTPUT", 502)
         try:
-            parsed = TaskResult.model_validate(strict_json(result.content))
+            parsed = schema.model_validate(strict_json(result.content))
         except (ValidationError, ValueError, UnicodeError):
             raise ServiceError("INVALID_MODEL_OUTPUT", 502) from None
-        return ProcessOutput(**parsed.model_dump(), model=result.model, prompt_version=self.prompt_version)
+        return parsed, result.model
+
+    async def _diary_stage(self, instructions, payload, stage, parse):
+        # Actuarius uses a user prompt without a system message or JSON schema.
+        # Completed earlier stages remain in this request while only malformed
+        # output is retried. Transport/configuration errors belong to sync's queue.
+        template = ChatPromptTemplate.from_messages([("human", "{instructions}")])
+        pipeline = template | RunnableLambda(self._generate)
+        for attempt in range(1, 4):
+            log("diary_stage_started", stage=stage, attempt=attempt, max_attempts=3)
+            try:
+                result = await pipeline.ainvoke({"instructions": instructions}, config={"configurable": {
+                    "request_id": str(uuid4()), "recording_id": payload.recording_id,
+                    "schema": None, "stage": stage}, "callbacks": []})
+                if result.done_reason != "stop":
+                    raise ValueError("unfinished output")
+                parsed = parse(result.content)
+            except (ValidationError, ValueError, UnicodeError):
+                log("diary_stage_output_rejected", stage=stage, attempt=attempt,
+                    error_code="INVALID_MODEL_OUTPUT", retry_scheduled=attempt < 3)
+                if attempt == 3:
+                    log("diary_stage_exhausted", stage=stage, attempts=3,
+                        error_code="INVALID_MODEL_OUTPUT", queue_retry_required=True)
+                    raise ServiceError("INVALID_MODEL_OUTPUT", 502) from None
+            except ServiceError as error:
+                # Gateway can reject truncated/model output before business parsing.
+                if error.code != "INVALID_MODEL_OUTPUT":
+                    raise
+                log("diary_stage_output_rejected", stage=stage, attempt=attempt,
+                    error_code=error.code, retry_scheduled=attempt < 3)
+                if attempt == 3:
+                    log("diary_stage_exhausted", stage=stage, attempts=3,
+                        error_code=error.code, queue_retry_required=True)
+                    raise
+            else:
+                log("diary_stage_finished", stage=stage, attempt=attempt, outcome="success")
+                return parsed, result.model
 
     async def process(self, payload):
-        if payload.mode != "task":
+        if payload.mode not in ("task", "diary"):
             raise ServiceError("MODE_NOT_SUPPORTED", 422, False)
         if len(payload.text.encode()) > TEXT_LIMIT:
             raise ServiceError("TEXT_TOO_LARGE", 413, False)
-        # Explicit tracing disable also wins over operator telemetry env settings.
         with tracing_context(enabled=False):
-            return await self.chain.ainvoke({"transcript": payload.text},
-                       config={"configurable": {"request_id": payload.request_id, "recording_id": payload.recording_id}, "callbacks": []})
+            if payload.mode == "task":
+                prompt = payload.prompts["task"] if payload.prompts else self.prompt
+                parsed, model = await self._stage(prompt, payload.text, TaskResult, payload, "task")
+                version = "sha256:" + hashlib.sha256(prompt.encode()).hexdigest()
+                return ProcessOutput(**parsed.model_dump(), model=model, prompt_version=version)
+            # Snapshot all prompts before any call. The selected type is user data,
+            # never an LLM classification result. Defaults support older callers.
+            prompts = dict(payload.prompts) if payload.prompts else {
+                stage: (Path(__file__).parent.parent / "prompts" / (stage + ".txt")).read_text()
+                for stage in ("correct", "themes", "title")}
+            if any(not prompt.strip() or "{text}" not in prompt or len(prompt.encode()) >= TEXT_LIMIT for prompt in prompts.values()):
+                raise ServiceError("INVALID_REQUEST", 422, False)
+            version = "sha256:" + hashlib.sha256(json.dumps(prompts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            corrected, correction_model = await self._diary_stage(
+                render_diary_prompt(prompts["correct"], payload.text), payload, "diary_correct", parse_correction)
+            known_themes = list(payload.known_themes or [])
+            themes_prompt = render_diary_prompt(prompts["themes"], corrected, known_themes)
+            # Suggestions are auxiliary. Never shorten the source or correction.
+            while known_themes and len(themes_prompt.encode()) > TEXT_LIMIT:
+                known_themes.pop()
+                themes_prompt = render_diary_prompt(prompts["themes"], corrected, known_themes)
+            themes, themes_model = await self._diary_stage(themes_prompt, payload, "diary_themes", parse_themes)
+            # Old Actuarius adds the selected type before asking for a title.
+            title_prompt = render_diary_prompt(prompts["title"], f"#### Type: #{payload.diary_type}\n\n" + corrected)
+            title, model = await self._diary_stage(title_prompt, payload, "diary_title", parse_title)
+            if model != correction_model or themes_model != correction_model:
+                raise ServiceError("INVALID_GATEWAY_RESPONSE", 502)
+            return DiaryOutput(title=title, themes=themes, text=corrected, model=model, prompt_version=version)
+
+
+def render_diary_prompt(template, text, themes=()):
+    # Replace placeholders only in the template, never in user-provided text.
+    # The original Actuarius theme separator is intentionally preserved.
+    values = {"text": text, "themes": "".join(theme + ", /n" for theme in themes)}
+    return re.sub(r"\{(text|themes)\}", lambda match: values[match.group(1)], template)
+
+
+def parse_correction(raw):
+    return CorrectedText(text=raw).text
+
+
+def parse_themes(raw):
+    themes = re.findall(r"<theme>(.*?)</theme>", raw, re.DOTALL)
+    if re.sub(r"<theme>.*?</theme>", "", raw, flags=re.DOTALL).strip():
+        raise ValueError("text outside theme tags")
+    if any("<" in theme or ">" in theme for theme in themes):
+        raise ValueError("nested theme tags")
+    return DiaryMetadata(title="validation", themes=[theme.strip() for theme in themes]).themes
+
+
+def parse_title(raw):
+    if "/" in raw or "\\" in raw:
+        raise ValueError("slash in title")
+    # Surrounding whitespace is formatting; embedded newlines remain invalid.
+    return DiaryMetadata(title=raw.strip(), themes=["validation"]).title

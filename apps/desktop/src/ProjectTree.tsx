@@ -5,10 +5,11 @@ import type { ProjectView } from './bridge';
 import { projectParents } from './hierarchy';
 import styles from './App.module.css';
 
-export function ProjectTree({ projects, personalId, selectedId, disabled, onSelect, onOpenFolder }: {
+export function ProjectTree({ projects, personalId, selectedId, disabled, onSelect, onOpenFolder, onOpenTerminal }: {
   projects: ProjectView[]; personalId?: string | null; selectedId: string; disabled: boolean;
   onSelect: (id: string) => void;
   onOpenFolder?: (id: string) => void;
+  onOpenTerminal?: (id: string) => void;
 }) {
   const [menu, setMenu] = useState<{ project: ProjectView; x: number; y: number; trigger: HTMLElement } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -60,13 +61,21 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
       selectedId={selectedId} disabled={disabled} onSelect={onSelect} expanded={expanded} onToggle={toggle}
       onContext={(project, x, y, trigger) => { if (!disabled) setMenu({ project, x, y, trigger }); }} />)}</ul>
     {menu && currentMenuProject && !disabled && createPortal(<div ref={menuRef} role="menu" tabIndex={-1} aria-label={`Меню проекта: ${currentMenuProject.name}`} className={styles.projectContextMenu}
-      style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 296)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 64)) }}
+      style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 272)), top: Math.max(8, Math.min(menu.y, window.innerHeight - (onOpenTerminal ? 92 : 56))) }}
       onContextMenu={event => event.preventDefault()} onKeyDown={event => {
         if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); closeMenu(); }
-        if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) { event.preventDefault(); menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(); }
+        if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+          event.preventDefault();
+          const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+          const position = items.indexOf(document.activeElement as HTMLButtonElement);
+          const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (position + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+          items[index]?.focus();
+        }
       }}>
       <button type="button" role="menuitem" disabled={!onOpenFolder || currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
         onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onOpenFolder?.(id); }}>Открыть в файловом менеджере</button>
+      {onOpenTerminal && <button type="button" role="menuitem" disabled={currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
+        onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onOpenTerminal(id); }}>Открыть терминал здесь</button>}
     </div>, document.body)}
   </>;
 }

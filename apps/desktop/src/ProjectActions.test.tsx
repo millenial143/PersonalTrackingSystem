@@ -31,6 +31,21 @@ beforeEach(() => {
 });
 
 describe('Project context menu', () => {
+  it('opens a terminal in the context project and navigates both compact menu actions', async () => {
+    const select = vi.fn(), terminal = vi.fn();
+    render(<ProjectTree projects={[project(id, 'Project'), project(personal, 'Личное', '')]} personalId={personal} selectedId={personal} disabled={false} onSelect={select} onOpenFolder={vi.fn()} onOpenTerminal={terminal} />);
+    const trigger = screen.getByRole('button', { name: 'Project' });
+    fireEvent.contextMenu(trigger);
+    const folder = screen.getByRole('menuitem', { name: 'Открыть в файловом менеджере' });
+    const item = screen.getByRole('menuitem', { name: 'Открыть терминал здесь' });
+    expect(folder).toHaveFocus();
+    fireEvent.keyDown(folder, { key: 'ArrowDown' }); expect(item).toHaveFocus();
+    await userEvent.click(item);
+    expect(terminal).toHaveBeenCalledExactlyOnceWith(id);
+    expect(select).not.toHaveBeenCalled(); expect(trigger).toHaveFocus();
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Личное' }));
+    expect(screen.getByRole('menuitem', { name: 'Открыть терминал здесь' })).toBeDisabled();
+  });
   it('opens the target project without selecting it and supports keyboard focus/Escape', async () => {
     const select = vi.fn(), open = vi.fn();
     render(<ProjectTree projects={[project(id, 'Project'), project(personal, 'Личное', '')]} personalId={personal} selectedId={personal} disabled={false} onSelect={select} onOpenFolder={open} />);

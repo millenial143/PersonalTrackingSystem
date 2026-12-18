@@ -61,6 +61,8 @@ fun TrackerScreen(activity: ComponentActivity, initialTab: Int = 0, navigationEv
     val recordings by repo.dao.observeRecordings().collectAsState(initial = emptyList())
     val connection by repo.connected.collectAsState()
     val message by repo.message.collectAsState()
+    val diaryTypes by repo.diaryTypes.collectAsState()
+    var selectedDiaryType by remember { mutableStateOf("diary") }
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(initialTab) }
     val listState = rememberLazyListState()
@@ -83,11 +85,11 @@ fun TrackerScreen(activity: ComponentActivity, initialTab: Int = 0, navigationEv
         try { activity.startForegroundService(Intent(activity, RecordingService::class.java).setAction(RecordingService.START).putExtra("id", id)) }
         catch (error: Exception) { repo.message.value = Repository.safeMessage(error) }
     }
-    fun start(kind: String, project: String?, resumeId: String? = null, category: String = TaskCategory.ACTIVE) {
+    fun start(kind: String, project: String?, resumeId: String? = null, category: String = TaskCategory.ACTIVE, diaryType: String = "diary") {
         scope.launch {
             busy = true
             try {
-                val id = resumeId ?: withContext(Dispatchers.IO) { repo.createDraft(kind, project, category).id }
+                val id = resumeId ?: withContext(Dispatchers.IO) { repo.createDraft(kind, project, category, diaryType).id }
                 startService(id)
             } catch (error: Exception) { repo.message.value = Repository.safeMessage(error) }
             finally { busy = false }
@@ -144,15 +146,19 @@ fun TrackerScreen(activity: ComponentActivity, initialTab: Int = 0, navigationEv
                             selectProject = { selectedProject = it }, selectCategory = { selectedCategory = it },
                             refresh = { action { repo.refreshProjects() } })
                     }
+                    if (tab == 1 && connection != null) item {
+                        DiaryTypePicker(diaryTypes, selectedDiaryType, busy, select = { selectedDiaryType = it }, refresh = { action { repo.refreshProjects() } })
+                    }
                     item {
                         Button(onClick = {
                             // Capture the destination before a permission dialog can delay creation.
                             val kind = if (tab == 0) "task" else "diary"
                             val project = if (tab == 0) selectedProject else null
                             val category = if (tab == 0) selectedCategory else TaskCategory.ACTIVE
-                            withMicrophone { start(kind, project, category = category) }
+                            val diaryType = selectedDiaryType
+                            withMicrophone { start(kind, project, category = category, diaryType = diaryType) }
                         },
-                            enabled = connection != null && !busy && recordings.none { it.status == "recording" } && (tab == 1 || projects.any { it.id == selectedProject }),
+                            enabled = connection != null && !busy && recordings.none { it.status == "recording" } && ((tab == 1 && diaryTypes.any { it.id == selectedDiaryType }) || (tab == 0 && projects.any { it.id == selectedProject })),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("start-recording"), shape = RoundedCornerShape(8.dp)) {
                             Icon(TrackerIcons.Microphone, contentDescription = null)
                             Spacer(Modifier.width(10.dp))
@@ -235,6 +241,18 @@ internal fun TaskDestinationPicker(projects: List<ProjectRow>, selectedProject: 
             }
         }
     }
+}
+
+@Composable
+internal fun DiaryTypePicker(types: List<DiaryType>, selected: String, busy: Boolean, select: (String) -> Unit, refresh: () -> Unit) {
+    TrackerCard { Column(Modifier.padding(16.dp)) {
+        Text("Тип записи", style = MaterialTheme.typography.titleMedium)
+        types.forEach { type ->
+            FilterChip(selected = selected == type.id, onClick = { select(type.id) }, enabled = !busy, label = { Text(type.name) }, modifier = Modifier.heightIn(min = 48.dp).testTag("diary-type-${type.id}"))
+        }
+        if (types.isEmpty()) Text("Нет доступных типов. Включите тип в настройках обработки на компьютере.")
+        TextButton(onClick = refresh, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("refresh-diary-types")) { Text("Обновить типы") }
+    } }
 }
 
 @Composable

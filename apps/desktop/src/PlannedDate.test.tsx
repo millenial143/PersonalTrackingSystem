@@ -135,3 +135,53 @@ describe('planned date in task card', () => {
     expect(api.patchTask.mock.calls[1][2]).toBe(api.patchTask.mock.calls[0][2]);
   });
 });
+
+it('autosaves painted dates with unrelated extensions and preserves them after a description edit', async () => {
+  stored.task.planned_on = '2026-12-01';
+  stored.task.extensions = { custom: 'preserve' };
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Выбрать плановые даты' }));
+  fireEvent.mouseDown(screen.getByRole('button', { name: '07.12.2026' }), { button: 0 });
+  fireEvent.mouseEnter(screen.getByRole('button', { name: '09.12.2026' }));
+  fireEvent.mouseUp(window);
+  save(); await saved(1);
+  expect(api.patchTask.mock.calls[0][1]).toEqual({ planned_on: '2026-12-01', extensions: { custom: 'preserve', 'pts.planned_dates': ['2026-12-01', '2026-12-07', '2026-12-08', '2026-12-09'] } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Описание' }), { target: { value: 'Описание' } });
+  save(); await saved(2);
+  expect(api.patchTask.mock.calls[1][1]).toEqual({ description: 'Описание' });
+  expect(stored.task.extensions['pts.planned_dates']).toHaveLength(4);
+});
+
+it('focuses the title on any card open and moves directly to description with Tab and back', async () => {
+  const user = userEvent.setup(); mount();
+  const title = screen.getByRole('textbox', { name: 'Название' });
+  expect(title).toHaveFocus();
+  await user.keyboard('{End} ');
+  expect(title).toHaveValue('Планировать подготовку ');
+  await user.tab();
+  expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(screen.getByRole('textbox', { name: 'Название' })).toHaveFocus();
+  expect(screen.getByRole('textbox', { name: 'Название' })).toHaveValue('Планировать подготовку ');
+});
+
+it('shows completion day without a time in the card', () => {
+  stored.task.status = 'done'; stored.task.outcome = 'Готово'; stored.task.completed_at = '2026-12-09T12:15:00Z';
+  mount();
+  expect(screen.getByText('Завершена: 09.12.2026')).toBeVisible();
+});
+
+it('rebases dirty multiple dates onto an external version without erasing its other metadata', async () => {
+  stored.task.planned_on = '2026-12-01';
+  stored.task.extensions = { custom: 'old', 'pts.planned_dates': ['2026-12-01', '2026-12-03'] };
+  const ui = mount(); await waitFor(() => expect(api.getTask).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole('button', { name: 'Выбрать плановые даты' }));
+  fireEvent.mouseDown(screen.getByRole('button', { name: '07.12.2026' }), { button: 0 }); fireEvent.mouseUp(window);
+  stored = { ...stored, etag: 'fresh-multi', task: { ...stored.task, planned_on: '2026-12-02', extensions: { custom: 'fresh', remote: true, 'pts.planned_dates': ['2026-12-02', '2026-12-04'] } } };
+  await act(async () => { await ui.client.invalidateQueries({ queryKey: ['task'] }); });
+  await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?');
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить мою' }));
+  await saved(1);
+  expect(api.patchTask.mock.calls[0][0].etag).toBe('fresh-multi');
+  expect(api.patchTask.mock.calls[0][1]).toEqual({ planned_on: '2026-12-01', extensions: { custom: 'fresh', remote: true, 'pts.planned_dates': ['2026-12-01', '2026-12-03', '2026-12-07'] } });
+});

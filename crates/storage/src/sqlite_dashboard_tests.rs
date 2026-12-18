@@ -420,3 +420,33 @@ fn deadline_crossing_now_expires_cursor_even_when_task_order_is_unchanged() {
         .unwrap_err();
     assert!(matches!(stale.code, ErrorCode::CursorExpired));
 }
+
+#[test]
+fn multiple_planned_dates_match_each_day_and_filters_without_filling_gaps() {
+    let (_root, store, personal) = fixture();
+    let task = create(
+        &store,
+        &personal,
+        "Several days",
+        json!({"extensions":{"pts.planned_dates":["2026-11-30","2026-12-02","2026-12-05"]}}),
+    );
+    assert!(
+        !titles(&query(&store, json!({"date":"2026-12-01"}))).contains(&"Several days".to_owned())
+    );
+    for date in ["2026-11-30", "2026-12-02", "2026-12-05"] {
+        assert!(titles(&query(&store, json!({"date":date}))).contains(&"Several days".to_owned()));
+    }
+    let filtered = store
+        .request(
+            "tasks.list",
+            json!({"project_id":personal,"planned_from":"2026-12-02","planned_to":"2026-12-02"}),
+        )
+        .unwrap();
+    assert_eq!(filtered["tasks"].as_array().unwrap().len(), 1);
+    let future = query(&store, json!({"view":"upcoming","date":"2026-12-01"}));
+    assert_eq!(future["sections"][0]["key"], "2026-12-02");
+    store.request("tasks.update",json!({"project_id":personal,"task_id":task["task"]["id"],"expected_etag":task["etag"],"request_id":Uuid::new_v4(),"patch":{"status":"done","outcome":"Done for all planned days"}})).unwrap();
+    assert!(
+        !titles(&query(&store, json!({"date":"2026-12-05"}))).contains(&"Several days".to_owned())
+    );
+}

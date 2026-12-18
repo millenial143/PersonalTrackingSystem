@@ -31,6 +31,10 @@ export async function openProjectFolder(projectId: string): Promise<void> {
   try { await invoke('open_project_folder', { projectId, expectedDatabase: databaseContext ?? null }); }
   catch (error) { throw normalizeError(error); }
 }
+export async function openProjectTerminal(projectId: string): Promise<void> {
+  try { await invoke('open_project_terminal', { projectId, expectedDatabase: databaseContext ?? null }); }
+  catch (error) { throw normalizeError(error); }
+}
 export type ProjectDropEvent = { type: 'leave' } | { type: 'enter' | 'over' | 'drop'; x: number; y: number; paths?: string[] };
 /** Native paths only; DOM File objects never supply trusted local paths. */
 export async function listenProjectDrop(handler: (event: ProjectDropEvent) => void, onError: (error: unknown) => void): Promise<() => void> {

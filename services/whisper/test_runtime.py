@@ -32,6 +32,10 @@ sys.path.insert(0, ''' + repr(str(Path(__file__).parent.resolve())) + ''')
 import worker
 
 def load():
+    if os.environ.get("FAKE_LOAD_ERROR"):
+        if os.environ.get("FAKE_LOAD_CUDA"):
+            raise worker.CudaUnavailable(os.environ["FAKE_LOAD_ERROR"])
+        raise RuntimeError(os.environ["FAKE_LOAD_ERROR"])
     if os.environ.get("FAKE_IGNORE_TERM"):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
@@ -55,6 +59,49 @@ def runtime(tmp_path, fake_command, **kwargs):
     return ModelRuntime(GpuState(directory, "whisper"), worker_command=fake_command,
                         idle_seconds=kwargs.pop("idle_seconds", .08), wait_seconds=.12,
                         poll_seconds=.01, stop_seconds=.2, **kwargs)
+
+
+@pytest.mark.parametrize("cuda_failure", [False, True])
+def test_load_failure_logs_bounded_correlated_diagnostic_and_frees_gpu(tmp_path, fake_command, monkeypatch, capsys, cuda_failure):
+    from model_runtime import REQUEST_CONTEXT
+    monkeypatch.setenv("PTS_ASR_ENGINE", "openai")
+    monkeypatch.setenv("PTS_ASR_MODEL", "medium")
+    monkeypatch.setenv("PTS_ASR_KEY", "isolated-secret")
+    if cuda_failure:
+        monkeypatch.setenv("FAKE_LOAD_CUDA", "1")
+    monkeypatch.setenv("FAKE_LOAD_ERROR", "checkpoint checksum failed isolated-secret "
+                       "https://user:password@example.test/model?token=hidden-query "
+                       "Bearer hidden-bearer pts_hiddenkey " + "x" * 10000)
+    async def scenario():
+        manager = runtime(tmp_path, fake_command)
+        await manager.open()
+        token = REQUEST_CONTEXT.set({"request_id": "load-request", "recording_id": "load-recording"})
+        try:
+            with pytest.raises(ProcessingError, match="ASR_UNAVAILABLE"):
+                await manager.transcribe(tmp_path / "unused.mp3", tmp_path / "unused.f32")
+            assert manager.process is None
+            assert manager.state.snapshot()["owner"] == "free"
+        finally:
+            REQUEST_CONTEXT.reset(token)
+            await manager.close()
+    asyncio.run(scenario())
+    raw = capsys.readouterr().err
+    events = [json.loads(line) for line in raw.splitlines()]
+    failures = [event for event in events if event["event"] == "model_worker_failed"]
+    assert len(failures) == 1
+    failure = failures[0]
+    assert failure["error_code"] == ("CUDA_UNAVAILABLE" if cuda_failure else "MODEL_LOAD_FAILED")
+    assert failure["request_id"] == "load-request" and failure["recording_id"] == "load-recording"
+    assert failure["engine"] == "openai" and failure["model"] == "medium"
+    assert failure["exception_type"] == ("CudaUnavailable" if cuda_failure else "RuntimeError")
+    assert failure["exception_message"].startswith("checkpoint checksum failed")
+    assert len(failure["exception_message"]) <= 2048
+    assert failure["traceback"][-1]["function"] == "load"
+    assert failure["traceback"][-1]["line"] > 0
+    assert len(failure["traceback"]) <= 12
+    for secret in ("isolated-secret", "user:password", "hidden-query", "hidden-bearer", "pts_hiddenkey"):
+        assert secret not in raw
+    assert REQUEST_CONTEXT.get() == {}
 
 
 def test_lazy_load_idle_reuse_and_confirmed_exit_before_free(tmp_path, fake_command):

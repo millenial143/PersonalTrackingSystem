@@ -16,6 +16,8 @@ class FakeApi : Closeable {
     val projectId = "33333333-3333-4333-8333-333333333333"
     val token = "mobile-instrumentation-only"
     val records = ConcurrentHashMap<String, JSONObject>()
+    val uploadRoutes = java.util.concurrent.CopyOnWriteArrayList<String>()
+    @Volatile var diarySupport = false
     @Volatile var uploads = 0
     @Volatile var rejectProject = false
     @Volatile var rejectToken = false
@@ -46,11 +48,13 @@ class FakeApi : Closeable {
             path == "/v1/info" -> {
                 infoRequests++
                 JSONObject().put("api_version", 1).put("server_id", identity).put("database_id", reportedDatabaseId).apply {
-                    if (categorySupport) put("capabilities", JSONObject().put("recording_task_categories", JSONArray(TaskCategory.values)))
+                    put("capabilities", JSONObject().put("diary_types", diarySupport).apply { if (categorySupport) put("recording_task_categories", JSONArray(TaskCategory.values)) })
                 }
             }
+            path == "/v1/diary/types" -> JSONObject().put("types", JSONArray().put(JSONObject().put("id", "diary").put("name", "Дневник")).put(JSONObject().put("id", "custom").put("name", "Своя запись")))
             path == "/v1/projects" -> JSONObject().put("database_id", databaseId).put("projects", JSONArray().put(JSONObject().put("id", projectId).put("name", "Мой проект").put("description", "").put("parent_project_id", JSONObject.NULL)))
             request[0] == "PUT" && path.startsWith("/v1/recordings/") -> {
+                uploadRoutes.add(request[1])
                 val id = path.substringAfterLast('/')
                 if (rejectProject) { status = 422; error("PROJECT_UNAVAILABLE") }
                 else {
@@ -58,12 +62,14 @@ class FakeApi : Closeable {
                     check(hash == headers["x-audio-sha256"])
                     val query = request[1].substringAfter('?', "").split('&').map { it.split('=', limit = 2) }.filter { it.size == 2 }.associate { it[0] to it[1] }
                     check(query["kind"] != "diary" || "category" !in query)
-                    val record = records.getOrPut(id) { uploads++; JSONObject().put("id", id).put("kind", query["kind"]).put("project_id", query["project_id"] ?: JSONObject.NULL).put("category", if (query["kind"] == "task") query["category"] ?: TaskCategory.ACTIVE else JSONObject.NULL).put("state", "accepted").put("audio_sha256", hash).put("audio_bytes", body.size()).put("created_at", headers["x-created-at"]).put("transcript", JSONObject.NULL).put("result_text", JSONObject.NULL).put("task_id", JSONObject.NULL).put("error", JSONObject.NULL) }
+                    val record = records.getOrPut(id) { uploads++; JSONObject().put("id", id).put("kind", query["kind"]).put("project_id", query["project_id"] ?: JSONObject.NULL).put("category", if (query["kind"] == "task") query["category"] ?: TaskCategory.ACTIVE else JSONObject.NULL).put("diary_type", if (query["kind"] == "diary" && diarySupport) query["diary_type"] ?: "diary" else JSONObject.NULL).put("diary_date", query["diary_date"] ?: JSONObject.NULL).put("state", "accepted").put("audio_sha256", hash).put("audio_bytes", body.size()).put("created_at", headers["x-created-at"]).put("transcript", JSONObject.NULL).put("result_text", JSONObject.NULL).put("task_id", JSONObject.NULL).put("error", JSONObject.NULL) }
                     if (loseFirstUploadResponse) { loseFirstUploadResponse = false; return@use }
                     val acknowledged = JSONObject(record.toString())
                     if (omitAckCategory) acknowledged.remove("category")
                     ackCategory?.let { acknowledged.put("category", it) }
                     when (corruptAckField) {
+                        "diary_type" -> acknowledged.put("diary_type", "wrong")
+                        "diary_date" -> acknowledged.put("diary_date", "2000-01-01")
                         "id" -> acknowledged.put("id", serverId)
                         "audio_sha256" -> acknowledged.put("audio_sha256", "0".repeat(64))
                         "audio_bytes" -> acknowledged.put("audio_bytes", body.size() + 1)

@@ -92,7 +92,7 @@ def test_auth_diary_limits_invalid_ids_fail_without_gateway_calls():
     async def run():
         config = settings(); chain = TaskChain(config, httpx.MockTransport(no_call))
         assert (await post(config, chain, payload(), headers={})).status_code == 401
-        for body, code in [(payload(mode="diary"),"MODE_NOT_SUPPORTED"), (payload(request_id="bad"),"INVALID_REQUEST"),
+        for body, code in [(payload(mode="unsupported"),"MODE_NOT_SUPPORTED"), (payload(request_id="bad"),"INVALID_REQUEST"),
                            (payload(text=" "),"INVALID_REQUEST"), (payload(text="x"*TEXT_LIMIT),"TEXT_TOO_LARGE")]:
             result = await post(config, chain, body)
             assert result.json()["error"]["code"] == code
@@ -100,7 +100,7 @@ def test_auth_diary_limits_invalid_ids_fail_without_gateway_calls():
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 health = await client.get("/health")
-                assert health.json() == {"status":"ok"}
+                assert health.json() == {"status":"ok", "capabilities":{"diary":True}}
                 result = await client.post("/v2/process", content=b"x"*(BODY_LIMIT+1), headers={"Authorization":"Bearer processor-test","Content-Type":"application/json"})
                 assert result.status_code == 413
                 result = await client.post("/v2/process", content=b"private text", headers={"Authorization":"Bearer processor-test","Content-Type":"application/json"})

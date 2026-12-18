@@ -1176,3 +1176,1007 @@ async fn processor_invalid_outputs_retry_without_publishing_or_losing_transcript
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn diary_assets_and_settings_have_durable_cas_receipts_and_roles() {
+    let h = harness(None).await;
+    let c = client();
+    let config_url = format!("{}/v1/processing/config", h.base);
+    assert_eq!(
+        c.get(&config_url)
+            .bearer_auth(&h.mobile)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let current: Value = c
+        .get(&config_url)
+        .bearer_auth(&h.key)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        current["config"]["diary_types"].as_array().unwrap().len(),
+        4
+    );
+    let types: Value = c
+        .get(format!("{}/v1/diary/types", h.base))
+        .bearer_auth(&h.mobile)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(types["types"].as_array().unwrap().len(), 4);
+    assert!(types.to_string().find("prompt").is_none());
+    let mut config = current["config"].clone();
+    config["task_prompt"] = json!("private task prompt {}");
+    let change =
+        json!({"request_id":Uuid::new_v4(),"expected_etag":current["etag"],"config":config});
+    let first: Value = c
+        .put(&config_url)
+        .bearer_auth(&h.key)
+        .json(&change)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_ne!(first["etag"], current["etag"]);
+    let replay: Value = c
+        .put(&config_url)
+        .bearer_auth(&h.key)
+        .json(&change)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first, replay);
+    let mut stale = change.clone();
+    stale["request_id"] = json!(Uuid::new_v4());
+    let conflict = c
+        .put(&config_url)
+        .bearer_auth(&h.key)
+        .json(&stale)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), 409);
+    assert_eq!(conflict.json::<Value>().await.unwrap()["current"], first);
+    let id = Uuid::new_v4();
+    let request = Uuid::new_v4();
+    let url = format!("{}/v1/diary/assets/{id}", h.base);
+    let params = [
+        ("request_id", request.to_string()),
+        ("base_revision", "0".into()),
+        ("path", "Notes/Тест заметки.md".into()),
+    ];
+    let create = || {
+        c.put(&url)
+            .bearer_auth(&h.key)
+            .query(&params)
+            .body("# Привет\n")
+    };
+    let response = create().send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let meta: Value = response.json().await.unwrap();
+    assert_eq!(meta["file"]["revision"], 1);
+    assert_eq!(
+        create()
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+        meta
+    );
+    let raw = c
+        .get(&url)
+        .bearer_auth(&h.key)
+        .query(&[("revision", 1)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(raw.text().await.unwrap(), "# Привет\n");
+    assert_eq!(
+        std::fs::read_to_string(h.state.root.join("diary/Notes/Тест заметки.md")).unwrap(),
+        "# Привет\n"
+    );
+    let stale = c
+        .put(&url)
+        .bearer_auth(&h.key)
+        .query(&[
+            ("request_id", Uuid::new_v4().to_string()),
+            ("base_revision", "0".into()),
+            ("path", "Notes/Тест заметки.md".into()),
+        ])
+        .body("other")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), 409);
+    assert_eq!(
+        stale.json::<Value>().await.unwrap()["current"],
+        meta["file"]
+    );
+    for path in [
+        "../escape",
+        "/absolute",
+        "Notes/../escape",
+        "Notes//empty",
+        "Notes/./dot",
+        "Notes\\escape",
+    ] {
+        let response = c
+            .put(format!("{}/v1/diary/assets/{}", h.base, Uuid::new_v4()))
+            .bearer_auth(&h.key)
+            .query(&[
+                ("request_id", Uuid::new_v4().to_string()),
+                ("base_revision", "0".into()),
+                ("path", path.into()),
+            ])
+            .body("bad")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 422, "{path}");
+    }
+    std::os::unix::fs::symlink(h._dir.path(), h.state.root.join("diary/link")).unwrap();
+    let bad = c
+        .put(format!("{}/v1/diary/assets/{}", h.base, Uuid::new_v4()))
+        .bearer_auth(&h.key)
+        .query(&[
+            ("request_id", Uuid::new_v4().to_string()),
+            ("base_revision", "0".into()),
+            ("path", "link/escape".into()),
+        ])
+        .body("bad")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 422);
+}
+
+#[tokio::test]
+async fn diary_pipeline_preserves_sources_renders_backlinks_and_never_duplicates() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let captured = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let count = calls.clone();
+    let seen = captured.clone();
+    let mocks=Router::new().route("/health",axum::routing::get(||async{Json(json!({"capabilities":{"diary":true}}))})).route("/v1/transcribe",post(||async{Json(json!({"text":"исходная расшифровка"}))})).route("/v2/process",post(move|Json(input):Json<Value>|{let count=count.clone();let seen=seen.clone();async move {count.fetch_add(1,Ordering::SeqCst);seen.lock().unwrap().push(input.clone());assert_eq!(input["mode"],"diary");assert_eq!(input["diary_type"],"diary");assert!(input["prompts"]["correct"].is_string());Json(json!({"mode":"diary","title":"Работа / C++","text":"Исправленный текст.","themes":["C++","Работа","Работа"],"model":"fixture","prompt_version":"sha256:both-prompts","mock":false}))}}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, mocks).await.unwrap() });
+    let h = harness(Some(Models {
+        asr_url: base.clone(),
+        asr_key: "asr".into(),
+        processor_url: base,
+        processor_key: "llm".into(),
+        ..Models::default()
+    }))
+    .await;
+    let id = Uuid::new_v4();
+    let response = upload(&h, id, "diary", b"fake audio fixture").await;
+    assert_eq!(response.status(), 201);
+    assert_eq!(
+        std::fs::read(h.state.root.join(format!("diary/Recordings/{id}.mp3"))).unwrap(),
+        b"fake audio fixture"
+    );
+    assert!(worker::run_once(h.state.clone()).await.unwrap());
+    assert_eq!(
+        std::fs::read_to_string(h.state.root.join(format!("diary/Texts/{id}.txt"))).unwrap(),
+        "исходная расшифровка"
+    );
+    // Disabling a type removes it from future selection without stranding
+    // an already accepted recording; deleting a used type is rejected.
+    let mut config = pts_sync_server::diary::config(&h.state.lock().unwrap()).unwrap();
+    let etag = pts_sync_server::diary::envelope(&config).unwrap()["etag"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut deleted = config.clone();
+    deleted.diary_types.retain(|t| t.id != "diary");
+    assert!(
+        pts_sync_server::diary::set_config(&h.state, &h.device, Uuid::new_v4(), &etag, deleted)
+            .is_err()
+    );
+    config
+        .diary_types
+        .iter_mut()
+        .find(|t| t.id == "diary")
+        .unwrap()
+        .enabled = false;
+    pts_sync_server::diary::set_config(&h.state, &h.device, Uuid::new_v4(), &etag, config).unwrap();
+    assert_eq!(
+        upload(&h, Uuid::new_v4(), "diary", b"new recording")
+            .await
+            .status(),
+        422
+    );
+    assert!(worker::run_once(h.state.clone()).await.unwrap());
+    assert!(!worker::run_once(h.state.clone()).await.unwrap());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let files = pts_sync_server::diary::list(&h.state.lock().unwrap()).unwrap();
+    assert_eq!(files["files"].as_array().unwrap().len(), 5);
+    let note = files["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "note")
+        .unwrap();
+    let note_text = std::fs::read_to_string(
+        h.state
+            .root
+            .join("diary")
+            .join(note["path"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert!(note_text.contains("Исправленный текст."));
+    assert!(note_text.contains("10.12.2026"));
+    let recording = store::recording(&h.state.lock().unwrap(), &id.to_string())
+        .unwrap()
+        .unwrap();
+    assert_eq!(recording["state"], "ready");
+    assert_eq!(recording["transcript"], "исходная расшифровка");
+    // Replayed publication recovers projections but creates no page/backlink version.
+    let result = json!({"title":"ignored retry","text":"ignored retry","themes":["ignored"],"model":"fixture","prompt_version":"same"});
+    pts_sync_server::diary::publish(&h.state, &id.to_string(), &result).unwrap();
+    assert_eq!(
+        pts_sync_server::diary::list(&h.state.lock().unwrap()).unwrap(),
+        files
+    );
+    let retry = upload(&h, id, "diary", b"fake audio fixture").await;
+    assert_eq!(retry.status(), 200);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn asset_projection_failure_recovers_durable_receipt_and_rename() {
+    let h = harness(None).await;
+    let c = client();
+    let id = Uuid::new_v4();
+    let url = format!("{}/v1/diary/assets/{id}", h.base);
+    // Parent obstruction appears after path validation. Metadata/receipt commits
+    // first; the exact retry after removing it repairs the pending projection.
+    std::fs::write(h.state.root.join("diary/Blocked"), b"obstruction").unwrap();
+    let request = Uuid::new_v4();
+    let query = [
+        ("request_id", request.to_string()),
+        ("base_revision", "0".into()),
+        ("path", "Blocked/Запись.md".into()),
+    ];
+    let failed = c
+        .put(&url)
+        .bearer_auth(&h.key)
+        .query(&query)
+        .body("preserved body")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(failed.status(), 503);
+    assert_eq!(
+        pts_sync_server::diary::asset(&h.state.lock().unwrap(), &id.to_string())
+            .unwrap()
+            .unwrap()["revision"],
+        1
+    );
+    std::fs::remove_file(h.state.root.join("diary/Blocked")).unwrap();
+    let recovered = c
+        .put(&url)
+        .bearer_auth(&h.key)
+        .query(&query)
+        .body("preserved body")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(recovered.status(), 200);
+    assert_eq!(
+        recovered.json::<Value>().await.unwrap()["file"]["revision"],
+        1
+    );
+    let renamed = c
+        .put(&url)
+        .bearer_auth(&h.key)
+        .query(&[
+            ("request_id", Uuid::new_v4().to_string()),
+            ("base_revision", "1".into()),
+            ("path", "Notes/Новое имя.md".into()),
+        ])
+        .body("updated body")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(renamed.status(), 200);
+    assert!(!h.state.root.join("diary/Blocked/Запись.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(h.state.root.join("diary/Notes/Новое имя.md")).unwrap(),
+        "updated body"
+    );
+    let deleted = c
+        .put(&url)
+        .bearer_auth(&h.key)
+        .query(&[
+            ("request_id", Uuid::new_v4().to_string()),
+            ("base_revision", "2".into()),
+            ("path", "Notes/Новое имя.md".into()),
+            ("deleted", "true".into()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), 200);
+    assert_eq!(
+        c.get(&url)
+            .bearer_auth(&h.key)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert!(!h.state.root.join("diary/Notes/Новое имя.md").exists());
+    assert_eq!(
+        h.state
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM diary_asset_versions WHERE id=?1",
+                [id.to_string()],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn accepted_diary_waits_without_attempts_then_activates_when_processor_supports_it() {
+    use std::sync::atomic::AtomicBool;
+    let supported = Arc::new(AtomicBool::new(false));
+    let flag = supported.clone();
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let mocks=Router::new().route("/health",axum::routing::get(move||{let flag=flag.clone();async move{Json(json!({"capabilities":{"diary":flag.load(Ordering::SeqCst)}}))}})).route("/v2/process",post(move|Json(_):Json<Value>|{let calls=calls.clone();async move{calls.fetch_add(1,Ordering::SeqCst);Json(json!({"mode":"diary","title":"Отложенная запись","text":"Готовый текст","themes":["Fixture"],"model":"fixture","prompt_version":"both","mock":false}))}}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, mocks).await.unwrap() });
+    let h = harness(Some(Models {
+        processor_url: base,
+        processor_key: "llm".into(),
+        ..Models::default()
+    }))
+    .await;
+    let id = Uuid::new_v4();
+    assert_eq!(upload(&h, id, "diary", b"audio").await.status(), 201);
+    h.state.lock().unwrap().execute("UPDATE recordings SET state='transcribed',stage='llm',transcript='Исходный текст',blocked_protocol='processor' WHERE id=?1",[id.to_string()]).unwrap();
+    for _ in 0..3 {
+        assert!(!worker::run_once(h.state.clone()).await.unwrap());
+    }
+    assert_eq!(
+        h.state
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT attempts FROM recordings WHERE id=?1",
+                [id.to_string()],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    supported.store(true, Ordering::SeqCst);
+    assert!(worker::run_once(h.state.clone()).await.unwrap());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        store::recording(&h.state.lock().unwrap(), &id.to_string())
+            .unwrap()
+            .unwrap()["state"],
+        "ready"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn encoded_theme_labels_roundtrip_and_existing_user_links_are_preserved() {
+    let h = harness(None).await;
+    let custom_id = Uuid::new_v4().to_string();
+    let custom = "Пользовательская тема";
+    {
+        let mut db = h.state.lock().unwrap();
+        let tx = db.transaction().unwrap();
+        let sha = pts_sync_server::diary::store_blob(
+            &h.state,
+            b"user-owned content without trailing newline",
+        )
+        .unwrap();
+        pts_sync_server::diary::put_asset(
+            &tx,
+            &custom_id,
+            &format!("Links/{custom}.md"),
+            &sha,
+            43,
+            "note",
+            None,
+            false,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    let result = json!({"title":"C# / анализ^","text":"Полный текст.","themes":["C#","План / чай",custom],"model":"fixture","prompt_version":"both"});
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let id = Uuid::new_v4().to_string();
+        h.state.lock().unwrap().execute("INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript) VALUES(?1,'diary','2026-12-10T00:00:00Z','hash',1,'transcribed','llm','original')",[&id]).unwrap();
+        pts_sync_server::diary::publish(&h.state, &id, &result).unwrap();
+        ids.push(id);
+        assert_eq!(
+            pts_sync_server::diary::known_themes(&h.state.lock().unwrap()).unwrap(),
+            vec!["C#", "План / чай", custom]
+        );
+    }
+    let files = pts_sync_server::diary::list(&h.state.lock().unwrap()).unwrap();
+    let rows = files["files"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|v| v["path"].as_str().unwrap().starts_with("Links/"))
+            .count(),
+        3
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|v| v["kind"] == "note" && v["recording_id"].is_string())
+            .count(),
+        2
+    );
+    let custom_text =
+        std::fs::read_to_string(h.state.root.join(format!("diary/Links/{custom}.md"))).unwrap();
+    assert!(custom_text.starts_with("user-owned content without trailing newline\n"));
+    assert_eq!(custom_text.matches("[[").count(), 2);
+    for id in ids {
+        let note = rows.iter().find(|f| f["recording_id"] == id).unwrap();
+        let text = std::fs::read_to_string(
+            h.state
+                .root
+                .join("diary")
+                .join(note["path"].as_str().unwrap()),
+        )
+        .unwrap();
+        assert!(text.contains("#### Type: #diary"));
+        assert!(text.contains("#### Links:\n"));
+        assert!(text.contains(&format!("Audio File name: {id}.mp3")));
+        assert!(text.contains("[[C%23|C#]]"));
+        assert!(text.contains("Date: 10.12.2026"));
+    }
+}
+
+#[tokio::test]
+async fn legacy_markdown_bridges_both_apis_with_friendly_identity_and_survives_reopen() {
+    let h = harness(None).await;
+    let c = client();
+    let recording = Uuid::new_v4().to_string();
+    {
+        let mut db = h.state.lock().unwrap();
+        let tx = db.transaction().unwrap();
+        store::publish_diary(
+            &tx,
+            &h.state.root,
+            &recording,
+            "processed",
+            "original legacy text",
+            "2026-12-10T00:00:00Z",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    let oldlist = store::diary_list(&h.state.lock().unwrap()).unwrap();
+    let old = &oldlist["files"][0];
+    let id = old["id"].as_str().unwrap();
+    let friendly = old["name"].as_str().unwrap();
+    let manifest: Value = c
+        .get(format!("{}/v1/diary/assets", h.base))
+        .bearer_auth(&h.key)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let asset = &manifest["files"][0];
+    assert_eq!(asset["id"], id);
+    assert_eq!(asset["path"], friendly);
+    assert_eq!(asset["revision"], old["revision"]);
+    let original = store::diary_file(&h.state.lock().unwrap(), id)
+        .unwrap()
+        .unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = original.replace("original legacy text", "edited through legacy API");
+    let oldput=c.put(format!("{}/v1/diary/files/{id}",h.base)).bearer_auth(&h.key).json(&json!({"request_id":Uuid::new_v4(),"base_revision":1,"name":friendly,"text":first,"deleted":false})).send().await.unwrap();
+    assert_eq!(oldput.status(), 200);
+    let raw = c
+        .get(format!("{}/v1/diary/assets/{id}", h.base))
+        .bearer_auth(&h.key)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(raw, first);
+    let second = first.replace("edited through legacy API", "edited through asset API");
+    let assetput = c
+        .put(format!("{}/v1/diary/assets/{id}", h.base))
+        .bearer_auth(&h.key)
+        .query(&[
+            ("request_id", Uuid::new_v4().to_string()),
+            ("base_revision", "2".into()),
+            ("path", friendly.into()),
+        ])
+        .body(second.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(assetput.status(), 200);
+    let oldget: Value = c
+        .get(format!("{}/v1/diary/files/{id}", h.base))
+        .bearer_auth(&h.key)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(oldget["text"], second);
+    assert_eq!(oldget["file"]["revision"], 3);
+    let reopened = State::open(h.state.root.clone(), None).unwrap();
+    let manifest = pts_sync_server::diary::list(&reopened.lock().unwrap()).unwrap();
+    assert_eq!(manifest["files"].as_array().unwrap().len(), 1);
+    assert_eq!(manifest["files"][0]["path"], friendly);
+    assert_eq!(manifest["files"][0]["revision"], 3);
+    assert_eq!(
+        std::fs::read_to_string(reopened.root.join("diary").join(friendly)).unwrap(),
+        second
+    );
+    // Occupied paths include their actual owner, never the requested new UUID.
+    let conflict = c
+        .put(format!("{}/v1/diary/assets/{}", h.base, Uuid::new_v4()))
+        .bearer_auth(&h.key)
+        .query(&[
+            ("request_id", Uuid::new_v4().to_string()),
+            ("base_revision", "0".into()),
+            ("path", friendly.into()),
+        ])
+        .body("other")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), 409);
+    let conflict: Value = conflict.json().await.unwrap();
+    assert_eq!(conflict["error"]["code"], "PATH_CONFLICT");
+    assert_eq!(conflict["current"]["id"], id);
+    let delete_request = Uuid::new_v4().to_string();
+    let deletion = [
+        ("request_id", delete_request),
+        ("base_revision", "3".into()),
+        ("path", friendly.into()),
+        ("deleted", "true".into()),
+    ];
+    let deleted: Value = c
+        .put(format!("{}/v1/diary/assets/{id}", h.base))
+        .bearer_auth(&h.key)
+        .query(&deletion)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(deleted["file"]["revision"], 4);
+    assert_eq!(deleted["file"]["sha256"], hash(b""));
+    let listed: Value = c
+        .get(format!("{}/v1/diary/assets", h.base))
+        .bearer_auth(&h.key)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listed["files"][0], deleted["file"]);
+    let after_delete = State::open(h.state.root.clone(), None).unwrap();
+    assert_eq!(
+        pts_sync_server::diary::asset(&after_delete.lock().unwrap(), id)
+            .unwrap()
+            .unwrap(),
+        deleted["file"]
+    );
+    let replay: Value = c
+        .put(format!("{}/v1/diary/assets/{id}", h.base))
+        .bearer_auth(&h.key)
+        .query(&deletion)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(replay, deleted);
+    let restored=c.put(format!("{}/v1/diary/files/{id}",h.base)).bearer_auth(&h.key).json(&json!({"request_id":Uuid::new_v4(),"base_revision":4,"name":friendly,"text":second,"deleted":false})).send().await.unwrap();
+    assert_eq!(restored.status(), 200);
+    assert_eq!(
+        c.get(format!("{}/v1/diary/assets/{id}", h.base))
+            .bearer_auth(&h.key)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        second
+    );
+}
+
+#[test]
+fn legacy_deleted_and_live_duplicate_names_migrate_without_changing_old_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().into(), None).unwrap();
+    {
+        let mut db = state.lock().unwrap();
+        let tx = db.transaction().unwrap();
+        for kind in ["transcript", "processed"] {
+            store::publish_diary(
+                &tx,
+                &state.root,
+                "00000000-0000-0000-0000-000000000001",
+                kind,
+                "legacy content",
+                "2026-12-10T00:00:00Z",
+            )
+            .unwrap();
+        }
+        tx.execute("UPDATE diary_files SET name='Same.md',deleted=CASE WHEN kind='transcript' THEN 1 ELSE 0 END",[]).unwrap();
+        tx.commit().unwrap();
+    }
+    drop(state);
+    let reopened = State::open(dir.path().into(), None).unwrap();
+    let db = reopened.lock().unwrap();
+    let list = pts_sync_server::diary::list(&db).unwrap();
+    assert_eq!(list["files"].as_array().unwrap().len(), 2);
+    let live = list["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["deleted"] == false)
+        .unwrap();
+    assert_eq!(live["path"], "Same.md");
+    let dead = list["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["deleted"] == true)
+        .unwrap();
+    assert_eq!(
+        dead["path"],
+        format!("LegacyDeleted/{}/Same.md", dead["id"].as_str().unwrap())
+    );
+    assert_eq!(
+        store::diary_file(&db, dead["id"].as_str().unwrap())
+            .unwrap()
+            .unwrap()["file"]["name"],
+        "Same.md"
+    );
+    assert!(reopened.root.join("diary/Same.md").is_file());
+    drop(db);
+    drop(reopened);
+    let again = State::open(dir.path().into(), None).unwrap();
+    assert_eq!(
+        pts_sync_server::diary::list(&again.lock().unwrap()).unwrap(),
+        list
+    );
+    assert!(
+        pts_sync_server::diary::safe_path(
+            &again.root.join("diary"),
+            &format!("Notes/{}.md", "я".repeat(130))
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn diary_reserved_sync_components_are_rejected_and_generated_stems_are_safe() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().into(), None).unwrap();
+    let root = state.root.join("diary");
+    for path in [
+        "Notes/.pts-заметка.md",
+        "Links/.ltt-тема.md",
+        ".pts-state/file.md",
+        "Notes/.ltt-pending/file.md",
+    ] {
+        assert!(
+            pts_sync_server::diary::safe_path(&root, path).is_err(),
+            "{path}"
+        );
+    }
+    for title in [".pts-заметка", ".ltt-заметка"] {
+        let id = Uuid::new_v4().to_string();
+        state.lock().unwrap().execute("INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript) VALUES(?1,'diary','2026-12-10T00:00:00Z','hash',1,'transcribed','llm','original')",[&id]).unwrap();
+        let result = json!({"title":title,"text":"Текст без потери данных.","themes":[".pts-тема",".ltt-тема"],"model":"fixture","prompt_version":"both"});
+        pts_sync_server::diary::publish(&state, &id, &result).unwrap();
+    }
+    let files = pts_sync_server::diary::list(&state.lock().unwrap()).unwrap();
+    assert_eq!(files["files"].as_array().unwrap().len(), 4);
+    for meta in files["files"].as_array().unwrap() {
+        let path = meta["path"].as_str().unwrap();
+        assert!(pts_sync_server::diary::safe_path(&root, path).is_ok());
+        assert!(
+            path.split('/')
+                .all(|c| !c.starts_with(".pts-") && !c.starts_with(".ltt-"))
+        );
+        assert!(root.join(path).is_file());
+    }
+    assert_eq!(
+        pts_sync_server::diary::known_themes(&state.lock().unwrap()).unwrap(),
+        vec![".ltt-тема", ".pts-тема"]
+    );
+}
+
+#[tokio::test]
+async fn diary_reprocess_archives_exact_edited_file_after_success_and_survives_restart() {
+    let good = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = good.clone();
+    let requests = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let seen = requests.clone();
+    let model = Router::new()
+        .route("/health", axum::routing::get(|| async { Json(json!({"capabilities":{"diary":true}})) }))
+        .route("/v2/process", post(move |Json(input):Json<Value>| {
+            let flag=flag.clone();let seen=seen.clone();async move {
+                seen.lock().unwrap().push(input);
+                Json(json!({"mode":"diary","title":"New title","text":"Corrected again.","themes":if flag.load(Ordering::SeqCst){vec!["New theme"]}else{vec![]},"model":"fixture","prompt_version":"new-pipeline","mock":false}))
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let models = Models {
+        processor_url: base,
+        processor_key: "fixture".into(),
+        ..Models::default()
+    };
+    let h = harness(Some(models.clone())).await;
+    let id = Uuid::new_v4().to_string();
+    h.state.lock().unwrap().execute("INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript) VALUES(?1,'diary','2026-12-10T00:00:00Z','hash',1,'transcribed','llm','Retained original transcript.')",[&id]).unwrap();
+    let old = json!({"title":"Original title","text":"Old model text.","themes":["Old theme"],"model":"fixture","prompt_version":"old"});
+    pts_sync_server::diary::publish(&h.state, &id, &old).unwrap();
+    let files = pts_sync_server::diary::list(&h.state.lock().unwrap()).unwrap();
+    let note = files["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "note")
+        .unwrap();
+    let note_id = note["id"].as_str().unwrap();
+    let edited = b"# My renamed note\r\n\r\nUser edits must survive exactly.\n";
+    let put = client()
+        .put(format!("{}/v1/diary/assets/{note_id}", h.base))
+        .bearer_auth(&h.key)
+        .query(&[
+            ("request_id", Uuid::new_v4().to_string()),
+            ("base_revision", note["revision"].to_string()),
+            ("path", "Notes/Edited.md".into()),
+        ])
+        .body(edited.to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), 200);
+    let url = format!("{}/v1/recordings/{id}/reprocess", h.base);
+    let body = json!({"request_id":Uuid::new_v4()});
+    assert_eq!(
+        client()
+            .post(&url)
+            .bearer_auth(&h.mobile)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let response = client()
+        .post(&url)
+        .bearer_auth(&h.key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let response: Value = response.json().await.unwrap();
+    assert_eq!(response["recording"]["state"], "transcribed");
+    assert_eq!(response["recording"]["result_text"], "Old model text.");
+    let replay: Value = client()
+        .post(&url)
+        .bearer_auth(&h.key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response, replay);
+    assert_eq!(
+        client()
+            .post(&url)
+            .bearer_auth(&h.key)
+            .json(&json!({"request_id":Uuid::new_v4()}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    assert!(!h.state.root.join("diary/Old_pages").exists());
+    // Invalid result returns to the tail with delay and retains the old file.
+    assert!(worker::run_once(h.state.clone()).await.unwrap());
+    assert_eq!(
+        std::fs::read(h.state.root.join("diary/Notes/Edited.md")).unwrap(),
+        edited
+    );
+    assert!(!h.state.root.join("diary/Old_pages").exists());
+    let row: (i64, i64) = h
+        .state
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT attempts,next_attempt FROM recordings WHERE id=?1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row.0, 1);
+    assert!(row.1 >= chrono::Utc::now().timestamp() + 58);
+    good.store(true, Ordering::SeqCst);
+    h.state
+        .lock()
+        .unwrap()
+        .execute("UPDATE recordings SET next_attempt=0 WHERE id=?1", [&id])
+        .unwrap();
+    let reopened = State::open(h.state.root.clone(), Some(models)).unwrap();
+    assert!(worker::run_once(reopened.clone()).await.unwrap());
+    let files = pts_sync_server::diary::list(&reopened.lock().unwrap()).unwrap();
+    let archive: Vec<_> = files["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["kind"] == "archive")
+        .collect();
+    assert_eq!(archive.len(), 1);
+    assert!(
+        archive[0]["path"]
+            .as_str()
+            .unwrap()
+            .starts_with("Old_pages/")
+    );
+    assert_eq!(
+        std::fs::read(
+            reopened
+                .root
+                .join("diary")
+                .join(archive[0]["path"].as_str().unwrap())
+        )
+        .unwrap(),
+        edited
+    );
+    let note = pts_sync_server::diary::asset(&reopened.lock().unwrap(), note_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(note["path"], "Notes/New title 10.12.2026.md");
+    assert!(!reopened.root.join("diary/Notes/Edited.md").exists());
+    assert!(
+        std::fs::read_to_string(
+            reopened
+                .root
+                .join("diary")
+                .join(note["path"].as_str().unwrap())
+        )
+        .unwrap()
+        .contains("Corrected again.")
+    );
+    let old_link = std::fs::read_to_string(reopened.root.join("diary/Links/Old theme.md")).unwrap();
+    assert!(!old_link.contains("[[Edited"));
+    assert!(!old_link.contains("[[Original title"));
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    for input in requests.lock().unwrap().iter() {
+        assert_eq!(input["text"], "Retained original transcript.");
+        assert_eq!(input["prompts"].as_object().unwrap().len(), 3);
+    }
+    let saved = store::recording(&reopened.lock().unwrap(), &id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved["state"], "ready");
+    assert_eq!(saved["transcript"], "Retained original transcript.");
+    // Successful publication replay and retrying an ACK never archive twice.
+    pts_sync_server::diary::publish(&reopened, &id, &old).unwrap();
+    let replay: Value = client()
+        .post(&url)
+        .bearer_auth(&h.key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(replay, response);
+    assert_eq!(
+        pts_sync_server::diary::list(&reopened.lock().unwrap()).unwrap(),
+        files
+    );
+    model_task.abort();
+}
+
+#[test]
+fn processing_config_v1_migration_preserves_types_task_and_original_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().into(), None).unwrap();
+    let mut old = serde_json::to_value(pts_sync_server::diary::defaults()).unwrap();
+    old["schema_version"] = json!(1);
+    old["task_prompt"] = json!("custom task prompt");
+    let types = old["diary_types"].as_array_mut().unwrap();
+    types.truncate(1);
+    types[0]["name"] = json!("Custom name");
+    types[0]["enabled"] = json!(false);
+    types[0]["correct_prompt"] = json!("old JSON correction");
+    types[0].as_object_mut().unwrap().remove("themes_prompt");
+    types[0].as_object_mut().unwrap().remove("title_prompt");
+    types[0]["metadata_prompt"] = json!("old JSON metadata");
+    state
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE meta SET value=?1 WHERE key='processing_config'",
+            [old.to_string()],
+        )
+        .unwrap();
+    drop(state);
+    let reopened = State::open(dir.path().into(), None).unwrap();
+    let config = pts_sync_server::diary::config(&reopened.lock().unwrap()).unwrap();
+    assert_eq!(config.schema_version, 2);
+    assert_eq!(config.task_prompt, "custom task prompt");
+    assert_eq!(config.diary_types.len(), 1);
+    assert_eq!(config.diary_types[0].name, "Custom name");
+    assert!(!config.diary_types[0].enabled);
+    assert!(config.diary_types[0].correct_prompt.contains("{text}"));
+    assert!(config.diary_types[0].themes_prompt.contains("<theme>"));
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            &store::meta(&reopened.lock().unwrap(), "processing_config_v1_backup")
+                .unwrap()
+                .unwrap()
+        )
+        .unwrap(),
+        old
+    );
+    drop(reopened);
+    let again = State::open(dir.path().into(), None).unwrap();
+    assert_eq!(
+        pts_sync_server::diary::config(&again.lock().unwrap())
+            .unwrap()
+            .schema_version,
+        2
+    );
+}

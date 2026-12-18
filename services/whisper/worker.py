@@ -5,14 +5,41 @@ from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
+import traceback
 
 MAX_SECONDS = 7200
 MODEL = None
 ENGINE = "openai"
 MODEL_NAME = "medium"
+
+
+def diagnostic_text(value, limit=2048):
+    """Bound operational errors; never emit credentials from common download failures."""
+    text = str(value)
+    for name, secret in os.environ.items():
+        if secret and any(word in name.upper() for word in ("KEY", "TOKEN", "PASSWORD", "SECRET")):
+            text = text.replace(secret, "[redacted]")
+    text = re.sub(r"https?://[^\s<>\"']+", lambda match: re.sub(
+        r"//[^/@]+@", "//[redacted]@", match.group().split("?", 1)[0].split("#", 1)[0]), text)
+    text = re.sub(r"(?i)\bBearer\s+\S+|\bpts_[a-zA-Z0-9]+", "[redacted]", text)
+    return text[:limit]
+
+
+def load_failure_diagnostic(error):
+    # No traceback source lines/locals: they can contain credentials or user data.
+    return {
+        "exception_type": type(error).__name__,
+        "exception_message": diagnostic_text(error),
+        "traceback": [{"file": diagnostic_text(frame.filename, 256),
+                       "line": frame.lineno, "function": diagnostic_text(frame.name, 128)}
+                      for frame in traceback.extract_tb(error.__traceback__)[-12:]],
+        "engine": diagnostic_text(setting("PTS_ASR_ENGINE", "openai"), 32),
+        "model": diagnostic_text(setting("PTS_ASR_MODEL", "medium"), 64),
+    }
 
 
 def setting(name, default=""):
@@ -103,11 +130,11 @@ def main():
     with open(os.devnull, "w") as silent, redirect_stdout(silent):
         try:
             load_model()
-        except CudaUnavailable:
-            reply({"error": "CUDA_UNAVAILABLE"})
+        except CudaUnavailable as error:
+            reply({"error": "CUDA_UNAVAILABLE", "diagnostic": load_failure_diagnostic(error)})
             return
-        except Exception:
-            reply({"error": "MODEL_LOAD_FAILED"})
+        except Exception as error:
+            reply({"error": "MODEL_LOAD_FAILED", "diagnostic": load_failure_diagnostic(error)})
             return
         reply({"ready": True})
         for line in sys.stdin:

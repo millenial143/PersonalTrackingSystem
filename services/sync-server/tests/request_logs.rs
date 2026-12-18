@@ -265,8 +265,25 @@ async fn request_logs_cover_incoming_success_auth_validation_and_unmatched_route
         .await
         .unwrap();
     assert_eq!(response.status(), 422);
+    let recording_id = Uuid::new_v4();
+    let response = h
+        .client
+        .post(format!("{}/v1/recordings/{recording_id}/reprocess", h.base))
+        .bearer_auth(&h.key)
+        .json(&json!({"request_id":Uuid::new_v4()}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
     h.process.stop();
     let finished = assert_pairs(&h.events(), "http_request");
+    assert!(
+        finished
+            .iter()
+            .any(|e| e["route"] == "/v1/recordings/{id}/reprocess"
+                && e["recording_id"] == recording_id.to_string()
+                && e["status"] == 403)
+    );
     for status in [200, 401, 404, 405, 422] {
         let event = finished
             .iter()

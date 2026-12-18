@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SyncSettings } from './SyncSettings';
@@ -8,15 +8,18 @@ import type { ProjectView } from '../../../packages/contracts';
 const api = vi.hoisted(() => ({ syncRequest: vi.fn(), chooseDatabaseFile: vi.fn(), changeDatabase: vi.fn(), chooseProjectFolder: vi.fn() }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), ...api }));
 const settings = { origin: 'https://server.example', has_token: true, ca_pem: '', server_id: 'server', diary_folder: '/tmp/diary', allow_loopback_http: false };
-function mount() {
+function mount(disabled = false) {
   const onDirtyChange = vi.fn(); const onDatabaseChanged = vi.fn().mockResolvedValue(undefined);
-  render(<QueryClientProvider client={new QueryClient()}><SyncSettings onDirtyChange={onDirtyChange} onBusyChange={vi.fn()} onDatabaseChanged={onDatabaseChanged} beforeRestore={action => action()} /></QueryClientProvider>);
-  return { onDirtyChange, onDatabaseChanged };
+  const client = new QueryClient();
+  const view = render(<QueryClientProvider client={client}><SyncSettings disabled={disabled} onDirtyChange={onDirtyChange} onBusyChange={vi.fn()} onDatabaseChanged={onDatabaseChanged} beforeRestore={action => action()} /></QueryClientProvider>);
+  return { onDirtyChange, onDatabaseChanged, client, ...view };
 }
 beforeEach(() => {
   vi.resetAllMocks();
   api.syncRequest.mockImplementation(async (method: string) => {
     if (method === 'get' || method === 'save') return settings;
+    if (method === 'reset_binding') return { ...settings, server_id: null };
+    if (method === 'test') return { server_id: 'server' };
     if (method === 'conflicts') return { records: [], files: [] };
     if (method === 'database') return { received: 2, conflicts: 0 };
     if (method === 'diary') return { sent: 0, received: 0, conflicts: 0, deletions: [{ id: 'file-1', name: 'note.md' }] };
@@ -24,6 +27,112 @@ beforeEach(() => {
   });
 });
 describe('device synchronization settings', () => {
+  it('cancels reset without requests and resets only after explicit confirmation', async () => {
+    const user = userEvent.setup(); const ui = mount();
+    const localTasks = [{ id: 'local-task' }]; ui.client.setQueryData(['tasks', 'local'], localTasks);
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    api.syncRequest.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText(/Локальные проекты, задачи, база/)).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    expect(api.syncRequest).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Сбросить привязку' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(api.syncRequest.mock.calls).toEqual([['reset_binding', { confirm: true, expected_server_id: 'server' }]]);
+    expect(ui.client.getQueryData(['tasks', 'local'])).toBe(localTasks);
+    expect(ui.onDirtyChange).not.toHaveBeenCalled();
+    expect(api.changeDatabase).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Адрес и порт сервера')).toHaveValue(settings.origin);
+    expect(screen.getByLabelText('Ключ устройства')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Проверить подключение' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Проверить подключение' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Синхронизировать базу' }));
+    expect(await screen.findByText(/База синхронизирована/)).toBeVisible();
+  });
+  it('preserves dirty connection drafts and sends them only when saved after reset', async () => {
+    const user = userEvent.setup(); const ui = mount();
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    await user.clear(screen.getByLabelText('Адрес и порт сервера')); await user.type(screen.getByLabelText('Адрес и порт сервера'), 'https://new.example');
+    await user.type(screen.getByLabelText('Ключ устройства'), 'new-secret');
+    await user.click(screen.getByText('Сертификат и локальная разработка'));
+    await user.type(screen.getByLabelText('Дополнительный CA (PEM)'), 'new-ca');
+    await user.click(screen.getByRole('checkbox')); api.chooseProjectFolder.mockResolvedValue('/tmp/new-diary');
+    await user.click(screen.getByRole('button', { name: 'Выбрать папку дневника…' }));
+    await waitFor(() => expect(screen.getByText('Папка дневника: /tmp/new-diary')).toBeVisible());
+    ui.onDirtyChange.mockClear(); api.syncRequest.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Сбросить привязку' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(api.syncRequest).toHaveBeenCalledTimes(1); expect(ui.onDirtyChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Ключ устройства')).toHaveValue('new-secret');
+    expect(screen.getByLabelText('Адрес и порт сервера')).toHaveValue('https://new.example');
+    expect(screen.getByLabelText('Дополнительный CA (PEM)')).toHaveValue('new-ca');
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Проверить подключение' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Синхронизировать базу' })).toBeDisabled();
+    expect(screen.getByText(/Сохраните подключение к новому серверу/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Сохранить подключение' }));
+    expect(api.syncRequest).toHaveBeenCalledWith('save', { origin: 'https://new.example', token: 'new-secret', ca_pem: 'new-ca', server_id: null, has_token: true, diary_folder: '/tmp/new-diary', allow_loopback_http: true });
+    await waitFor(() => expect(ui.onDirtyChange).toHaveBeenLastCalledWith(false));
+    expect(screen.getByRole('button', { name: 'Проверить подключение' })).toBeEnabled();
+  });
+  it('keeps the binding and drafts on reset errors, and locks dismissal while resetting', async () => {
+    const user = userEvent.setup(); mount();
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    await user.type(screen.getByLabelText('Ключ устройства'), 'draft');
+    let rejectReset!: (error: Error) => void;
+    api.syncRequest.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectReset = reject; }));
+    await user.click(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Сбросить привязку' }));
+    expect(screen.getByRole('button', { name: 'Сбросить привязку к серверу…', hidden: true })).toBeDisabled();
+    expect(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Отмена' })).toBeDisabled();
+    await user.keyboard('{Escape}'); expect(screen.getByRole('alertdialog')).toBeVisible();
+    rejectReset(new Error('Reset failed'));
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert')).toHaveTextContent('Reset failed'));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Отмена' }));
+    expect(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' })).toBeEnabled();
+    expect(screen.getByLabelText('Ключ устройства')).toHaveValue('draft');
+  });
+  it('disables reset when no server is bound', async () => {
+    api.syncRequest.mockResolvedValueOnce({ ...settings, server_id: null });
+    const user = userEvent.setup(); mount(); await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    expect(await screen.findByRole('button', { name: 'Сбросить привязку к серверу…' })).toBeDisabled();
+  });
+  it('disables reset for an externally locked settings form', async () => {
+    const user = userEvent.setup(); const ui = mount();
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    expect(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' })).toBeEnabled();
+    ui.rerender(<QueryClientProvider client={ui.client}><SyncSettings disabled onDirtyChange={ui.onDirtyChange} onBusyChange={vi.fn()} onDatabaseChanged={ui.onDatabaseChanged} beforeRestore={action => action()} /></QueryClientProvider>);
+    expect(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' })).toBeDisabled();
+  });
+  it('clears only old server conflict and deletion prompts after a successful reset', async () => {
+    const user = userEvent.setup(); mount();
+    const implementation = api.syncRequest.getMockImplementation()!;
+    api.syncRequest.mockImplementation(async (method: string, ...args: unknown[]) => method === 'conflicts' ? { records: [{ kind: 'task', id: 'old-task', local: { title: 'Local' }, local_hash: 'hash', remote: { value: { title: 'Remote' } } }], files: [] } : implementation(method, ...args));
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    await user.click(screen.getByRole('button', { name: 'Синхронизировать дневник' }));
+    expect(await screen.findByText('Конфликт: задача')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Подтвердить удаление файлов' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Отмена' }));
+    expect(screen.getByText('Конфликт: задача')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Сбросить привязку' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(screen.queryByText('Конфликт: задача')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Подтвердить удаление файлов' })).not.toBeInTheDocument();
+  });
+  it('refreshes the server binding when database sync first connects to a server', async () => {
+    const user = userEvent.setup(); mount(); api.syncRequest.mockResolvedValueOnce({ ...settings, server_id: null });
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    expect(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Синхронизировать базу' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' })).toBeEnabled());
+  });
   it('keeps saved keys out of the input and saves edits before synchronization', async () => {
     const user = userEvent.setup(); const ui = mount(); await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
     const key = await screen.findByLabelText('Ключ устройства'); expect(key).toHaveValue('');

@@ -23,6 +23,22 @@ import org.junit.runner.RunWith
 class MobileUiTests {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun diaryTypePickerUsesServerChoicesAndDisablesBusyControls() {
+        var choice = "diary"
+        var busy by mutableStateOf(false)
+        compose.setContent {
+            TrackerTheme {
+                var selected by remember { mutableStateOf("diary") }
+                DiaryTypePicker(listOf(DiaryType("diary", "Дневник"), DiaryType("custom", "Своя запись")), selected, busy,
+                    select = { selected = it; choice = it }, refresh = {})
+            }
+        }
+        compose.onNodeWithTag("diary-type-custom").assertHeightIsAtLeast(48.dp).performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals("custom", choice); busy = true }
+        compose.onNodeWithTag("diary-type-diary").assertIsNotEnabled()
+        compose.onNodeWithTag("refresh-diary-types").assertIsNotEnabled()
+    }
+
     @Test fun categoryAndProjectSelectorsExposeChoiceAndKeepTouchTargets() {
         var choice = TaskCategory.ACTIVE
         compose.setContent {

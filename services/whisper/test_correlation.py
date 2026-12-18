@@ -39,3 +39,22 @@ def test_recording_correlation_in_runtime_and_errors_is_cleared(monkeypatch, cap
         assert "recording_id" not in event and event["request_id"] != request_id
     assert app.REQUEST_CONTEXT.get() == {}
     assert "private audio" not in str(correlated) and "private transcript" not in str(correlated)
+
+
+def test_load_diagnostic_does_not_change_public_error(monkeypatch):
+    from model_runtime import ProcessingError
+    monkeypatch.setenv("PTS_ASR_KEY", "isolated-test-key")
+    class Runtime:
+        async def transcribe(self, _source, _output):
+            app.log("model_worker_failed", error_code="MODEL_LOAD_FAILED",
+                    exception_type="RuntimeError", exception_message="private diagnostic")
+            raise ProcessingError("ASR_UNAVAILABLE")
+    monkeypatch.setattr(app, "RUNTIME", Runtime())
+    async def post():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app), base_url="http://test") as client:
+            return await client.post("/v1/transcribe", content=b"synthetic audio", headers={
+                "Authorization": "Bearer isolated-test-key", "Content-Type": "audio/mpeg"})
+    response = asyncio.run(post())
+    assert response.status_code == 503
+    assert response.json() == {"error": {"code": "ASR_UNAVAILABLE", "message": "Speech processing failed", "retryable": True}}
+    assert "private diagnostic" not in response.text and "MODEL_LOAD_FAILED" not in response.text

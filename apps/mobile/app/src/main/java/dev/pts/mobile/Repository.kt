@@ -39,12 +39,25 @@ fun Context.repository(): Repository = (applicationContext as TrackerApplication
 class Repository(private val context: Context, databaseName: String = "tracker.sqlite", settingsNamespace: String = "connection") {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val database = Room.databaseBuilder(context, TrackerDatabase::class.java, databaseName)
-        .addMigrations(TrackerDatabase.MIGRATION_1_2).build()
+        .addMigrations(TrackerDatabase.MIGRATION_1_2, TrackerDatabase.MIGRATION_2_3, TrackerDatabase.MIGRATION_3_4).build()
     val dao = database.dao()
     val settings = SecureSettings(context, settingsNamespace)
     val ready = MutableStateFlow(false)
     val message = MutableStateFlow<String?>(null)
     val connected = MutableStateFlow<ConnectionSettings?>(null)
+    val diaryTypes = MutableStateFlow(listOf(DiaryType("diary", "Дневник")))
+    private val typeCache = context.getSharedPreferences("pts.diary-types.$settingsNamespace", Context.MODE_PRIVATE)
+
+    private fun loadDiaryTypes(cfg: ConnectionSettings, info: JSONObject): List<DiaryType> {
+        if (info.optJSONObject("capabilities")?.optBoolean("diary_types") != true) return listOf(DiaryType("diary", "Дневник"))
+        return DiaryType.parse(ApiClient(cfg).get("/v1/diary/types").getJSONArray("types"))
+    }
+    private fun saveDiaryTypes(cfg: ConnectionSettings, types: List<DiaryType>) {
+        val array = org.json.JSONArray()
+        types.forEach { array.put(JSONObject().put("id", it.id).put("name", it.name)) }
+        check(typeCache.edit().putString(cfg.serverId, array.toString()).commit()) { "Не удалось сохранить типы дневника" }
+        diaryTypes.value = types
+    }
     val audioDirectory = File(context.filesDir, "recordings").apply { mkdirs() }
 
     fun pcm(id: String): File = File(audioDirectory, "${UUID.fromString(id)}.pcm")
@@ -54,6 +67,7 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
     fun initialize(schedule: Boolean = true) {
         try {
             connected.value = settings.load()
+            connected.value?.let { cfg -> typeCache.getString(cfg.serverId, null)?.let { diaryTypes.value = DiaryType.parse(org.json.JSONArray(it)) } }
             for (row in dao.recordings()) {
                 if (row.status == "recording" && RecordingService.activeId != row.id) {
                     val file = pcm(row.id)
@@ -82,6 +96,8 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
         require(pending.all { it.databaseId.isEmpty() || it.databaseId == databaseId }) { "На сервере другая база. Очередь сохранена и не отправлена." }
         val verified = proposed.copy(serverId = serverId, databaseId = databaseId)
         val projects = loadProjects(verified)
+        val types = loadDiaryTypes(verified, info)
+        saveDiaryTypes(verified, types)
         settings.save(verified)
         connected.value = verified
         database.runInTransaction { dao.clearProjects(); dao.putProjects(projects) }
@@ -95,6 +111,7 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
         checkIdentity(cfg.serverId, cfg.databaseId, info)
         val updated = cfg.copy(databaseId = info.optNullable("database_id").orEmpty())
         val projects = loadProjects(updated)
+        saveDiaryTypes(updated, loadDiaryTypes(updated, info))
         settings.save(updated); connected.value = updated
         database.runInTransaction { dao.clearProjects(); dao.putProjects(projects) }
         message.value = "Проекты обновлены"
@@ -110,15 +127,17 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
         } }
     }
 
-    fun createDraft(kind: String, projectId: String?, category: String = TaskCategory.ACTIVE): RecordingRow {
+    fun createDraft(kind: String, projectId: String?, category: String = TaskCategory.ACTIVE, diaryType: String = "diary"): RecordingRow {
         require(kind in setOf("task", "diary"))
         val draftCategory = if (kind == "task") TaskCategory.requireValid(category) else TaskCategory.ACTIVE
         val cfg = settings.load() ?: throw IllegalStateException("Сначала подключитесь к серверу в настройках")
         require(cfg.serverId.isNotBlank()) { "Сначала проверьте подключение" }
         require(RecordingService.activeId == null) { "Сначала поставьте текущую запись на паузу" }
         val project = if (kind == "task") dao.projects().find { it.id == projectId } ?: throw IllegalArgumentException("Выберите проект") else null
+        if (kind == "diary") require(diaryTypes.value.any { it.id == diaryType }) { "Выберите доступный тип дневника" }
         checkSpace(16L * 1024 * 1024)
-        val row = RecordingRow(UUID.randomUUID().toString(), kind, project?.id, project?.name.orEmpty(), Instant.now().toString(), cfg.endpoint, cfg.serverId, cfg.databaseId, category = draftCategory)
+        val startedAt = Instant.now()
+        val row = RecordingRow(UUID.randomUUID().toString(), kind, project?.id, project?.name.orEmpty(), startedAt.toString(), cfg.endpoint, cfg.serverId, cfg.databaseId, category = draftCategory, diaryType = if (kind == "diary") diaryType else "diary", diaryDate = if (kind == "diary") startedAt.atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() else null)
         FileOutputStream(pcm(row.id)).use { it.fd.sync() }
         syncDirectory(audioDirectory)
         dao.insert(row)
@@ -180,7 +199,24 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
             val audio = mp3(id)
             require(audio.exists() && audio.length() == row.audioBytes && sha256(audio) == row.audioSha) { "Локальная MP3 повреждена. Исходная запись не будет подменена." }
             dao.update(row.copy(status = "uploading", error = null, errorCode = null))
-            api.upload(row, audio)
+            val supportsDiary = info.optJSONObject("capabilities")?.optBoolean("diary_types") == true
+            // An upgraded installation may have lost the ACK before this field existed.
+            // Recover that UUID before choosing a new wire representation.
+            val recovered = if (row.kind == "diary" && row.diaryMetadataSent == null) {
+                try { api.get("/v1/recordings/$id") }
+                catch (error: ApiException) { if (error.httpStatus == 404) null else throw error }
+            } else null
+            if (row.kind == "diary" && row.diaryType != "diary" && !supportsDiary && recovered == null)
+                throw ApiException("DIARY_TYPE_UNSUPPORTED", "Сервер не поддерживает выбранный тип дневника. Обновите сервер; запись сохранена.", false)
+            if (row.kind == "diary" && row.diaryMetadataSent == null) {
+                val metadata = recovered?.getJSONObject("recording")?.let {
+                    !(row.diaryType == "diary" && it.optNullable("diary_date") == null &&
+                        it.optNullable("diary_type") in listOf(null, "diary"))
+                } ?: supportsDiary
+                row = row.copy(diaryMetadataSent = metadata)
+                dao.update(row) // Durable before PUT, including a lost response/restart.
+            }
+            recovered ?: api.upload(row, audio, row.diaryMetadataSent == true)
         } else if (row.retryRequestId != null) {
             api.post("/v1/recordings/$id/retry", JSONObject().put("request_id", row.retryRequestId))
         } else api.get("/v1/recordings/$id")
@@ -190,6 +226,17 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
         val acknowledgedCategory = record.optNullable("category")
         val categoryMatches = if (row.kind == "task") acknowledgedCategory == row.category || (row.category == TaskCategory.ACTIVE && acknowledgedCategory == null) else acknowledgedCategory == null
         if (!categoryMatches) throw ApiException("CATEGORY_MISMATCH", "Категория в подтверждении сервера не совпадает. Локальный файл сохранён.", false)
+        if (row.kind == "diary") {
+            if (row.diaryMetadataSent == null) {
+                row = row.copy(diaryMetadataSent = !(row.diaryType == "diary" &&
+                    record.optNullable("diary_date") == null && record.optNullable("diary_type") in listOf(null, "diary")))
+                dao.update(row)
+            }
+            val metadataSent = row.diaryMetadataSent == true
+            val typeMatches = record.optNullable("diary_type") == row.diaryType || (!metadataSent && row.diaryType == "diary" && record.optNullable("diary_type") == null)
+            val dateMatches = if (metadataSent) record.optNullable("diary_date") == row.diaryDate else record.optNullable("diary_date") == null
+            if (!typeMatches || !dateMatches) throw ApiException("DIARY_METADATA_MISMATCH", "Тип или дата в подтверждении не совпадают. Локальный файл сохранён.", false)
+        }
         val state = record.getString("state")
         require(state in setOf("accepted", "transcribing", "transcribed", "processing", "ready", "failed")) { "Неизвестное состояние записи" }
         val error = record.optJSONObject("error")

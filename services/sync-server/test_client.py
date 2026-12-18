@@ -28,7 +28,10 @@ STATES = {"accepted", "transcribing", "transcribed", "processing", "ready", "fai
 
 
 class ClientError(Exception):
-    pass
+    def __init__(self, message, http_status=0, code=None):
+        super().__init__(message)
+        self.http_status = http_status
+        self.code = code
 
 
 def server_url(value: str, allow_http: bool = False) -> str:
@@ -118,7 +121,7 @@ class Client:
                 pass
             finally:
                 error.close()
-            raise ClientError(f"Сервер отклонил запрос: HTTP {error.code}, {code}") from None
+            raise ClientError(f"Сервер отклонил запрос: HTTP {error.code}, {code}", error.code, code) from None
         except (ssl.SSLError, urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
             raise ClientError("Не удалось выполнить запрос; проверьте адрес, TLS и доступность сервера. Для upload повторите ту же команду с прежним state-файлом; для retry также используйте напечатанный --request-id") from None
         except (ValueError, UnicodeError, RecursionError):
@@ -200,7 +203,7 @@ def prepare_upload(path: Path, state_path: Path, server: str, kind: str, project
 
 def recording(response: dict, expected_id: str) -> dict:
     row = response.get("recording")
-    if not isinstance(row, dict) or row.get("id") != expected_id or row.get("state") not in STATES:
+    if not isinstance(row, dict) or row.get("id") != expected_id or (not isinstance(row.get("state"), str) or row["state"] not in STATES):
         raise ClientError("Ответ содержит другую запись или неизвестный статус")
     return row
 

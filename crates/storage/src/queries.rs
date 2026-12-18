@@ -240,12 +240,15 @@ impl SqlStore<'_> {
                     .is_none_or(|q| fold(&t.title).contains(q) || fold(&t.description).contains(q))
                 && input
                     .has_dates
-                    .is_none_or(|yes| yes == (t.planned_on.is_some() || t.due.is_some()))
-                && range(
-                    t.planned_on.as_deref(),
-                    input.planned_from.as_deref(),
-                    input.planned_to.as_deref(),
-                )
+                    .is_none_or(|yes| yes == (!task_planned_dates(t).is_empty() || t.due.is_some()))
+                && ((input.planned_from.is_none() && input.planned_to.is_none())
+                    || task_planned_dates(t).iter().any(|planned| {
+                        range(
+                            Some(planned),
+                            input.planned_from.as_deref(),
+                            input.planned_to.as_deref(),
+                        )
+                    }))
                 && range(
                     due.as_deref(),
                     input.due_from.as_deref(),
@@ -349,11 +352,14 @@ impl SqlStore<'_> {
                 return None;
             }
             let due = due_day(t, zone);
-            let planned = t.planned_on.as_deref().and_then(|s| day(s).ok());
+            let planned = task_planned_dates(t)
+                .into_iter()
+                .filter_map(|s| day(s).ok())
+                .collect::<Vec<_>>();
             if input.view == "upcoming" {
-                return [due, planned]
+                return due
                     .into_iter()
-                    .flatten()
+                    .chain(planned.iter().copied())
                     .filter(|d| *d > today && d.signed_duration_since(today) <= Days::days(30))
                     .min()
                     .map(|d| d.to_string());
@@ -368,7 +374,11 @@ impl SqlStore<'_> {
                 Some("overdue".into())
             } else if due == Some(today) {
                 Some("due_today".into())
-            } else if planned.is_some_and(|d| d <= today) {
+            } else if if t.extensions.contains_key(PLANNED_DATES_KEY) {
+                planned.contains(&today)
+            } else {
+                planned.iter().any(|d| *d <= today)
+            } {
                 Some("planned".into())
             } else if t.status == TaskStatus::Doing {
                 Some("doing".into())

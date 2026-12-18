@@ -26,7 +26,7 @@ fn close_participant(db: &rusqlite::Connection, job: &Job) -> Result<()> {
 fn claim_models(state: &State, models: &Models) -> Result<Option<Job>> {
     let mut db = state.lock()?;
     let tx = db.transaction()?;
-    let eligible = "state IN ('accepted','transcribed') AND next_attempt<=?1 AND ((stage='asr' AND ?2) OR (stage='llm' AND ?3 AND kind='task' AND (blocked_protocol IS NULL OR blocked_protocol!='processor')))";
+    let eligible = "state IN ('accepted','transcribed') AND next_attempt<=?1 AND ((stage='asr' AND ?2) OR (stage='llm' AND ?3 AND ((kind='task' AND (blocked_protocol IS NULL OR blocked_protocol!='processor')) OR (kind='diary' AND EXISTS(SELECT 1 FROM meta WHERE key='processor_diary_supported' AND value='true')))))";
     let args = params![
         chrono::Utc::now().timestamp(),
         models.asr_enabled(),
@@ -103,7 +103,7 @@ fn claim_models(state: &State, models: &Models) -> Result<Option<Job>> {
             return Ok(None);
         }
     }
-    let job = tx.query_row(&format!("SELECT id,kind,project_id,created_at,stage,transcript,task_id,attempts,category FROM recordings WHERE {eligible}{batch_filter} ORDER BY created_at,id LIMIT 1"),args,|r|Ok(Job{id:r.get(0)?,kind:r.get(1)?,project:r.get(2)?,stage:r.get(4)?,transcript:r.get(5)?,task_id:r.get(6)?,attempts:r.get(7)?,category:r.get(8)?})).optional()?;
+    let job = tx.query_row(&format!("SELECT id,kind,project_id,created_at,stage,transcript,task_id,attempts,category FROM recordings WHERE {eligible}{batch_filter} ORDER BY queue_order,created_at,id LIMIT 1"),args,|r|Ok(Job{id:r.get(0)?,kind:r.get(1)?,project:r.get(2)?,stage:r.get(4)?,transcript:r.get(5)?,task_id:r.get(6)?,attempts:r.get(7)?,category:r.get(8)?})).optional()?;
     if let Some(j) = &job {
         tx.execute(
             "UPDATE recordings SET state=?1 WHERE id=?2",
@@ -152,6 +152,9 @@ fn attempt_failure_event(
     if retryable && let Some((_, next, delay)) = scheduled {
         event["next_attempt"] = json!(next);
         event["delay_seconds"] = json!(delay);
+        if job.kind == "diary" && job.stage == "llm" {
+            event["queue_position"] = json!("tail");
+        }
     }
     event
 }
@@ -187,7 +190,13 @@ fn failed(state: &State, job: &Job, error: Error) -> Result<()> {
         )?;
         // Model servers may be offline for hours. Cap the delay, not retries.
         let delays = [5, 15, 60, 300, 900];
-        let delay = delays[attempts.clamp(0, (delays.len() - 1) as i64) as usize];
+        let diary_invalid =
+            job.kind == "diary" && job.stage == "llm" && error.code == "INVALID_MODEL_OUTPUT";
+        let delay = if diary_invalid {
+            60
+        } else {
+            delays[attempts.clamp(0, (delays.len() - 1) as i64) as usize]
+        };
         let next = chrono::Utc::now().timestamp() + if retryable { delay } else { 0 };
         let attempt = attempts.saturating_add(1);
         let details = json!({"code":error.code,"message":error.message,"retryable":retryable});
@@ -209,6 +218,9 @@ fn failed(state: &State, job: &Job, error: Error) -> Result<()> {
                 attempt,
             ],
         )?;
+        if retryable && job.kind == "diary" && job.stage == "llm" {
+            db.execute("UPDATE recordings SET queue_order=(SELECT COALESCE(MAX(queue_order),0)+1 FROM recordings) WHERE id=?1", [&job.id])?;
+        }
         close_participant(&db, job)?;
         db.commit()?;
         Ok((attempt, next, delay))
@@ -493,12 +505,13 @@ async fn task_request(
     models: &Models,
     job: &Job,
     text: &str,
+    prompts: Value,
 ) -> Result<TaskResult> {
     let mut log = ModelRequestLog::new_route_service(job, "/v2/process", "processor");
     let result = async {
         let response = client.post(format!("{}/v2/process",models.processor_url.trim_end_matches('/')))
             .bearer_auth(&models.processor_key).timeout(Duration::from_secs(models.processor_timeout_seconds))
-            .json(&json!({"mode":"task","recording_id":job.id,"request_id":log.request_id,"text":text})).send().await.map_err(|e| ResponseFailure { error: Error::new(StatusCode::SERVICE_UNAVAILABLE,"PROCESSOR_UNAVAILABLE","Text processor unavailable"),kind:if e.is_timeout(){"timeout"}else if e.is_connect(){"connect"}else{"request"}})?;
+            .json(&json!({"mode":"task","recording_id":job.id,"request_id":log.request_id,"text":text,"prompts":prompts})).send().await.map_err(|e| ResponseFailure { error: Error::new(StatusCode::SERVICE_UNAVAILABLE,"PROCESSOR_UNAVAILABLE","Text processor unavailable"),kind:if e.is_timeout(){"timeout"}else if e.is_connect(){"connect"}else{"request"}})?;
         let status = response.status(); log.status = Some(status.as_u16());
         if response.content_length().is_some_and(|n| n>524288) { return Err(ResponseFailure::invalid(invalid_output())); }
         let mut bytes=Vec::new(); let mut stream=response.bytes_stream();
@@ -516,6 +529,56 @@ async fn task_request(
             return Err(ResponseFailure {error:Error::new(if permanent {StatusCode::UNPROCESSABLE_ENTITY}else{StatusCode::SERVICE_UNAVAILABLE},code,"Text processing rejected the request"),kind:"http"});
         }
         parse_task_result(value).map_err(ResponseFailure::invalid)
+    }.await;
+    match result {
+        Ok(value) => {
+            log.finish("success", None, None);
+            Ok(value)
+        }
+        Err(f) => {
+            log.finish("error", Some(f.error.code), Some(f.kind));
+            Err(f.error)
+        }
+    }
+}
+async fn diary_request(
+    client: &reqwest::Client,
+    models: &Models,
+    job: &Job,
+    text: &str,
+    prompts: Value,
+    diary_type: &str,
+    known_themes: Vec<String>,
+) -> Result<Value> {
+    let mut log = ModelRequestLog::new_route_service(job, "/v2/process", "processor");
+    let result = async {
+        let response = client.post(format!("{}/v2/process",models.processor_url.trim_end_matches('/')))
+            .bearer_auth(&models.processor_key).timeout(Duration::from_secs(models.processor_timeout_seconds))
+            .json(&json!({"mode":"diary","recording_id":job.id,"request_id":log.request_id,"text":text,"prompts":prompts,"diary_type":diary_type,"known_themes":known_themes})).send().await.map_err(|e| ResponseFailure { error: Error::new(StatusCode::SERVICE_UNAVAILABLE,"PROCESSOR_UNAVAILABLE","Text processor unavailable"),kind:if e.is_timeout(){"timeout"}else if e.is_connect(){"connect"}else{"request"}})?;
+        let status = response.status(); log.status = Some(status.as_u16());
+        if response.content_length().is_some_and(|n| n>524288) { return Err(ResponseFailure::invalid(invalid_output())); }
+        let mut bytes=Vec::new(); let mut stream=response.bytes_stream();
+        while let Some(chunk)=stream.next().await {
+            let chunk=chunk.map_err(|error|ResponseFailure{error:Error::new(StatusCode::SERVICE_UNAVAILABLE,"PROCESSOR_UNAVAILABLE","Interrupted processor response"),kind:if error.is_timeout(){"timeout"}else{"body"}})?;
+            if bytes.len()+chunk.len()>524288 { return Err(ResponseFailure::invalid(invalid_output())); } bytes.extend_from_slice(&chunk);
+        }
+        let value:Value=match serde_json::from_slice(&bytes) { Ok(value)=>value, Err(_) if !status.is_success()=>json!({}), Err(_)=>return Err(ResponseFailure::invalid(invalid_output())) };
+        if !status.is_success() {
+            let code = match value["error"]["code"].as_str().unwrap_or("") {
+                "UNAUTHORIZED"=>"UNAUTHORIZED", "INVALID_REQUEST"=>"INVALID_REQUEST", "TEXT_TOO_LARGE"=>"TEXT_TOO_LARGE", "CONTEXT_LIMIT"=>"CONTEXT_LIMIT", "MODE_NOT_SUPPORTED"=>"MODE_NOT_SUPPORTED",
+                "LLM_GATEWAY_UNAVAILABLE"=>"LLM_GATEWAY_UNAVAILABLE", "INVALID_GATEWAY_RESPONSE"=>"INVALID_GATEWAY_RESPONSE", "PROCESSOR_UNAVAILABLE"=>"PROCESSOR_UNAVAILABLE", "GPU_STATE_INVALID"=>"GPU_STATE_INVALID", "GPU_RECOVERY_REQUIRED"=>"GPU_RECOVERY_REQUIRED", "GPU_BUSY"=>"GPU_BUSY", "SERVICE_BUSY"=>"SERVICE_BUSY", "OLLAMA_UNAVAILABLE"=>"OLLAMA_UNAVAILABLE", "MODEL_OOM"=>"MODEL_OOM", "MODEL_TIMEOUT"=>"MODEL_TIMEOUT", "MODEL_NOT_READY"=>"MODEL_NOT_READY", "CONTEXT_CHECK_UNAVAILABLE"=>"CONTEXT_CHECK_UNAVAILABLE", "INVALID_MODEL_OUTPUT"=>"INVALID_MODEL_OUTPUT", _=>"MODEL_ERROR"
+            };
+            let permanent=matches!(code,"UNAUTHORIZED"|"INVALID_REQUEST"|"TEXT_TOO_LARGE"|"CONTEXT_LIMIT"|"MODE_NOT_SUPPORTED") || (code=="MODEL_ERROR" && status.is_client_error() && status!=StatusCode::TOO_MANY_REQUESTS);
+            return Err(ResponseFailure {error:Error::new(if permanent {StatusCode::UNPROCESSABLE_ENTITY}else{StatusCode::SERVICE_UNAVAILABLE},code,"Text processing rejected the request"),kind:"http"});
+        }
+        let allowed=["mode","title","text","themes","model","prompt_version","mock"];
+        let valid=value.as_object().is_some_and(|o|o.len()==allowed.len()&&o.keys().all(|k|allowed.contains(&k.as_str())))
+          && value["mode"]=="diary" && value["mock"]==false
+          && ["title","text","model","prompt_version"].iter().all(|k|value[k].as_str().is_some_and(|s|!s.trim().is_empty()))
+          && value["title"].as_str().is_some_and(|s|s.chars().count()<=300&&!s.contains(['\n','\r','\u{2028}','\u{2029}']))
+          && value["text"].as_str().is_some_and(|s|s.len()<=65536)
+          && value["themes"].as_array().is_some_and(|a|!a.is_empty()&&a.len()<=100&&a.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty()&&s.chars().count()<=120&&!s.chars().any(|c|c.is_control()))));
+        if !valid {return Err(ResponseFailure::invalid(invalid_output()))} Ok(value)
     }.await;
     match result {
         Ok(value) => {
@@ -548,9 +611,14 @@ async fn process(
         let text = asr_request(request, job).await?;
         let mut db = state.lock()?;
         let tx = db.transaction()?;
+        if job.kind == "diary" {
+            crate::diary::source_in_tx(state, &tx, &job.id, "Texts", "txt", text.as_bytes())?;
+        }
         tx.execute("UPDATE recordings SET transcript=?1,state='transcribed',stage='llm',attempts=0,next_attempt=0,error=NULL WHERE id=?2",params![text,job.id])?;
         close_participant(&tx, job)?;
         tx.commit()?;
+        drop(db);
+        crate::diary::reconcile(state)?;
         return Ok(());
     }
     let text = job
@@ -564,7 +632,39 @@ async fn process(
             "Transcript is saved but exceeds the current LLM/task limit",
         ));
     }
-    let result = task_request(client, models, job, text).await?;
+    let config = crate::diary::config(&*state.lock()?)?;
+    if job.kind == "diary" {
+        let type_id: String = state.lock()?.query_row(
+            "SELECT COALESCE(diary_type,'diary') FROM recordings WHERE id=?1",
+            [&job.id],
+            |r| r.get(0),
+        )?;
+        let t = config
+            .diary_types
+            .iter()
+            .find(|t| t.id == type_id)
+            .ok_or_else(|| Error::bad("Missing diary type"))?;
+        let known = crate::diary::known_themes(&*state.lock()?)?;
+        let result = diary_request(
+            client,
+            models,
+            job,
+            text,
+            json!({"correct":t.correct_prompt,"themes":t.themes_prompt,"title":t.title_prompt}),
+            &type_id,
+            known,
+        )
+        .await?;
+        return crate::diary::publish(state, &job.id, &result);
+    }
+    let result = task_request(
+        client,
+        models,
+        job,
+        text,
+        json!({"task":config.task_prompt}),
+    )
+    .await?;
     let processed = result.description.clone();
     let mut db = state.lock()?;
     let tx = db.transaction()?;
@@ -633,6 +733,26 @@ pub async fn run_once(state: Shared) -> Result<bool> {
     let Some(models) = state.models.as_ref() else {
         return Ok(false);
     };
+    let waiting:bool=state.lock()?.query_row("SELECT EXISTS(SELECT 1 FROM recordings WHERE kind='diary' AND stage='llm' AND state='transcribed')",[],|r|r.get(0))?;
+    if waiting && models.processor_enabled() {
+        let supported = match model_client(None)?
+            .get(format!(
+                "{}/health",
+                models.processor_url.trim_end_matches('/')
+            ))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r
+                .json::<Value>()
+                .await
+                .ok()
+                .is_some_and(|v| v["capabilities"]["diary"] == true),
+            _ => false,
+        };
+        state.lock()?.execute("INSERT INTO meta(key,value) VALUES('processor_diary_supported',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[if supported{"true"}else{"false"}])?;
+    }
     let Some(job) = claim_models(&state, models)? else {
         return Ok(false);
     };
@@ -647,6 +767,16 @@ pub async fn run_once(state: Shared) -> Result<bool> {
         Err(error) => Err(error),
     };
     if let Err(error) = result {
+        let stage: String = state.lock()?.query_row(
+            "SELECT stage FROM recordings WHERE id=?1",
+            [&job.id],
+            |r| r.get(0),
+        )?;
+        // Metadata already committed; recover the projection before another job,
+        // without repeating a successful ASR/LLM operation or consuming attempts.
+        if stage != job.stage {
+            return Err(error);
+        }
         failed(&state, &job, error)?
     }
     Ok(true)
@@ -1082,6 +1212,88 @@ mod tests {
                 .unwrap()["transcript"],
             "saved transcript"
         );
+    }
+
+    #[test]
+    fn invalid_diary_cycles_return_to_tail_without_retry_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path().into(), None).unwrap();
+        // Existing task jobs sharing a queue position retain created_at order.
+        let late = insert_job(&state, "llm");
+        let early = insert_job(&state, "llm");
+        state.lock().unwrap().execute(
+            "UPDATE recordings SET created_at=CASE WHEN id=?1 THEN '2026-01-01T00:00:00Z' ELSE '2026-01-02T00:00:00Z' END",
+            [&early],
+        ).unwrap();
+        assert_eq!(claim(&state, false, true).unwrap().unwrap().id, early);
+        state
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE recordings SET state='ready',stage='done' WHERE id=?1",
+                [&early],
+            )
+            .unwrap();
+        assert_eq!(claim(&state, false, true).unwrap().unwrap().id, late);
+        state
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE recordings SET state='ready',stage='done' WHERE id=?1",
+                [&late],
+            )
+            .unwrap();
+        state
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO meta VALUES('processor_diary_supported','true')",
+                [],
+            )
+            .unwrap();
+        let first = insert_job(&state, "llm");
+        let second = insert_job(&state, "llm");
+        state.lock().unwrap().execute(
+            "UPDATE recordings SET kind='diary',queue_order=CASE WHEN id=?1 THEN 1 ELSE 2 END WHERE id IN (?1,?2)",
+            params![first, second],
+        ).unwrap();
+        let job = claim(&state, false, true).unwrap().unwrap();
+        assert_eq!(job.id, first);
+        failed(&state, &job, invalid_output()).unwrap();
+        let next = claim(&state, false, true).unwrap().unwrap();
+        assert_eq!(next.id, second);
+        state
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE recordings SET state='ready',stage='done' WHERE id=?1",
+                [&second],
+            )
+            .unwrap();
+        // More cycles than the stage's three immediate attempts remain queued.
+        for _ in 0..8 {
+            state
+                .lock()
+                .unwrap()
+                .execute("UPDATE recordings SET next_attempt=0 WHERE id=?1", [&first])
+                .unwrap();
+            let job = claim(&state, false, true).unwrap().unwrap();
+            assert_eq!(job.id, first);
+            failed(&state, &job, invalid_output()).unwrap();
+            let (attempts, next, saved_state): (i64, i64, String) = state
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT attempts,next_attempt,state FROM recordings WHERE id=?1",
+                    [&first],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert!(attempts > 1);
+            assert!(next >= chrono::Utc::now().timestamp() + 58);
+            assert_eq!(saved_state, "transcribed");
+            assert!(claim(&state, false, true).unwrap().is_none());
+        }
     }
 
     #[test]

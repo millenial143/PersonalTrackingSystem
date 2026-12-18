@@ -1,0 +1,217 @@
+import asyncio
+import json
+from uuid import uuid4
+import httpx
+import pytest
+from test_processor import settings, payload, response, post
+from pts_processor.api import create_app
+from pts_processor.chain import TaskChain, render_diary_prompt
+
+
+def diary(**changes):
+    return payload(mode="diary", diary_type="custom", known_themes=["Память"], **changes)
+
+
+def fixture_reply(request, stage):
+    return response(request, ["Полный исправленный текст. 12 файлов не удалять.",
+                              "<theme>Память</theme>", "Не удалять файлы"][stage])
+
+
+def test_diary_three_calls_plain_outputs_actuarius_order_and_safe_logs(capsys):
+    async def run():
+        sent = []
+        def handler(request):
+            sent.append(json.loads(request.content))
+            return fixture_reply(request, (len(sent)-1) % 3)
+        config = settings(); chain = TaskChain(config, httpx.MockTransport(handler))
+        body = diary(prompts={"correct": "Исправление {text}", "themes": "Темы {text} {themes}", "title": "Название {text}"})
+        first = await post(config, chain, body)
+        assert first.status_code == 200
+        result = first.json()
+        assert set(result) == {"mode", "title", "text", "themes", "model", "prompt_version", "mock"}
+        assert result["text"] == "Полный исправленный текст. 12 файлов не удалять."
+        assert result["themes"] == ["Память"]
+        assert result["mode"] == "diary" and result["mock"] is False
+        assert len(sent) == 3
+        assert sent[0]["messages"] == [{"role": "user", "content": "Исправление " + body["text"]}]
+        assert sent[1]["messages"] == [{"role": "user", "content": "Темы " + result["text"] + " Память, /n"}]
+        assert sent[2]["messages"] == [{"role": "user", "content": "Название #### Type: #custom\n\n" + result["text"]}]
+        assert all("response_format" not in item for item in sent)
+        assert len({item["request_id"] for item in sent}) == 3
+        body["prompts"]["themes"] = "Новые инструкции {text} {themes}"
+        second = await post(config, chain, body)
+        assert second.status_code == 200 and second.json()["prompt_version"] != result["prompt_version"]
+        body["prompts"]["title"] = "Другое название {text}"
+        third = await post(config, chain, body)
+        assert third.json()["prompt_version"] != second.json()["prompt_version"]
+    asyncio.run(run())
+    logs = capsys.readouterr().err
+    for stage in ("diary_correct", "diary_themes", "diary_title"):
+        assert '"stage": "' + stage + '"' in logs
+    assert "recording_id" in logs and "request_id" in logs
+    for secret in ("Полный исправленный", "Исправление", "Новые инструкции", "gateway-test", "processor-test"):
+        assert secret not in logs
+
+
+@pytest.mark.parametrize("stage,bad", [(0, ""), (0, " "),
+    (1, ""), (1, "[]"), (1, "<theme></theme>"), (1, "<theme>a</theme> extra"),
+    (1, "<theme>a</theme><theme>a</theme>"), (1, "<theme>x\u0085y</theme>"),
+    (1, "<theme>x\ud800</theme>"), (1, "<theme><theme>x</theme></theme>"),
+    (1, "<theme>" + "x"*121 + "</theme>"), (2, "title\nsecond"),
+    (2, "bad/name"), (2, "x"*301), (2, " ")])
+def test_diary_invalid_stage_three_attempts_preserve_prior_stages(stage, bad, capsys):
+    async def run():
+        sent=[]
+        def handler(request):
+            index=len(sent); sent.append(request)
+            return response(request, bad) if index >= stage else fixture_reply(request, index)
+        config=settings(); chain=TaskChain(config,httpx.MockTransport(handler))
+        result=await post(config,chain,diary())
+        assert result.status_code == 502 and result.json()["error"]["code"] == "INVALID_MODEL_OUTPUT"
+        assert result.json()["error"]["retryable"] is True
+        assert len(sent) == stage+3
+    asyncio.run(run())
+    logs=capsys.readouterr().err
+    assert logs.count('"event": "diary_stage_output_rejected"') == 3
+    assert '"event": "diary_stage_exhausted"' in logs
+    assert '"queue_retry_required": true' in logs
+
+
+def test_diary_retries_only_invalid_theme_then_continues_title():
+    async def run():
+        sent=[]
+        def handler(request):
+            index=len(sent); sent.append(json.loads(request.content))
+            if index == 1: return response(request, "no themes")
+            return fixture_reply(request, [0,1,1,2][index])
+        config=settings(); chain=TaskChain(config,httpx.MockTransport(handler))
+        result=await post(config,chain,diary())
+        assert result.status_code == 200 and len(sent)==4
+        assert sent[1]["messages"] == sent[2]["messages"]
+        assert sent[1]["request_id"] != sent[2]["request_id"]
+    asyncio.run(run())
+
+
+def test_diary_retries_gateway_invalid_output_and_length():
+    async def run():
+        calls=[]
+        def handler(request):
+            calls.append(request)
+            if len(calls)==1: return httpx.Response(502,json={"error":{"code":"INVALID_MODEL_OUTPUT"}})
+            if len(calls)==2: return response(request,"truncated",done_reason="length")
+            return fixture_reply(request,len(calls)-3)
+        config=settings(); chain=TaskChain(config,httpx.MockTransport(handler))
+        result=await post(config,chain,diary())
+        assert result.status_code==200 and len(calls)==5
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("change", [{"diary_type":None}, {"diary_type":"Bad"}, {"known_themes":["x"]*101},
+    {"prompts":{"task":"wrong"}}, {"prompts":{"correct":"x","metadata":"legacy"}},
+    {"prompts":{"correct":"x","themes":" ","title":"x"}}, {"known_themes":[12]}])
+def test_diary_bad_metadata_rejected_before_gateway(change):
+    async def run():
+        config=settings(); chain=TaskChain(config,httpx.MockTransport(lambda request: pytest.fail("gateway called")))
+        body=diary(); body.update(change)
+        result=await post(config,chain,body)
+        assert result.status_code == 422
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("missing", ["correct", "themes", "title"])
+def test_diary_prompt_cannot_drop_transcript(missing):
+    async def run():
+        config=settings(); chain=TaskChain(config,httpx.MockTransport(lambda request: pytest.fail("gateway called")))
+        prompts={"correct":"Correct {text}","themes":"Themes {text} {themes}","title":"Title {text}"}
+        prompts[missing]="Instructions without transcript placeholder"
+        result=await post(config,chain,diary(prompts=prompts))
+        assert result.status_code==422 and result.json()["error"]["code"]=="INVALID_REQUEST"
+    asyncio.run(run())
+
+
+def test_diary_theme_cancellation_closes_owned_gateway_stream():
+    async def run():
+        closed=asyncio.Event(); calls=[]
+        class Endless(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                await asyncio.Event().wait()
+                yield b""
+            async def aclose(self): closed.set()
+        def handler(request):
+            calls.append(request)
+            return response(request,"Исправленный текст") if len(calls)==1 else httpx.Response(200,stream=Endless())
+        config=settings(deadline=.2); chain=TaskChain(config,httpx.MockTransport(handler))
+        result=await post(config,chain,diary())
+        assert result.json()["error"]["code"] == "MODEL_TIMEOUT"
+        assert len(calls)==2 and closed.is_set()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("status,body,code", [(503,{"error":{"code":"MODEL_OOM"}},"MODEL_OOM"),
+    (401,{},"UNAUTHORIZED"), (413,{"error":{"code":"CONTEXT_LIMIT"}},"CONTEXT_LIMIT")])
+def test_diary_transport_configuration_errors_do_not_burn_local_attempts(status,body,code):
+    async def run():
+        calls=[]
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(status,json=body)
+        config=settings(); chain=TaskChain(config,httpx.MockTransport(handler))
+        result=await post(config,chain,diary())
+        assert result.json()["error"]["code"]==code and len(calls)==1
+    asyncio.run(run())
+
+
+def test_task_override_changes_prompt_and_version_without_diary_calls():
+    async def run():
+        sent=[]
+        def handler(request): sent.append(json.loads(request.content)); return response(request)
+        config=settings(); chain=TaskChain(config,httpx.MockTransport(handler))
+        result=await post(config,chain,payload(prompts={"task":"Новый промпт задачи"}))
+        assert result.status_code==200 and result.json()["mode"]=="task"
+        assert result.json()["prompt_version"] != chain.prompt_version
+        assert len(sent)==1 and sent[0]["messages"][0]["content"]=="Новый промпт задачи"
+        assert "response_format" in sent[0]
+    asyncio.run(run())
+
+
+def test_rendering_never_replaces_template_syntax_inside_user_text():
+    assert render_diary_prompt("{text} and {themes}", "{themes} {text}", ["{text}"]) == "{themes} {text} and {text}, /n"
+
+
+@pytest.mark.parametrize("prompt_size,status", [(0,200),(12000,413)])
+def test_diary_budgets_auxiliary_themes_without_truncating_correction(prompt_size,status):
+    async def run():
+        sent=[]
+        corrected="я"*28000
+        themes=[f"Тема {index} " + "ж"*100 for index in range(100)]
+        def handler(request):
+            data=json.loads(request.content); sent.append(data)
+            content=[corrected,"<theme>Память</theme>","Заголовок"][len(sent)-1]
+            return response(request,content)
+        config=settings(); chain=TaskChain(config,httpx.MockTransport(handler))
+        body=diary(prompts={"correct":"{text}","themes":"m"*prompt_size+"{text} <themes>{themes}</themes>","title":"{text}"})
+        body["known_themes"]=themes
+        result=await post(config,chain,body)
+        assert result.status_code==status
+        if status==200:
+            assert len(sent)==3 and result.json()["text"]==corrected
+            content=sent[1]["messages"][0]["content"]
+            assert content.startswith(corrected)
+            assert "Тема 0 " in content and themes[-1] not in content
+            assert len(content.encode()) <= 65536
+        else:
+            assert len(sent)==1 and result.json()["error"]["code"]=="TEXT_TOO_LARGE"
+        assert body["known_themes"]==themes
+    asyncio.run(run())
+
+
+def test_duplicate_input_keys_rejected_without_gateway():
+    async def run():
+        config=settings(); chain=TaskChain(config,httpx.MockTransport(lambda request: pytest.fail("gateway called")))
+        app=create_app(config,chain)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://processor.test") as client:
+                body=json.dumps(diary())[:-1]+',"mode":"task"}'
+                result=await client.post("/v2/process",content=body,headers={"Authorization":"Bearer processor-test","Content-Type":"application/json"})
+                assert result.status_code==422 and result.json()["error"]["code"]=="INVALID_REQUEST"
+    asyncio.run(run())

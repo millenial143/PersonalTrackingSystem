@@ -1,5 +1,9 @@
 //! Desktop-owned sync coordinator; never runs inside the serial local RPC loop.
+mod assets;
+pub(crate) mod automatic;
 mod diary;
+mod processing;
+mod reprocess;
 use super::{atomic_write, safe_open};
 use pts_domain::{ApiError, ErrorCode, Result};
 use pts_storage::sync::{self as storage, Snapshot};
@@ -23,9 +27,17 @@ pub(super) struct Settings {
     server_id: Option<Uuid>,
     diary_folder: String,
     allow_loopback_http: bool,
+    automatic_paused: bool,
 }
 pub(super) fn error(message: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::IntegrationUnavailable, message)
+}
+fn ambiguous_response(message: impl Into<String>) -> ApiError {
+    let mut error = error(message);
+    // The request may already have committed. Callers must replay their durable
+    // receipt instead of replacing its request_id or dropping pending state.
+    error.retryable = true;
+    error
 }
 pub(super) fn conflict(message: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::Conflict, message)
@@ -151,18 +163,20 @@ impl Remote {
             }
             request = request.json(value);
         }
-        let response=request.send().map_err(|_|error("Сервер недоступен или TLS-сертификат не прошёл проверку. Данные сохранены; повторите синхронизацию"))?;
+        let response=request.send().map_err(|_|ambiguous_response("Сервер недоступен или TLS-сертификат не прошёл проверку. Данные сохранены; повторите синхронизацию"))?;
         let status = response.status();
         let mut bytes = vec![];
         response
             .take(storage::LIMIT as u64 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| error("Ответ сервера не получен полностью; повторите запрос"))?;
+            .map_err(|_| {
+                ambiguous_response("Ответ сервера не получен полностью; повторите запрос")
+            })?;
         if bytes.len() > storage::LIMIT {
-            return Err(error("Ответ сервера превышает 64 MiB"));
+            return Err(ambiguous_response("Ответ сервера превышает 64 MiB"));
         }
-        let value: Value =
-            serde_json::from_slice(&bytes).map_err(|_| error("Сервер вернул некорректный JSON"))?;
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| ambiguous_response("Сервер вернул некорректный JSON"))?;
         if !status.is_success() {
             let mut e = ApiError::new(
                 if status.as_u16() == 409 {
@@ -210,12 +224,40 @@ fn check_context(root: &Path, expected: &str) -> Result<()> {
 /// Called only by the owner desktop command. Never added to MCP allowlists.
 pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Result<Value> {
     check_context(root, expected)?;
+    if method == "automatic" {
+        return automatic::run(root, expected);
+    }
     let lock = safe_open(&root.join("sync-operation.lock"), true, false).map_err(error)?;
     lock.try_lock()
         .map_err(|_| ApiError::new(ErrorCode::Busy, "Синхронизация уже выполняется"))?;
     let mut settings = load(root)?;
     match method {
         "get" => Ok(exposed(&settings)),
+        "reset_binding" => {
+            if params["confirm"].as_bool() != Some(true) {
+                return Err(ApiError::field(
+                    "confirm",
+                    "Подтвердите отключение прежнего сервера",
+                ));
+            }
+            let expected_server = params["expected_server_id"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .ok_or_else(|| {
+                    ApiError::field("expected_server_id", "Укажите ID прежнего сервера")
+                })?;
+            if settings.server_id.is_some_and(|id| id != expected_server) {
+                return Err(conflict("Привязка сервера изменилась. Обновите настройки"));
+            }
+            check_context(root, expected)?;
+            // Only forget the identity. Per-server history and all local data remain intact.
+            if settings.server_id.is_some() {
+                settings.server_id = None;
+                settings.automatic_paused = true;
+                write_json(&root.join("sync-settings.json"), &settings)?;
+            }
+            Ok(exposed(&settings))
+        }
         "save" => {
             let origin = params["origin"]
                 .as_str()
@@ -234,14 +276,41 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
             if address_changed && settings.server_id.is_some() {
                 Remote::new(settings.clone())?.snapshot()?;
             }
+            settings.automatic_paused = false;
             write_json(&root.join("sync-settings.json"), &settings)?;
             Ok(exposed(&settings))
         }
-        "test" | "database" | "restore" | "diary" | "diary.resolve" => {
+        "processing.get" | "processing.save" | "processing.resolve" => {
+            processing::local(root, &settings, method, &params)
+        }
+        "test" | "database" | "restore" | "diary" | "diary.resolve" | "assets.resolve"
+        | "processing.sync" | "diary.reprocess" => {
+            if method == "diary.reprocess"
+                && params["server_id"].as_str()
+                    != settings.server_id.map(|id| id.to_string()).as_deref()
+            {
+                return Err(conflict(
+                    "Изменилась привязка сервера. Повторная обработка не отправлена",
+                ));
+            }
+            if let Some(server) = params.get("automatic_server_id") {
+                if settings.automatic_paused
+                    || settings
+                        .server_id
+                        .map(|id| json!(id))
+                        .unwrap_or(Value::Null)
+                        != *server
+                {
+                    return Err(conflict(
+                        "Привязка изменена; автоматическая синхронизация остановлена",
+                    ));
+                }
+            }
             let remote = Remote::new(settings.clone())?;
             let snapshot = remote.snapshot()?;
-            if settings.server_id.is_none() {
+            if settings.server_id.is_none() || settings.automatic_paused {
                 settings.server_id = Some(snapshot.server_id);
+                settings.automatic_paused = false;
                 write_json(&root.join("sync-settings.json"), &settings)?;
             }
             check_context(root, expected)?;
@@ -269,7 +338,23 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                     storage::restore_file(root, expected, Path::new(path), &snapshot)?;
                     Ok(json!({"path":path,"database_id":snapshot.database_id}))
                 }
-                "diary" => diary::run(root, &settings, &remote, &params),
+                "processing.sync" => processing::synchronize(root, &settings, &remote),
+                "diary.reprocess" => reprocess::run(root, &settings, &remote, &params),
+                "assets.resolve" => assets::resolve(root, &settings, &remote, &params),
+                "diary" => {
+                    let info = remote.request(Method::GET, "/v1/info", None)?;
+                    if info["capabilities"]["processing_config"].as_bool() == Some(true) {
+                        let state = processing::synchronize(root, &settings, &remote)?;
+                        if !state["conflict"].is_null() {
+                            return Err(conflict("Разрешите конфликт настроек обработки"));
+                        }
+                    }
+                    if info["capabilities"]["diary_assets"].as_bool() == Some(true) {
+                        assets::run(root, &settings, &remote, &params)
+                    } else {
+                        diary::run(root, &settings, &remote, &params)
+                    }
+                }
                 _ => diary::resolve(root, &settings, &remote, &params),
             }
         }
@@ -284,7 +369,9 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                     serde_json::to_string(&row["local"]).unwrap().as_bytes()
                 ));
             }
-            Ok(json!({"records":rows,"files":diary::conflicts(root,&settings)?}))
+            let mut files = diary::conflicts(root, &settings)?;
+            files.extend(assets::conflicts(root, &settings)?);
+            Ok(json!({"records":rows,"files":files}))
         }
         "resolve" => {
             let server = settings
@@ -319,6 +406,9 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
         )),
     }
 }
+
+#[cfg(test)]
+mod reset_binding_tests;
 
 #[cfg(test)]
 mod tests {
