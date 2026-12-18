@@ -1653,6 +1653,127 @@
           }
         }
       }
+    },
+    "/v1/recordings/{id}/reprocess": {
+      "post": {
+        "tags": [
+          "Recordings"
+        ],
+        "summary": "Reprocess a saved diary transcript",
+        "description": "Desktop only. JSON request_id provides durable replay safety. Uses the retained transcript without Whisper. Queues at tail; busy/pending records return409 RECORDING_BUSY. Current Markdown remains unchanged until success; then exact previous file bytes are archived under Old_pages with timestamp, and the note is replaced. Synchronize desktop diary changes before this request. Requires info.capabilities.diary_reprocess=true.",
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or revoked device key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key role cannot access this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Record not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body, record count or response limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed JSON, query, UUID or invalid data; request not committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary storage or I/O failure; retryable=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "deviceKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Stable UUID."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryRequest"
+              },
+              "example": {
+                "request_id": "00000000-0000-4000-8000-000000000004"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2876,7 +2997,8 @@
           "enabled",
           "append_date",
           "correct_prompt",
-          "metadata_prompt"
+          "themes_prompt",
+          "title_prompt"
         ],
         "properties": {
           "id": {
@@ -2899,10 +3021,17 @@
             "minLength": 1,
             "description": "At most 32768 UTF-8 bytes."
           },
-          "metadata_prompt": {
+          "themes_prompt": {
             "type": "string",
             "minLength": 1,
-            "description": "At most 32768 UTF-8 bytes."
+            "maxLength": 32768,
+            "description": "Actuarius user template; placeholders {text}, {themes}. Model replies with at least one <theme> tag."
+          },
+          "title_prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768,
+            "description": "Actuarius user template; placeholder {text}. Model replies with one plain title line."
           }
         }
       },
@@ -2918,7 +3047,7 @@
           "schema_version": {
             "type": "integer",
             "enum": [
-              1
+              2
             ]
           },
           "task_prompt": {

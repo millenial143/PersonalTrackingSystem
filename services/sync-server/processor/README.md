@@ -31,13 +31,13 @@ TLS проверяет имя сервера и доверие сертифик�
 
 Ответ processor: `mode`, `title`, `description`, `model`, `prompt_version`, `mock:false`. Одна запись создаёт одну задачу. Название — до 300 символов без переносов, описание — непустой обычный текст до 64 КиБ UTF-8. Промпт требует сохранять смысл, отрицания, числа, имена и ограничения, исправлять орфографию и структурировать текст без выдуманных шагов или сроков. Эти требования к смыслу нуждаются в отдельной приёмке на настоящей модели; формальная JSON-валидация не доказывает качество перефразирования.
 
-Режим `diary` выполняет коррекцию текста, затем получает название и темы одним JSON-запросом; подробности ниже. Результат с `done_reason:length`, лишними полями, неверными типами, повторными JSON-ключами или превышенными лимитами отклоняется. Текст не обрезается и не дополняется автоматически. Общий предел HTTP-тела — 512 КиБ; сообщения system+user вместе — до 64 КиБ UTF-8. Фактическое окно модели проверяет gateway, который может вернуть `CONTEXT_LIMIT` раньше этого предела.
+Режим `diary` выполняет три отдельных вызова Actuarius: редактуру, темы в XML-тегах и название обычным текстом; подробности ниже. Результат с `done_reason:length`, лишними полями, неверными типами, повторными JSON-ключами или превышенными лимитами отклоняется. Текст не обрезается и не дополняется автоматически. Общий предел HTTP-тела — 512 КиБ; сообщения system+user вместе — до 64 КиБ UTF-8. Фактическое окно модели проверяет gateway, который может вернуть `CONTEXT_LIMIT` раньше этого предела.
 
-Исходящий запрос — только `POST /v1/generate`: UUID запроса, сообщения system/user, JSON Schema результата, `options.temperature=0`. Модель и значения context/output остаются настройками gateway; processor не подменяет их.
+Исходящий запрос — только `POST /v1/generate`: отдельный UUID каждого дневникового этапа/попытки, сообщения и `options.temperature=0`. Для задач передаётся JSON Schema, для дневника `response_format` отсутствует. Модель и значения context/output остаются настройками gateway; processor не подменяет их.
 
 При deadline или отключении sync processor отменяет цепочку и закрывает фактическое HTTP-соединение с gateway. Gateway после отключения клиента останавливает свой запрос к Ollama и подтверждает выгрузку по собственному протоколу. Processor не объявляет GPU свободной и не обращается к Docker/Ollama напрямую. Обычная последовательность бюджетов: gateway `1740` секунд, processor `1770`, sync `1800`; соединение с gateway устанавливается не дольше 10 секунд.
 
-Автоматических повторов в processor нет — ими владеет sync. Безопасные известные коды ошибок gateway сохраняются, посторонние сообщения/ответы не раскрываются. Ошибки авторизации 401/403 остаются постоянными, malformed request/лимиты также не становятся бесконечными временными повторами. Логи содержат request/recording ID, начало/завершение цепочки и исходящего запроса, код ошибки и длительность.
+Для дневника невалидный ответ модели повторяет только текущий этап до трёх раз. Ранее успешно завершённые этапы внутри этого вызова сохраняются. После исчерпания попыток возвращается временная `INVALID_MODEL_OUTPUT`; sync ставит запись в конец очереди с задержкой и без ограничения числа циклов. Транспортные ошибки и ошибки конфигурации не расходуют локальные попытки: их обрабатывает очередь sync. Для задач локальные повторы не добавлены. Безопасные известные коды ошибок gateway сохраняются, посторонние сообщения/ответы не раскрываются. Ошибки авторизации 401/403 остаются постоянными, malformed request/лимиты также не становятся бесконечными временными повторами. Логи содержат request/recording ID, начало/завершение цепочки и исходящего запроса, код ошибки и длительность.
 
 ## Изолированные проверки
 
@@ -57,24 +57,38 @@ accepts `mode: "diary"`, an explicit stable `diary_type` slug, and optional
 `known_themes: [string]`. The selected type is supplied by the recording client;
 the processor never classifies it or extracts a date from filenames.
 
-A diary request performs two sequential calls through the existing LLM gateway:
-first correction (strict JSON `{text}`), then title/themes from that full
-corrected text (strict JSON `{title,themes}`). It returns
-`{mode,title,text,themes,model,prompt_version,mock:false}`. No transcript is
-summarized or clipped to fit a context; oversized requests/results fail. The
-existing gateway retains ownership of model, context checks, GPU and timeouts.
-Cancellation closes the current gateway response and HTTP pool.
+A diary request performs three sequential calls through the existing LLM gateway:
+1. Correction: full plain text, using Actuarius `fix_note`.
+2. Themes: one or more `<theme>Название</theme>` tags, using `indentify_themes` on
+   the corrected text and the known theme list. Empty themes are invalid.
+3. Title: a single plain-text line without slashes, using `generate_name` on
+   `#### Type: #<selected type>` followed by the corrected text, as in Actuarius.
+
+The packaged user prompt templates are copied verbatim from local Actuarius
+`src/modules/agent.py`. `{text}` is substituted literally and `{themes}` uses
+Actuarius's existing separator. No system message or JSON response schema is sent
+for diary calls. Model options remain the gateway/processor runtime settings;
+identical prompts do not guarantee identical generation. The result returned
+between services is still JSON `{mode,title,text,themes,model,prompt_version,mock:false}`.
+No transcript is summarized or clipped to fit a context; oversized requests fail.
+Auxiliary known themes may be removed from the end to fit the message budget.
 
 Optional `prompts` are a complete per-request snapshot: `{task: string}` for a
-task, `{correct: string, metadata: string}` for a diary. Unknown/missing keys,
-empty prompts and unsupported metadata are rejected. The version hash covers
-the actual task prompt or both diary prompts. Without overrides, packaged
-`prompts/task.txt`, `prompts/correct.txt` and `prompts/metadata.txt` apply. Diary
-defaults adapt Actuarius `fix_note`, `indentify_themes` and `generate_name`
-(`src/modules/agent.py`, blob `ab7d90434c915f6acd6d0709713bce2e8ae9f055`),
-using strict JSON instead of XML and excluding its type/date inference.
+task, `{correct: string, themes: string, title: string}` for a diary. Unknown or
+missing keys, empty prompts, or diary templates missing the literal `{text}` placeholder are rejected. The optional `{themes}` placeholder inserts known theme suggestions. The version hash covers all three
+actual diary templates. Without overrides, packaged `prompts/task.txt`,
+`prompts/correct.txt`, `prompts/themes.txt`, and `prompts/title.txt` apply.
+User-selected type and recording date are never inferred by the model.
 
-Logs contain request/recording correlation and `task`, `diary_correct` or
-`diary_metadata` stage labels; they exclude text, prompts, keys and model output.
+Each invalid diary stage output gets up to three attempts with distinct gateway
+request UUIDs. Retries affect only that stage; a truncated `done_reason:length`
+also counts as invalid output. Exhaustion returns retryable `INVALID_MODEL_OUTPUT`
+to the durable sync queue. The request-wide deadline still bounds all attempts.
+Cancellation closes the current gateway response and HTTP pool.
+
+Logs contain request/recording correlation, `diary_correct`, `diary_themes`, or
+`diary_title`, stage attempt counters, rejection/exhaustion, and safe error codes.
+They never contain text, prompts, keys, or model output. Syntax checks do not prove
+that the model preserved the meaning of the recording.
 
 Для длинных дневников учитывайте резерв ответа gateway (`PTS_LLM_OUTPUT_TOKENS`, по умолчанию 1024): исправленный текст должен целиком поместиться в ответ и вместе с входом — в контекст модели. При необходимости увеличьте существующие параметры gateway в его конфигурации. Ответ, оборванный по лимиту, не публикуется; исходная расшифровка сохраняется, после исправления лимитов используйте retry. Разбиение длинных записей на части в эту версию не входит.

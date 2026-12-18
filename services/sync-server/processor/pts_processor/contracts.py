@@ -30,12 +30,14 @@ class ProcessInput(StrictModel):
         elif self.mode == "diary":
             if self.diary_type is None or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", self.diary_type):
                 raise ValueError("explicit diary type required")
-            expected = {"correct", "metadata"}
+            expected = {"correct", "themes", "title"}
         else:
             return self
         if self.prompts is not None:
             if set(self.prompts) != expected or any(not v.strip() or len(v.encode("utf-8")) >= TEXT_LIMIT for v in self.prompts.values()):
                 raise ValueError("invalid prompt overrides")
+            if self.mode == "diary" and any("{text}" not in prompt for prompt in self.prompts.values()):
+                raise ValueError("diary prompts require {text}")
         if self.known_themes is not None:
             validate_themes(self.known_themes)
         return self
@@ -138,6 +140,8 @@ class DiaryMetadata(StrictModel):
     @field_validator("themes")
     @classmethod
     def valid_themes(cls, value):
+        if not value:
+            raise ValueError("at least one theme required")
         return validate_themes(value)
 
 

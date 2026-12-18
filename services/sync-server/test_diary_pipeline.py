@@ -34,8 +34,10 @@ HERE = Path(__file__).resolve().parent
 RAW = b"ID3 synthetic diary pipeline fixture\x00\xff"
 TRANSCRIPT = "Исходный синтетический текст."
 CORRECTED = "Исправленный синтетический текст."
-CORRECT_PROMPT = "PIPELINE_CORRECTION_SENTINEL"
-METADATA_PROMPT = "PIPELINE_METADATA_SENTINEL"
+REPROCESSED = "Повторно исправленный синтетический текст."
+CORRECT_PROMPT = "PIPELINE_CORRECTION_SENTINEL {text}"
+THEMES_PROMPT = "PIPELINE_THEMES_SENTINEL {text} {themes}"
+TITLE_PROMPT = "PIPELINE_TITLE_SENTINEL {text}"
 
 
 def sha(data):
@@ -115,7 +117,7 @@ def smoke(binary):
     from pts_processor.chain import TaskChain  # noqa: F401
 
     processor_key, asr_key, gateway_key = (secrets.token_urlsafe(24) for _ in range(3))
-    calls, fixture_errors = [], []
+    calls, asr_calls, fixture_errors = [], [], []
 
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -128,29 +130,33 @@ def smoke(binary):
                     assert self.headers["Authorization"] == "Bearer " + asr_key
                     assert self.headers["Content-Type"] == "audio/mpeg"
                     assert data == RAW
+                    asr_calls.append(True)
                     result = {"text": TRANSCRIPT}
                 else:
                     assert self.path == "/v1/generate"
                     assert self.headers["Authorization"] == "Bearer " + gateway_key
                     value = json.loads(data)
                     calls.append(value)
-                    schema = value["response_format"]
-                    assert schema["additionalProperties"] is False
-                    if len(calls) == 1:
-                        assert set(schema["properties"]) == {"text"}
+                    assert "response_format" not in value
+                    cycle, stage = divmod(len(calls) - 1, 3)
+                    assert cycle in (0, 1)
+                    corrected = REPROCESSED if cycle else CORRECTED
+                    if stage == 0:
+                        # Reprocessing must still use the original ASR transcript.
                         assert value["messages"] == [
-                            {"role": "system", "content": CORRECT_PROMPT},
-                            {"role": "user", "content": TRANSCRIPT}]
-                        content = {"text": CORRECTED}
+                            {"role": "user", "content": CORRECT_PROMPT.replace("{text}", TRANSCRIPT)}]
+                        content = corrected
+                    elif stage == 1:
+                        known = "C#, /nПамять, /n" if cycle else ""
+                        assert value["messages"] == [{"role": "user", "content":
+                            THEMES_PROMPT.replace("{text}", corrected).replace("{themes}", known)}]
+                        content = "<theme>Память</theme><theme>C#</theme>"
                     else:
-                        assert len(calls) == 2
-                        assert set(schema["properties"]) == {"title", "themes"}
-                        assert value["messages"][0] == {"role": "system", "content": METADATA_PROMPT}
-                        assert json.loads(value["messages"][1]["content"]) == {
-                            "text": CORRECTED, "known_themes": []}
-                        content = {"title": "Проверка конвейера", "themes": ["Память", "C#"]}
+                        assert value["messages"] == [{"role": "user", "content":
+                            TITLE_PROMPT.replace("{text}", "#### Type: #diary\n\n" + corrected)}]
+                        content = "Повторная обработка" if cycle else "Проверка конвейера"
                     result = {"request_id": value["request_id"],
-                              "content": json.dumps(content, ensure_ascii=False),
+                              "content": content,
                               "model": "synthetic-contract-fixture", "done_reason": "stop", "mock": False}
                 encoded = json.dumps(result, ensure_ascii=False).encode()
                 self.send_response(200)
@@ -196,14 +202,20 @@ def smoke(binary):
                             wait_for(lambda: request(sync_origin, "/v1/info", desktop), [server, processor])
                             if restart:
                                 assets = request(sync_origin, "/v1/diary/assets", desktop)["files"]
-                                assert len(assets) == 5
-                                persisted = next(meta for meta in assets if meta["id"] == edited_meta["id"])
-                                assert persisted == edited_meta
+                                assert assets == processed_assets
+                                persisted = next(meta for meta in assets if meta["id"] == archive_meta["id"])
                                 assert request(sync_origin, f"/v1/diary/assets/{persisted['id']}", desktop) == edited_bytes
+                                assert (root / "sync" / "diary" / persisted["path"]).read_bytes() == edited_bytes
+                                # A lost acknowledgement replay stays idempotent even
+                                # after completion and a complete server restart.
+                                assert request(sync_origin, reprocess_route, desktop, "POST", reprocess_body) == queued
+                                time.sleep(1)
+                                assert ready() and len(calls) == 6 and len(asr_calls) == 1
+                                assert request(sync_origin, "/v1/diary/assets", desktop)["files"] == assets
                                 break
                             config = request(sync_origin, "/v1/processing/config", desktop)
                             diary = next(item for item in config["config"]["diary_types"] if item["id"] == "diary")
-                            diary.update(correct_prompt=CORRECT_PROMPT, metadata_prompt=METADATA_PROMPT)
+                            diary.update(correct_prompt=CORRECT_PROMPT, themes_prompt=THEMES_PROMPT, title_prompt=TITLE_PROMPT)
                             request(sync_origin, "/v1/processing/config", desktop, "PUT", {
                                 "request_id": str(uuid.uuid4()), "expected_etag": config["etag"], "config": config["config"]})
                             ident = str(uuid.uuid4())
@@ -218,7 +230,7 @@ def smoke(binary):
                                 assert recording["state"] != "failed", "Synthetic recording processing failed"
                                 return recording if recording["state"] == "ready" else None
                             wait_for(ready, [server, processor])
-                            assert len(calls) == 2
+                            assert len(calls) == 3
                             assets = request(sync_origin, "/v1/diary/assets", desktop)["files"]
                             assert len(assets) == 5 and not any(meta["deleted"] for meta in assets)
                             contents = {}
@@ -238,19 +250,48 @@ def smoke(binary):
                             assert len(links) == 2 and all("[[Проверка конвейера" in text for text in links)
                             request(sync_origin, route, mobile, "PUT", RAW, headers)
                             assert request(sync_origin, "/v1/diary/assets", desktop)["files"] == assets
-                            assert len(calls) == 2
-                            edited_bytes = note.encode() + b"\nUser edit retained across restart.\n"
-                            query = urllib.parse.urlencode({"request_id": str(uuid.uuid4()), "base_revision": note_meta["revision"], "path": note_meta["path"]})
+                            assert len(calls) == 3
+                            edited_bytes = note.encode() + b"\r\nUser edit preserved byte-for-byte in archive.\r\n"
+                            query = urllib.parse.urlencode({"request_id": str(uuid.uuid4()), "base_revision": note_meta["revision"], "path": "Notes/User renamed note.md"})
                             edit_route = f"/v1/diary/assets/{note_meta['id']}?{query}"
                             edit_headers = {"Content-Type": "application/octet-stream"}
                             edited_meta = request(sync_origin, edit_route, desktop, "PUT", edited_bytes, edit_headers)["file"]
                             assert request(sync_origin, edit_route, desktop, "PUT", edited_bytes, edit_headers)["file"] == edited_meta
-                    assert not fixture_errors and len(calls) == 2
+                            assert request(sync_origin, f"/v1/diary/assets/{edited_meta['id']}", desktop) == edited_bytes
+                            reprocess_route = f"/v1/recordings/{ident}/reprocess"
+                            reprocess_body = {"request_id": str(uuid.uuid4())}
+                            queued = request(sync_origin, reprocess_route, desktop, "POST", reprocess_body)
+                            assert queued["recording"]["state"] == "transcribed"
+                            assert queued["recording"]["transcript"] == TRANSCRIPT
+                            assert request(sync_origin, reprocess_route, desktop, "POST", reprocess_body) == queued
+                            wait_for(ready, [server, processor])
+                            assert len(calls) == 6 and len(asr_calls) == 1
+                            current = request(sync_origin, f"/v1/recordings/{ident}", mobile)["recording"]
+                            assert current["transcript"] == TRANSCRIPT and current["result_text"] == REPROCESSED
+                            processed_assets = request(sync_origin, "/v1/diary/assets", desktop)["files"]
+                            assert len(processed_assets) == 6
+                            archives = [meta for meta in processed_assets if meta["kind"] == "archive"]
+                            assert len(archives) == 1
+                            archive_meta = archives[0]
+                            assert archive_meta["path"].startswith("Old_pages/")
+                            assert "User renamed note" in archive_meta["path"]
+                            assert archive_meta["sha256"] == sha(edited_bytes)
+                            assert archive_meta["size"] == len(edited_bytes)
+                            assert request(sync_origin, f"/v1/diary/assets/{archive_meta['id']}", desktop) == edited_bytes
+                            assert (root / "sync" / "diary" / archive_meta["path"]).read_bytes() == edited_bytes
+                            assert not (root / "sync" / "diary" / "Notes/User renamed note.md").exists()
+                            replacement = next(meta for meta in processed_assets if meta["id"] == note_meta["id"])
+                            assert replacement["path"].startswith("Notes/Повторная обработка")
+                            replacement_bytes = request(sync_origin, f"/v1/diary/assets/{replacement['id']}", desktop)
+                            assert REPROCESSED in replacement_bytes.decode() and "User edit preserved" not in replacement_bytes.decode()
+                            assert request(sync_origin, reprocess_route, desktop, "POST", reprocess_body) == queued
+                            assert request(sync_origin, "/v1/diary/assets", desktop)["files"] == processed_assets
+                    assert not fixture_errors and len(calls) == 6 and len(asr_calls) == 1
         finally:
             fake.shutdown()
             fake.server_close()
             thread.join(timeout=5)
-    print("PASS: Rust sync + Python processor, two gateway calls, assets, replay and restart persistence")
+    print("PASS: Rust sync + Python processor, six gateway calls, original transcript reprocess, exact archive, replay and restart persistence")
 
 
 def main():

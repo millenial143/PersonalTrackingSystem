@@ -3,7 +3,9 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+import re
 import time
+from uuid import uuid4
 import httpx
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
@@ -51,8 +53,10 @@ class TaskChain:
                      "content": message.content} for message in prompt.to_messages()]
         if sum(len(message["content"].encode()) for message in messages) > TEXT_LIMIT:
             raise ServiceError("TEXT_TOO_LARGE", 413, False)
-        payload = {"request_id": request_id, "messages": messages,
-                   "response_format": config["configurable"].get("schema", TaskResult.model_json_schema()), "options": {"temperature": 0.0}}
+        payload = {"request_id": request_id, "messages": messages, "options": {"temperature": 0.0}}
+        schema = config["configurable"].get("schema", TaskResult.model_json_schema())
+        if schema is not None:
+            payload["response_format"] = schema
         began, status, outcome = time.monotonic(), None, "error"
         stage = config["configurable"].get("stage", "task")
         log("gateway_request_started", stage=stage, method="POST", route="/v1/generate")
@@ -127,6 +131,42 @@ class TaskChain:
             raise ServiceError("INVALID_MODEL_OUTPUT", 502) from None
         return parsed, result.model
 
+    async def _diary_stage(self, instructions, payload, stage, parse):
+        # Actuarius uses a user prompt without a system message or JSON schema.
+        # Completed earlier stages remain in this request while only malformed
+        # output is retried. Transport/configuration errors belong to sync's queue.
+        template = ChatPromptTemplate.from_messages([("human", "{instructions}")])
+        pipeline = template | RunnableLambda(self._generate)
+        for attempt in range(1, 4):
+            log("diary_stage_started", stage=stage, attempt=attempt, max_attempts=3)
+            try:
+                result = await pipeline.ainvoke({"instructions": instructions}, config={"configurable": {
+                    "request_id": str(uuid4()), "recording_id": payload.recording_id,
+                    "schema": None, "stage": stage}, "callbacks": []})
+                if result.done_reason != "stop":
+                    raise ValueError("unfinished output")
+                parsed = parse(result.content)
+            except (ValidationError, ValueError, UnicodeError):
+                log("diary_stage_output_rejected", stage=stage, attempt=attempt,
+                    error_code="INVALID_MODEL_OUTPUT", retry_scheduled=attempt < 3)
+                if attempt == 3:
+                    log("diary_stage_exhausted", stage=stage, attempts=3,
+                        error_code="INVALID_MODEL_OUTPUT", queue_retry_required=True)
+                    raise ServiceError("INVALID_MODEL_OUTPUT", 502) from None
+            except ServiceError as error:
+                # Gateway can reject truncated/model output before business parsing.
+                if error.code != "INVALID_MODEL_OUTPUT":
+                    raise
+                log("diary_stage_output_rejected", stage=stage, attempt=attempt,
+                    error_code=error.code, retry_scheduled=attempt < 3)
+                if attempt == 3:
+                    log("diary_stage_exhausted", stage=stage, attempts=3,
+                        error_code=error.code, queue_retry_required=True)
+                    raise
+            else:
+                log("diary_stage_finished", stage=stage, attempt=attempt, outcome="success")
+                return parsed, result.model
+
     async def process(self, payload):
         if payload.mode not in ("task", "diary"):
             raise ServiceError("MODE_NOT_SUPPORTED", 422, False)
@@ -138,23 +178,53 @@ class TaskChain:
                 parsed, model = await self._stage(prompt, payload.text, TaskResult, payload, "task")
                 version = "sha256:" + hashlib.sha256(prompt.encode()).hexdigest()
                 return ProcessOutput(**parsed.model_dump(), model=model, prompt_version=version)
-            # Snapshot both prompts before either call. The selected type is user data,
+            # Snapshot all prompts before any call. The selected type is user data,
             # never an LLM classification result. Defaults support older callers.
             prompts = dict(payload.prompts) if payload.prompts else {
                 stage: (Path(__file__).parent.parent / "prompts" / (stage + ".txt")).read_text()
-                for stage in ("correct", "metadata")}
-            if any(not prompt.strip() or len(prompt.encode()) >= TEXT_LIMIT for prompt in prompts.values()):
+                for stage in ("correct", "themes", "title")}
+            if any(not prompt.strip() or "{text}" not in prompt or len(prompt.encode()) >= TEXT_LIMIT for prompt in prompts.values()):
                 raise ServiceError("INVALID_REQUEST", 422, False)
             version = "sha256:" + hashlib.sha256(json.dumps(prompts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-            corrected, correction_model = await self._stage(prompts["correct"], payload.text, CorrectedText, payload, "diary_correct")
+            corrected, correction_model = await self._diary_stage(
+                render_diary_prompt(prompts["correct"], payload.text), payload, "diary_correct", parse_correction)
             known_themes = list(payload.known_themes or [])
-            metadata_input = json.dumps({"text": corrected.text, "known_themes": known_themes}, ensure_ascii=False)
-            # Suggestions are auxiliary. Budget against the actual correction and
-            # both serialized messages; never shorten either source or correction.
-            while known_themes and len(prompts["metadata"].encode()) + len(metadata_input.encode()) > TEXT_LIMIT:
+            themes_prompt = render_diary_prompt(prompts["themes"], corrected, known_themes)
+            # Suggestions are auxiliary. Never shorten the source or correction.
+            while known_themes and len(themes_prompt.encode()) > TEXT_LIMIT:
                 known_themes.pop()
-                metadata_input = json.dumps({"text": corrected.text, "known_themes": known_themes}, ensure_ascii=False)
-            metadata, model = await self._stage(prompts["metadata"], metadata_input, DiaryMetadata, payload, "diary_metadata")
-            if model != correction_model:
+                themes_prompt = render_diary_prompt(prompts["themes"], corrected, known_themes)
+            themes, themes_model = await self._diary_stage(themes_prompt, payload, "diary_themes", parse_themes)
+            # Old Actuarius adds the selected type before asking for a title.
+            title_prompt = render_diary_prompt(prompts["title"], f"#### Type: #{payload.diary_type}\n\n" + corrected)
+            title, model = await self._diary_stage(title_prompt, payload, "diary_title", parse_title)
+            if model != correction_model or themes_model != correction_model:
                 raise ServiceError("INVALID_GATEWAY_RESPONSE", 502)
-            return DiaryOutput(**metadata.model_dump(), text=corrected.text, model=model, prompt_version=version)
+            return DiaryOutput(title=title, themes=themes, text=corrected, model=model, prompt_version=version)
+
+
+def render_diary_prompt(template, text, themes=()):
+    # Replace placeholders only in the template, never in user-provided text.
+    # The original Actuarius theme separator is intentionally preserved.
+    values = {"text": text, "themes": "".join(theme + ", /n" for theme in themes)}
+    return re.sub(r"\{(text|themes)\}", lambda match: values[match.group(1)], template)
+
+
+def parse_correction(raw):
+    return CorrectedText(text=raw).text
+
+
+def parse_themes(raw):
+    themes = re.findall(r"<theme>(.*?)</theme>", raw, re.DOTALL)
+    if re.sub(r"<theme>.*?</theme>", "", raw, flags=re.DOTALL).strip():
+        raise ValueError("text outside theme tags")
+    if any("<" in theme or ">" in theme for theme in themes):
+        raise ValueError("nested theme tags")
+    return DiaryMetadata(title="validation", themes=[theme.strip() for theme in themes]).themes
+
+
+def parse_title(raw):
+    if "/" in raw or "\\" in raw:
+        raise ValueError("slash in title")
+    # Surrounding whitespace is formatting; embedded newlines remain invalid.
+    return DiaryMetadata(title=raw.strip(), themes=["validation"]).title

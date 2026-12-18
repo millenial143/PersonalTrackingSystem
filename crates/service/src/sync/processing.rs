@@ -35,7 +35,15 @@ fn load(root: &Path, settings: &Settings) -> Result<Cache> {
     }
 }
 fn expose(cache: &Cache, settings: &Settings) -> Value {
-    json!({"server_id":settings.server_id,"config":cache.pending.as_ref().map(|p| &p.config).or_else(||cache.current.as_ref().map(|e|&e.config)),"etag":cache.current.as_ref().map(|e|&e.etag),"local_hash":local_hash(cache),"pending":cache.pending.is_some(),"conflict":cache.conflict})
+    let config = cache
+        .pending
+        .as_ref()
+        .map(|p| &p.config)
+        .or_else(|| cache.current.as_ref().map(|e| &e.config));
+    // Keep an old cache on disk, but never render obsolete JSON diary prompts
+    // as if they were the current three-stage pipeline. Loading fetches v2.
+    let config = config.filter(|c| c["schema_version"].as_u64() == Some(2));
+    json!({"server_id":settings.server_id,"config":config,"etag":cache.current.as_ref().map(|e|&e.etag),"local_hash":local_hash(cache),"pending":cache.pending.is_some(),"conflict":cache.conflict})
 }
 fn local_hash(cache: &Cache) -> String {
     pts_storage::hash(
@@ -63,7 +71,7 @@ fn validate(config: &Value) -> Result<()> {
     {
         return Err(fail());
     }
-    if config["schema_version"].as_u64() != Some(1)
+    if config["schema_version"].as_u64() != Some(2)
         || config["task_prompt"]
             .as_str()
             .is_none_or(|s| s.trim().is_empty() || s.len() > 32768 || s.contains('\0'))
@@ -82,7 +90,8 @@ fn validate(config: &Value) -> Result<()> {
             "enabled",
             "append_date",
             "correct_prompt",
-            "metadata_prompt",
+            "themes_prompt",
+            "title_prompt",
         ];
         if t.as_object()
             .is_none_or(|o| o.len() != keys.len() || o.keys().any(|k| !keys.contains(&k.as_str())))
@@ -105,11 +114,10 @@ fn validate(config: &Value) -> Result<()> {
         {
             return Err(fail());
         }
-        for field in ["correct_prompt", "metadata_prompt"] {
-            if t[field]
-                .as_str()
-                .is_none_or(|s| s.trim().is_empty() || s.len() > 32768 || s.contains('\0'))
-            {
+        for field in ["correct_prompt", "themes_prompt", "title_prompt"] {
+            if t[field].as_str().is_none_or(|s| {
+                s.trim().is_empty() || s.len() > 32768 || s.contains('\0') || !s.contains("{text}")
+            }) {
                 return Err(fail());
             }
         }
@@ -226,6 +234,35 @@ pub(super) fn local(
 }
 pub(super) fn synchronize(root: &Path, settings: &Settings, remote: &Remote) -> Result<Value> {
     let mut cache = load(root, settings)?;
+    let old_pending = cache
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.config["schema_version"].as_u64() == Some(1));
+    let old_current = cache
+        .current
+        .as_ref()
+        .is_some_and(|p| p.config["schema_version"].as_u64() == Some(1));
+    if old_pending || old_current {
+        let backup = path(root, settings)?.with_extension("v1-backup.json");
+        if !backup.exists() {
+            write_json(&backup, &cache)?;
+        }
+    }
+    if old_pending {
+        let envelope: Envelope =
+            serde_json::from_value(remote.request(Method::GET, "/v1/processing/config", None)?)
+                .map_err(|_| error("Некорректные настройки сервера"))?;
+        validate(&envelope.config)
+            .map_err(|_| error("Обновите сервер для трёхэтапной обработки дневника"))?;
+        let pending = cache.pending.as_mut().unwrap();
+        migrate_draft(&mut pending.config, &envelope.config)?;
+        pending.request_id = Uuid::new_v4();
+        // The user explicitly chooses between the migrated offline draft and
+        // the actual server version. Task prompt and custom type fields survive.
+        cache.conflict = Some(envelope);
+        write_json(&path(root, settings)?, &cache)?;
+        return Ok(expose(&cache, settings));
+    }
     if let Some(pending) = cache.pending.clone() {
         if cache.conflict.is_none() {
             let payload = serde_json::to_value(&pending).unwrap();
@@ -273,11 +310,57 @@ pub(super) fn synchronize(root: &Path, settings: &Settings, remote: &Remote) -> 
     write_json(&path(root, settings)?, &cache)?;
     Ok(expose(&cache, settings))
 }
+
+fn migrate_draft(config: &mut Value, server: &Value) -> Result<()> {
+    let defaults = server["diary_types"]
+        .as_array()
+        .and_then(|types| types.first())
+        .ok_or_else(|| error("На сервере нет типов дневника"))?;
+    config["schema_version"] = json!(2);
+    for kind in config["diary_types"]
+        .as_array_mut()
+        .ok_or_else(|| error("Повреждён кэш типов"))?
+    {
+        let source = server["diary_types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|remote| remote["id"] == kind["id"])
+            .unwrap_or(defaults);
+        let fields = kind
+            .as_object_mut()
+            .ok_or_else(|| error("Повреждён кэш типа"))?;
+        fields.remove("metadata_prompt");
+        for field in ["correct_prompt", "themes_prompt", "title_prompt"] {
+            fields.insert(field.into(), source[field].clone());
+        }
+    }
+    validate(config)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     fn config() -> Value {
-        json!({"schema_version":1,"task_prompt":"task","diary_types":[{"id":"diary","name":"Дневник","enabled":true,"append_date":true,"correct_prompt":"correct","metadata_prompt":"metadata"}]})
+        json!({"schema_version":2,"task_prompt":"task","diary_types":[{"id":"diary","name":"Дневник","enabled":true,"append_date":true,"correct_prompt":"correct {text}","themes_prompt":"themes {text}","title_prompt":"title {text}"}]})
+    }
+    #[test]
+    fn old_offline_draft_keeps_task_and_custom_types_but_replaces_json_prompts() {
+        let mut old = config();
+        old["schema_version"] = json!(1);
+        old["task_prompt"] = json!("my offline task prompt");
+        old["diary_types"][0]["id"] = json!("custom");
+        old["diary_types"][0]["name"] = json!("Offline type");
+        let fields = old["diary_types"][0].as_object_mut().unwrap();
+        fields.remove("themes_prompt");
+        fields.remove("title_prompt");
+        fields.insert("metadata_prompt".into(), json!("old JSON"));
+        migrate_draft(&mut old, &config()).unwrap();
+        assert_eq!(old["schema_version"], 2);
+        assert_eq!(old["task_prompt"], "my offline task prompt");
+        assert_eq!(old["diary_types"][0]["id"], "custom");
+        assert_eq!(old["diary_types"][0]["name"], "Offline type");
+        assert_eq!(old["diary_types"][0]["themes_prompt"], "themes {text}");
+        assert!(old["diary_types"][0].get("metadata_prompt").is_none());
     }
     #[test]
     fn local_resolution_retains_remote_only_types_and_their_prompts() {
@@ -289,7 +372,7 @@ mod tests {
         let mut remote = config();
         let mut added = remote["diary_types"][0].clone();
         added["id"] = json!("accepted_type");
-        added["correct_prompt"] = json!("keep remote prompt");
+        added["correct_prompt"] = json!("keep remote prompt {text}");
         remote["diary_types"]
             .as_array_mut()
             .unwrap()
@@ -409,7 +492,7 @@ mod http_tests {
     use super::*;
     use crate::sync::assets::http_tests::peer;
     fn config() -> Value {
-        json!({"schema_version":1,"task_prompt":"task","diary_types":[{"id":"diary","name":"Дневник","enabled":true,"append_date":true,"correct_prompt":"correct","metadata_prompt":"metadata"}]})
+        json!({"schema_version":2,"task_prompt":"task","diary_types":[{"id":"diary","name":"Дневник","enabled":true,"append_date":true,"correct_prompt":"correct {text}","themes_prompt":"themes {text}","title_prompt":"title {text}"}]})
     }
     #[test]
     fn lost_ack_is_replayed_and_server_cas_conflict_requires_review() {

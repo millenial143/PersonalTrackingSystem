@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { ProcessingSettings, type ProcessingConfig } from './ProcessingSettings';
 const api = vi.hoisted(() => ({ syncRequest: vi.fn() }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), ...api }));
-const config: ProcessingConfig = { schema_version: 1, task_prompt: 'Task prompt', diary_types: [{ id: 'diary', name: 'Дневник', enabled: true, append_date: true, correct_prompt: 'Correct diary', metadata_prompt: 'JSON title themes' }, { id: 'thought', name: 'Мысль', enabled: true, append_date: false, correct_prompt: 'Correct thought', metadata_prompt: 'Thought JSON' }] };
+const config: ProcessingConfig = { schema_version: 2, task_prompt: 'Task prompt', diary_types: [{ id: 'diary', name: 'Дневник', enabled: true, append_date: true, correct_prompt: 'Correct diary', themes_prompt: 'Diary themes', title_prompt: 'Diary title' }, { id: 'thought', name: 'Мысль', enabled: true, append_date: false, correct_prompt: 'Correct thought', themes_prompt: 'Thought themes', title_prompt: 'Thought title' }] };
 const initial = { server_id: 'server', config, local_hash: 'hash-one', etag: 'etag-one', pending: false, conflict: null };
 beforeEach(() => { vi.resetAllMocks(); api.syncRequest.mockResolvedValue(initial); });
 function mount() { const dirty = vi.fn(); render(<ProcessingSettings serverId="server" disabled={false} onDirtyChange={dirty} onBusyChange={vi.fn()} />); return dirty; }

@@ -3,6 +3,7 @@ mod assets;
 pub(crate) mod automatic;
 mod diary;
 mod processing;
+mod reprocess;
 use super::{atomic_write, safe_open};
 use pts_domain::{ApiError, ErrorCode, Result};
 use pts_storage::sync::{self as storage, Snapshot};
@@ -30,6 +31,13 @@ pub(super) struct Settings {
 }
 pub(super) fn error(message: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::IntegrationUnavailable, message)
+}
+fn ambiguous_response(message: impl Into<String>) -> ApiError {
+    let mut error = error(message);
+    // The request may already have committed. Callers must replay their durable
+    // receipt instead of replacing its request_id or dropping pending state.
+    error.retryable = true;
+    error
 }
 pub(super) fn conflict(message: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::Conflict, message)
@@ -155,18 +163,20 @@ impl Remote {
             }
             request = request.json(value);
         }
-        let response=request.send().map_err(|_|error("Сервер недоступен или TLS-сертификат не прошёл проверку. Данные сохранены; повторите синхронизацию"))?;
+        let response=request.send().map_err(|_|ambiguous_response("Сервер недоступен или TLS-сертификат не прошёл проверку. Данные сохранены; повторите синхронизацию"))?;
         let status = response.status();
         let mut bytes = vec![];
         response
             .take(storage::LIMIT as u64 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| error("Ответ сервера не получен полностью; повторите запрос"))?;
+            .map_err(|_| {
+                ambiguous_response("Ответ сервера не получен полностью; повторите запрос")
+            })?;
         if bytes.len() > storage::LIMIT {
-            return Err(error("Ответ сервера превышает 64 MiB"));
+            return Err(ambiguous_response("Ответ сервера превышает 64 MiB"));
         }
-        let value: Value =
-            serde_json::from_slice(&bytes).map_err(|_| error("Сервер вернул некорректный JSON"))?;
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| ambiguous_response("Сервер вернул некорректный JSON"))?;
         if !status.is_success() {
             let mut e = ApiError::new(
                 if status.as_u16() == 409 {
@@ -274,7 +284,15 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
             processing::local(root, &settings, method, &params)
         }
         "test" | "database" | "restore" | "diary" | "diary.resolve" | "assets.resolve"
-        | "processing.sync" => {
+        | "processing.sync" | "diary.reprocess" => {
+            if method == "diary.reprocess"
+                && params["server_id"].as_str()
+                    != settings.server_id.map(|id| id.to_string()).as_deref()
+            {
+                return Err(conflict(
+                    "Изменилась привязка сервера. Повторная обработка не отправлена",
+                ));
+            }
             if let Some(server) = params.get("automatic_server_id") {
                 if settings.automatic_paused
                     || settings
@@ -321,6 +339,7 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                     Ok(json!({"path":path,"database_id":snapshot.database_id}))
                 }
                 "processing.sync" => processing::synchronize(root, &settings, &remote),
+                "diary.reprocess" => reprocess::run(root, &settings, &remote, &params),
                 "assets.resolve" => assets::resolve(root, &settings, &remote, &params),
                 "diary" => {
                     let info = remote.request(Method::GET, "/v1/info", None)?;

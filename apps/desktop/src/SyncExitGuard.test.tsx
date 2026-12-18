@@ -27,7 +27,7 @@ function mount(requestLeave: (action: () => void) => void = action => action(), 
 describe('sync before native window exit', () => {
   it('routes native close through the processing draft guard and keeps edits after cancelling discard and a background refresh', async () => {
     const user = userEvent.setup();
-    const config = { schema_version: 1, task_prompt: 'Task prompt', diary_types: [{ id: 'diary', name: 'Дневник', enabled: true, append_date: true, correct_prompt: 'Correct', metadata_prompt: 'Metadata' }] };
+    const config = { schema_version: 2, task_prompt: 'Task prompt', diary_types: [{ id: 'diary', name: 'Дневник', enabled: true, append_date: true, correct_prompt: 'Correct', themes_prompt: 'Themes', title_prompt: 'Title' }] };
     api.syncRequest.mockImplementation(async (method: string) => {
       if (method === 'get') return { origin: 'https://example.test', has_token: true, ca_pem: '', server_id: 'server', diary_folder: '/tmp/diary', allow_loopback_http: false };
       if (method === 'processing.get') return { server_id: 'server', config, local_hash: 'hash', etag: 'one', pending: false, conflict: null };

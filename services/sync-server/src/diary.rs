@@ -17,7 +17,8 @@ pub struct DiaryType {
     pub enabled: bool,
     pub append_date: bool,
     pub correct_prompt: String,
-    pub metadata_prompt: String,
+    pub themes_prompt: String,
+    pub title_prompt: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,7 +29,7 @@ pub struct Config {
 }
 pub fn defaults() -> Config {
     Config {
-        schema_version: 1,
+        schema_version: 2,
         task_prompt: include_str!("../processor/prompts/task.txt").into(),
         diary_types: [
             ("diary", "Дневник"),
@@ -43,7 +44,8 @@ pub fn defaults() -> Config {
             enabled: true,
             append_date: id == "diary",
             correct_prompt: include_str!("../processor/prompts/correct.txt").into(),
-            metadata_prompt: include_str!("../processor/prompts/metadata.txt").into(),
+            themes_prompt: include_str!("../processor/prompts/themes.txt").into(),
+            title_prompt: include_str!("../processor/prompts/title.txt").into(),
         })
         .collect(),
     }
@@ -77,6 +79,7 @@ pub fn init(state: &State) -> Result<()> {
             [serde_json::to_string(&defaults())?],
         )?;
     }
+    migrate_config(state)?;
     {
         let mut db = state.lock()?;
         let tx = db.transaction()?;
@@ -110,6 +113,56 @@ pub fn init(state: &State) -> Result<()> {
     }
     reconcile(state)
 }
+/// Keep the entire v1 configuration for recovery before replacing the old
+/// JSON diary contracts. Task prompts and explicit type/date settings survive.
+fn migrate_config(state: &State) -> Result<()> {
+    let mut db = state.lock()?;
+    let tx = db.transaction()?;
+    let raw = store::meta(&tx, "processing_config")?
+        .ok_or_else(|| Error::bad("Missing processing settings"))?;
+    let mut value: Value = serde_json::from_str(&raw)?;
+    if value["schema_version"] == 1 {
+        tx.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES('processing_config_v1_backup',?1)",
+            [&raw],
+        )?;
+        let types = value["diary_types"]
+            .as_array_mut()
+            .ok_or_else(|| Error::bad("Invalid old diary types"))?;
+        for entry in types.iter_mut() {
+            let object = entry
+                .as_object_mut()
+                .ok_or_else(|| Error::bad("Invalid old diary type"))?;
+            object.remove("metadata_prompt");
+            object.insert(
+                "correct_prompt".into(),
+                json!(include_str!("../processor/prompts/correct.txt")),
+            );
+            object.insert(
+                "themes_prompt".into(),
+                json!(include_str!("../processor/prompts/themes.txt")),
+            );
+            object.insert(
+                "title_prompt".into(),
+                json!(include_str!("../processor/prompts/title.txt")),
+            );
+        }
+        let count = types.len();
+        value["schema_version"] = json!(2);
+        let migrated: Config = serde_json::from_value(value)?;
+        validate(&migrated)?;
+        tx.execute(
+            "UPDATE meta SET value=?1 WHERE key='processing_config'",
+            [serde_json::to_string(&migrated)?],
+        )?;
+        tx.commit()?;
+        eprintln!(
+            "{}",
+            json!({"timestamp":now(),"event":"processing_config_migrated","from_version":1,"to_version":2,"diary_type_count":count,"backup_key":"processing_config_v1_backup"})
+        );
+    }
+    Ok(())
+}
 pub fn config(db: &Connection) -> Result<Config> {
     Ok(serde_json::from_str(
         &store::meta(db, "processing_config")?
@@ -120,9 +173,25 @@ pub fn envelope(config: &Config) -> Result<Value> {
     let value = serde_json::to_value(config)?;
     Ok(json!({"etag":hash(&serde_json::to_vec(&value)?),"config":value}))
 }
+#[test]
+fn diary_templates_must_include_the_transcript_placeholder() {
+    let original = defaults();
+    validate(&original).unwrap();
+    for field in ["correct", "themes", "title"] {
+        let mut changed = original.clone();
+        let kind = &mut changed.diary_types[0];
+        let prompt = match field {
+            "correct" => &mut kind.correct_prompt,
+            "themes" => &mut kind.themes_prompt,
+            _ => &mut kind.title_prompt,
+        };
+        *prompt = "Instructions without transcript".into();
+        assert!(validate(&changed).is_err());
+    }
+}
 pub fn validate(config: &Config) -> Result<()> {
     let prompt = |s: &str| !s.trim().is_empty() && s.len() <= 32768 && !s.contains('\0');
-    if config.schema_version != 1
+    if config.schema_version != 2
         || !prompt(&config.task_prompt)
         || config.diary_types.is_empty()
         || config.diary_types.len() > 64
@@ -143,7 +212,11 @@ pub fn validate(config: &Config) -> Result<()> {
             || t.name.chars().count() > 100
             || t.name.chars().any(|c| c.is_control())
             || !prompt(&t.correct_prompt)
-            || !prompt(&t.metadata_prompt)
+            || !prompt(&t.themes_prompt)
+            || !prompt(&t.title_prompt)
+            || [&t.correct_prompt, &t.themes_prompt, &t.title_prompt]
+                .iter()
+                .any(|value| !value.contains("{text}"))
         {
             return Err(Error::bad("Invalid diary type"));
         }
@@ -219,7 +292,8 @@ pub fn mirror_config(state: &State) -> Result<()> {
         let dir = diary.join(t.id);
         mkdir(&dir)?;
         store::atomic_file(&dir.join("correct.txt"), t.correct_prompt.as_bytes())?;
-        store::atomic_file(&dir.join("metadata.txt"), t.metadata_prompt.as_bytes())?;
+        store::atomic_file(&dir.join("themes.txt"), t.themes_prompt.as_bytes())?;
+        store::atomic_file(&dir.join("title.txt"), t.title_prompt.as_bytes())?;
     }
     Ok(())
 }
@@ -597,15 +671,60 @@ pub fn known_themes(db: &Connection) -> Result<Vec<String>> {
         .take(100)
         .collect())
 }
+/// Remove only whole wiki-link lines targeting the replaced page; preserve
+/// other page text and links. Archived Markdown itself stays byte-identical.
+fn remove_backlinks(state: &State, tx: &Connection, old_path: &str) -> Result<()> {
+    let target = Path::new(old_path)
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .unwrap_or("");
+    for (id, path, _) in theme_assets(tx)? {
+        let meta = asset(tx, &id)?.unwrap();
+        let bytes = store::safe_read(
+            &state
+                .root
+                .join("asset_blobs")
+                .join(meta["sha256"].as_str().unwrap()),
+            AUDIO_LIMIT,
+        )?;
+        let text = String::from_utf8(bytes).map_err(|_| Error::bad("Theme file is not UTF-8"))?;
+        let updated = text
+            .split_inclusive('\n')
+            .filter(|line| {
+                let line = line.trim_end_matches(['\r', '\n']);
+                !line
+                    .strip_prefix("[[")
+                    .and_then(|v| v.strip_suffix("]]"))
+                    .is_some_and(|link| link.split('|').next() == Some(target))
+            })
+            .collect::<String>();
+        if updated != text {
+            let sha = store_blob(state, updated.as_bytes())?;
+            put_asset(
+                tx,
+                &id,
+                &path,
+                &sha,
+                updated.len() as u64,
+                "link",
+                None,
+                false,
+            )?;
+        }
+    }
+    Ok(())
+}
 pub fn publish(state: &State, id: &str, result: &Value) -> Result<()> {
     let mut db = state.lock()?;
     let tx = db.transaction()?;
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM diary_assets WHERE recording_id=?1 AND kind='note')",
+    let reprocessing: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM diary_reprocess WHERE recording_id=?1)",
         [id],
         |r| r.get(0),
     )?;
-    if exists {
+    let previous_id: Option<String> = tx.query_row(
+        "SELECT id FROM diary_assets WHERE recording_id=?1 AND kind IN ('note','legacy_processed') AND deleted=0 ORDER BY CASE kind WHEN 'note' THEN 0 ELSE 1 END LIMIT 1", [id], |r| r.get(0)).optional()?;
+    if previous_id.is_some() && !reprocessing {
         tx.execute(
             "UPDATE recordings SET state='ready',stage='done' WHERE id=?1",
             [id],
@@ -614,6 +733,11 @@ pub fn publish(state: &State, id: &str, result: &Value) -> Result<()> {
         drop(db);
         return reconcile(state);
     }
+    let previous = previous_id
+        .as_deref()
+        .map(|old_id| asset(&tx, old_id))
+        .transpose()?
+        .flatten();
     let (type_id, date, created): (String, Option<String>, String) = tx.query_row(
         "SELECT COALESCE(diary_type,'diary'),diary_date,created_at FROM recordings WHERE id=?1",
         [id],
@@ -673,8 +797,11 @@ pub fn publish(state: &State, id: &str, result: &Value) -> Result<()> {
         title
     };
     let collision: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM diary_assets WHERE path=?1)",
-        [format!("Notes/{name}.md")],
+        "SELECT EXISTS(SELECT 1 FROM diary_assets WHERE path=?1 AND id!=?2)",
+        params![
+            format!("Notes/{name}.md"),
+            previous_id.as_deref().unwrap_or("")
+        ],
         |r| r.get(0),
     )?;
     if collision {
@@ -721,10 +848,81 @@ pub fn publish(state: &State, id: &str, result: &Value) -> Result<()> {
         links,
         parsed.format("%d.%m.%Y")
     );
+    // Archive the latest committed file bytes, not the old model output. A
+    // synchronized edit/rename arriving during generation is included as well.
+    if let Some(old) = &previous {
+        let old_path = old["path"].as_str().unwrap();
+        let old_id = old["id"].as_str().unwrap();
+        let old_sha = old["sha256"].as_str().unwrap();
+        let old_bytes =
+            store::safe_read(&state.root.join("asset_blobs").join(old_sha), AUDIO_LIMIT)?;
+        if hash(&old_bytes) != old_sha || old_bytes.len() as u64 != old["size"].as_u64().unwrap() {
+            return Err(Error::bad("Previous note integrity failure"));
+        }
+        let filename = Path::new(old_path)
+            .file_stem()
+            .and_then(|v| v.to_str())
+            .unwrap_or("note");
+        let mut end = filename.len().min(120);
+        while !filename.is_char_boundary(end) {
+            end -= 1;
+        }
+        let archive = format!(
+            "Old_pages/{}-{}-{}.md",
+            chrono::Utc::now().format("%Y%m%dT%H%M%S%.9fZ"),
+            old_id,
+            &filename[..end]
+        );
+        safe_path(&state.root.join("diary"), &archive)?;
+        put_asset(
+            &tx,
+            &Uuid::new_v4().to_string(),
+            &archive,
+            old_sha,
+            old_bytes.len() as u64,
+            "archive",
+            Some(id),
+            false,
+        )?;
+        let prior_paths: Vec<String> = tx
+            .prepare("SELECT metadata FROM diary_asset_versions WHERE id=?1")?
+            .query_map([old_id], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .filter_map(|v| v["path"].as_str().map(str::to_owned))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for path in prior_paths {
+            remove_backlinks(state, &tx, &path)?;
+        }
+        // Historical flat-page clients cannot represent nested Notes/ paths;
+        // retain their old identity as a tombstone while the new page is modern.
+        if old["kind"] == "legacy_processed" {
+            let dead = put_asset(
+                &tx,
+                old_id,
+                old_path,
+                old_sha,
+                old_bytes.len() as u64,
+                "legacy_processed",
+                Some(id),
+                true,
+            )?;
+            asset_to_legacy(state, &tx, &dead)?;
+        }
+    }
     let sha = store_blob(state, text.as_bytes())?;
+    let note_id = previous
+        .as_ref()
+        .filter(|v| v["kind"] == "note")
+        .and_then(|v| v["id"].as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     put_asset(
         &tx,
-        &Uuid::new_v4().to_string(),
+        &note_id,
         &format!("Notes/{name}.md"),
         &sha,
         text.len() as u64,
@@ -782,11 +980,26 @@ pub fn publish(state: &State, id: &str, result: &Value) -> Result<()> {
         )?;
     }
     tx.execute("UPDATE recordings SET result_text=?1,result_title=?2,result_description=?1,result_model=?3,result_prompt_version=?4,state='ready',stage='done',attempts=0,next_attempt=0,error=NULL WHERE id=?5",params![result["text"].as_str(),result["title"].as_str(),result["model"].as_str(),result["prompt_version"].as_str(),id])?;
+    tx.execute("DELETE FROM diary_reprocess WHERE recording_id=?1", [id])?;
     tx.execute(
         "UPDATE processing_batch SET closed=1 WHERE recording_id=?1 AND stage='llm'",
         [id],
     )?;
     tx.commit()?;
     drop(db);
+    if reprocessing {
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "{}",
+            json!({
+                "timestamp": now(),
+                "event": "diary_reprocess_published",
+                "recording_id": id,
+                "archive_count": usize::from(previous.is_some()),
+                "metadata_committed": true
+            })
+        );
+    }
     reconcile(state)
 }

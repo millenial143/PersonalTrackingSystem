@@ -47,7 +47,10 @@ impl RequestLog {
             .get::<MatchedPath>()
             .map(MatchedPath::as_str)
             .unwrap_or("unmatched");
-        let recording_id = if matches!(route, "/v1/recordings/{id}" | "/v1/recordings/{id}/retry") {
+        let recording_id = if matches!(
+            route,
+            "/v1/recordings/{id}" | "/v1/recordings/{id}/retry" | "/v1/recordings/{id}/reprocess"
+        ) {
             request
                 .uri()
                 .path()

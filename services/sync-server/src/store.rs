@@ -102,6 +102,16 @@ pub fn open(root: PathBuf, models: Option<Models>) -> Result<Shared> {
         )?;
     }
     migration.execute_batch("CREATE TABLE IF NOT EXISTS processing_round (id INTEGER PRIMARY KEY CHECK(id=1), round_id TEXT NOT NULL, phase TEXT NOT NULL); CREATE TABLE IF NOT EXISTS processing_batch (recording_id TEXT NOT NULL,stage TEXT NOT NULL,closed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(recording_id,stage));")?;
+    let has_queue_order = migration
+        .prepare("PRAGMA table_info(recordings)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<std::result::Result<Vec<_>, _>>()?
+        .iter()
+        .any(|name| name == "queue_order");
+    if !has_queue_order {
+        migration.execute_batch("ALTER TABLE recordings ADD COLUMN queue_order INTEGER NOT NULL DEFAULT 0; UPDATE recordings SET queue_order=rowid;")?;
+    }
+    migration.execute_batch("CREATE TABLE IF NOT EXISTS diary_reprocess(recording_id TEXT PRIMARY KEY,request_id TEXT NOT NULL);")?;
     migration.commit()?;
     conn.execute(
         "INSERT OR IGNORE INTO meta VALUES('server_id',?1)",
@@ -140,7 +150,7 @@ pub fn bump(conn: &Connection) -> Result<u64> {
 }
 pub fn info(conn: &Connection) -> Result<Value> {
     Ok(
-        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"diary_types":true,"diary_assets":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
+        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"diary_reprocess":true,"diary_types":true,"diary_assets":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
     )
 }
 pub fn record(conn: &Connection, kind: &str, id: &str) -> Result<Option<Record>> {

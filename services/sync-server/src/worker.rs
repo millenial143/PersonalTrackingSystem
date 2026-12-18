@@ -103,7 +103,7 @@ fn claim_models(state: &State, models: &Models) -> Result<Option<Job>> {
             return Ok(None);
         }
     }
-    let job = tx.query_row(&format!("SELECT id,kind,project_id,created_at,stage,transcript,task_id,attempts,category FROM recordings WHERE {eligible}{batch_filter} ORDER BY created_at,id LIMIT 1"),args,|r|Ok(Job{id:r.get(0)?,kind:r.get(1)?,project:r.get(2)?,stage:r.get(4)?,transcript:r.get(5)?,task_id:r.get(6)?,attempts:r.get(7)?,category:r.get(8)?})).optional()?;
+    let job = tx.query_row(&format!("SELECT id,kind,project_id,created_at,stage,transcript,task_id,attempts,category FROM recordings WHERE {eligible}{batch_filter} ORDER BY queue_order,created_at,id LIMIT 1"),args,|r|Ok(Job{id:r.get(0)?,kind:r.get(1)?,project:r.get(2)?,stage:r.get(4)?,transcript:r.get(5)?,task_id:r.get(6)?,attempts:r.get(7)?,category:r.get(8)?})).optional()?;
     if let Some(j) = &job {
         tx.execute(
             "UPDATE recordings SET state=?1 WHERE id=?2",
@@ -152,6 +152,9 @@ fn attempt_failure_event(
     if retryable && let Some((_, next, delay)) = scheduled {
         event["next_attempt"] = json!(next);
         event["delay_seconds"] = json!(delay);
+        if job.kind == "diary" && job.stage == "llm" {
+            event["queue_position"] = json!("tail");
+        }
     }
     event
 }
@@ -187,7 +190,13 @@ fn failed(state: &State, job: &Job, error: Error) -> Result<()> {
         )?;
         // Model servers may be offline for hours. Cap the delay, not retries.
         let delays = [5, 15, 60, 300, 900];
-        let delay = delays[attempts.clamp(0, (delays.len() - 1) as i64) as usize];
+        let diary_invalid =
+            job.kind == "diary" && job.stage == "llm" && error.code == "INVALID_MODEL_OUTPUT";
+        let delay = if diary_invalid {
+            60
+        } else {
+            delays[attempts.clamp(0, (delays.len() - 1) as i64) as usize]
+        };
         let next = chrono::Utc::now().timestamp() + if retryable { delay } else { 0 };
         let attempt = attempts.saturating_add(1);
         let details = json!({"code":error.code,"message":error.message,"retryable":retryable});
@@ -209,6 +218,9 @@ fn failed(state: &State, job: &Job, error: Error) -> Result<()> {
                 attempt,
             ],
         )?;
+        if retryable && job.kind == "diary" && job.stage == "llm" {
+            db.execute("UPDATE recordings SET queue_order=(SELECT COALESCE(MAX(queue_order),0)+1 FROM recordings) WHERE id=?1", [&job.id])?;
+        }
         close_participant(&db, job)?;
         db.commit()?;
         Ok((attempt, next, delay))
@@ -565,7 +577,7 @@ async fn diary_request(
           && ["title","text","model","prompt_version"].iter().all(|k|value[k].as_str().is_some_and(|s|!s.trim().is_empty()))
           && value["title"].as_str().is_some_and(|s|s.chars().count()<=300&&!s.contains(['\n','\r','\u{2028}','\u{2029}']))
           && value["text"].as_str().is_some_and(|s|s.len()<=65536)
-          && value["themes"].as_array().is_some_and(|a|a.len()<=100&&a.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty()&&s.chars().count()<=120&&!s.chars().any(|c|c.is_control()))));
+          && value["themes"].as_array().is_some_and(|a|!a.is_empty()&&a.len()<=100&&a.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty()&&s.chars().count()<=120&&!s.chars().any(|c|c.is_control()))));
         if !valid {return Err(ResponseFailure::invalid(invalid_output()))} Ok(value)
     }.await;
     match result {
@@ -638,7 +650,7 @@ async fn process(
             models,
             job,
             text,
-            json!({"correct":t.correct_prompt,"metadata":t.metadata_prompt}),
+            json!({"correct":t.correct_prompt,"themes":t.themes_prompt,"title":t.title_prompt}),
             &type_id,
             known,
         )
@@ -1200,6 +1212,88 @@ mod tests {
                 .unwrap()["transcript"],
             "saved transcript"
         );
+    }
+
+    #[test]
+    fn invalid_diary_cycles_return_to_tail_without_retry_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path().into(), None).unwrap();
+        // Existing task jobs sharing a queue position retain created_at order.
+        let late = insert_job(&state, "llm");
+        let early = insert_job(&state, "llm");
+        state.lock().unwrap().execute(
+            "UPDATE recordings SET created_at=CASE WHEN id=?1 THEN '2026-01-01T00:00:00Z' ELSE '2026-01-02T00:00:00Z' END",
+            [&early],
+        ).unwrap();
+        assert_eq!(claim(&state, false, true).unwrap().unwrap().id, early);
+        state
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE recordings SET state='ready',stage='done' WHERE id=?1",
+                [&early],
+            )
+            .unwrap();
+        assert_eq!(claim(&state, false, true).unwrap().unwrap().id, late);
+        state
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE recordings SET state='ready',stage='done' WHERE id=?1",
+                [&late],
+            )
+            .unwrap();
+        state
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO meta VALUES('processor_diary_supported','true')",
+                [],
+            )
+            .unwrap();
+        let first = insert_job(&state, "llm");
+        let second = insert_job(&state, "llm");
+        state.lock().unwrap().execute(
+            "UPDATE recordings SET kind='diary',queue_order=CASE WHEN id=?1 THEN 1 ELSE 2 END WHERE id IN (?1,?2)",
+            params![first, second],
+        ).unwrap();
+        let job = claim(&state, false, true).unwrap().unwrap();
+        assert_eq!(job.id, first);
+        failed(&state, &job, invalid_output()).unwrap();
+        let next = claim(&state, false, true).unwrap().unwrap();
+        assert_eq!(next.id, second);
+        state
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE recordings SET state='ready',stage='done' WHERE id=?1",
+                [&second],
+            )
+            .unwrap();
+        // More cycles than the stage's three immediate attempts remain queued.
+        for _ in 0..8 {
+            state
+                .lock()
+                .unwrap()
+                .execute("UPDATE recordings SET next_attempt=0 WHERE id=?1", [&first])
+                .unwrap();
+            let job = claim(&state, false, true).unwrap().unwrap();
+            assert_eq!(job.id, first);
+            failed(&state, &job, invalid_output()).unwrap();
+            let (attempts, next, saved_state): (i64, i64, String) = state
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT attempts,next_attempt,state FROM recordings WHERE id=?1",
+                    [&first],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert!(attempts > 1);
+            assert!(next >= chrono::Utc::now().timestamp() + 58);
+            assert_eq!(saved_state, "transcribed");
+            assert!(claim(&state, false, true).unwrap().is_none());
+        }
     }
 
     #[test]

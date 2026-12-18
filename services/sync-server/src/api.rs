@@ -40,7 +40,7 @@ async fn auth(State(state): State<Shared>, mut req: Request, next: Next) -> Resu
         && !(path == "/v1/diary/types"
             || path == "/v1/info"
             || path == "/v1/projects"
-            || path.starts_with("/v1/recordings/"))
+            || (path.starts_with("/v1/recordings/") && !path.ends_with("/reprocess")))
     {
         return Err(Error::new(
             StatusCode::FORBIDDEN,
@@ -59,6 +59,7 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/sync", post(sync))
         .route("/v1/recordings/{id}", put(upload).get(recording))
         .route("/v1/recordings/{id}/retry", post(retry))
+        .route("/v1/recordings/{id}/reprocess", post(reprocess))
         .route(
             "/v1/processing/config",
             get(processing_config).put(processing_put),
@@ -247,7 +248,7 @@ async fn upload(
         else{fs::rename(&temp,&final_path)?;fs::File::open(final_path.parent().unwrap())?.sync_all()?;}
         let task_id=if q.kind=="task"{Some(Uuid::new_v4().to_string())}else{None};
         tx.execute("INSERT INTO recordings(id,kind,project_id,created_at,audio_sha256,audio_bytes,state,stage,task_id,category) VALUES(?1,?2,?3,?4,?5,?6,'accepted','asr',?7,?8)",params![id,q.kind,q.project_id,created,sha,size as i64,task_id,category.unwrap_or("active")])?;
-        tx.execute("UPDATE recordings SET diary_type=?1,diary_date=?2 WHERE id=?3",params![diary_type,q.diary_date,id])?;
+        tx.execute("UPDATE recordings SET diary_type=?1,diary_date=?2,queue_order=(SELECT COALESCE(MAX(queue_order),0)+1 FROM recordings) WHERE id=?3",params![diary_type,q.diary_date,id])?;
         if q.kind=="diary"{crate::diary::source_in_tx(&s,&tx,&id,"Recordings","mp3",&store::safe_read(&final_path,AUDIO_LIMIT)?)?;}
         let response=store::recording(&tx,&id)?.unwrap();tx.commit()?;drop(db);crate::diary::reconcile(&s)?;Ok((StatusCode::CREATED,Json(json!({"recording":response}))))
     }.await;
@@ -288,6 +289,68 @@ async fn retry(
     let response = json!({"recording":store::recording(&tx,&id)?});
     store::save_receipt(&tx, &d.id, "retry", &input.request_id, &payload, &response)?;
     tx.commit()?;
+    Ok(Json(response))
+}
+/// Queue the retained transcript without touching audio, old results or note bytes.
+async fn reprocess(
+    State(s): State<Shared>,
+    Extension(d): Extension<Device>,
+    Path(id): Path<String>,
+    input: std::result::Result<Json<RetryRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>> {
+    let Json(input) = input.map_err(json_error)?;
+    uuid(&id)?;
+    let payload = json!({"id":id,"request_id":input.request_id});
+    let mut db = s.lock()?;
+    let tx = db.transaction()?;
+    if let Some(value) = store::receipt(&tx, &d.id, "diary_reprocess", &input.request_id, &payload)?
+    {
+        return Ok(Json(value));
+    }
+    let old = store::recording(&tx, &id)?.ok_or_else(not_found)?;
+    if old["kind"] != "diary"
+        || old["transcript"]
+            .as_str()
+            .is_none_or(|s| s.trim().is_empty())
+    {
+        return Err(Error::bad(
+            "A diary recording with a saved transcript is required",
+        ));
+    }
+    let pending: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM diary_reprocess WHERE recording_id=?1)",
+        [&id],
+        |r| r.get(0),
+    )?;
+    if pending || matches!(old["state"].as_str(), Some("processing" | "transcribing")) {
+        return Err(Error::conflict(
+            "RECORDING_BUSY",
+            "Recording is already being processed",
+        ));
+    }
+    tx.execute(
+        "INSERT INTO diary_reprocess VALUES(?1,?2)",
+        params![id, input.request_id.to_string()],
+    )?;
+    tx.execute("UPDATE recordings SET state='transcribed',stage='llm',attempts=0,next_attempt=0,error=NULL,blocked_protocol=NULL,queue_order=(SELECT COALESCE(MAX(queue_order),0)+1 FROM recordings) WHERE id=?1", [&id])?;
+    tx.execute(
+        "UPDATE processing_batch SET closed=1 WHERE recording_id=?1",
+        [&id],
+    )?;
+    let response = json!({"recording":store::recording(&tx,&id)?});
+    store::save_receipt(
+        &tx,
+        &d.id,
+        "diary_reprocess",
+        &input.request_id,
+        &payload,
+        &response,
+    )?;
+    tx.commit()?;
+    eprintln!(
+        "{}",
+        json!({"timestamp":now(),"event":"diary_reprocess_queued","recording_id":id,"request_id":input.request_id,"queue_position":"tail"})
+    );
     Ok(Json(response))
 }
 async fn diary_list(State(s): State<Shared>) -> Result<Json<Value>> {

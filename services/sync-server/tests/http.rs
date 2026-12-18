@@ -1547,7 +1547,7 @@ async fn accepted_diary_waits_without_attempts_then_activates_when_processor_sup
     let flag = supported.clone();
     let count = Arc::new(AtomicUsize::new(0));
     let calls = count.clone();
-    let mocks=Router::new().route("/health",axum::routing::get(move||{let flag=flag.clone();async move{Json(json!({"capabilities":{"diary":flag.load(Ordering::SeqCst)}}))}})).route("/v2/process",post(move|Json(_):Json<Value>|{let calls=calls.clone();async move{calls.fetch_add(1,Ordering::SeqCst);Json(json!({"mode":"diary","title":"Отложенная запись","text":"Готовый текст","themes":[],"model":"fixture","prompt_version":"both","mock":false}))}}));
+    let mocks=Router::new().route("/health",axum::routing::get(move||{let flag=flag.clone();async move{Json(json!({"capabilities":{"diary":flag.load(Ordering::SeqCst)}}))}})).route("/v2/process",post(move|Json(_):Json<Value>|{let calls=calls.clone();async move{calls.fetch_add(1,Ordering::SeqCst);Json(json!({"mode":"diary","title":"Отложенная запись","text":"Готовый текст","themes":["Fixture"],"model":"fixture","prompt_version":"both","mock":false}))}}));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, mocks).await.unwrap() });
@@ -1931,5 +1931,252 @@ fn diary_reserved_sync_components_are_rejected_and_generated_stems_are_safe() {
     assert_eq!(
         pts_sync_server::diary::known_themes(&state.lock().unwrap()).unwrap(),
         vec![".ltt-тема", ".pts-тема"]
+    );
+}
+
+#[tokio::test]
+async fn diary_reprocess_archives_exact_edited_file_after_success_and_survives_restart() {
+    let good = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = good.clone();
+    let requests = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let seen = requests.clone();
+    let model = Router::new()
+        .route("/health", axum::routing::get(|| async { Json(json!({"capabilities":{"diary":true}})) }))
+        .route("/v2/process", post(move |Json(input):Json<Value>| {
+            let flag=flag.clone();let seen=seen.clone();async move {
+                seen.lock().unwrap().push(input);
+                Json(json!({"mode":"diary","title":"New title","text":"Corrected again.","themes":if flag.load(Ordering::SeqCst){vec!["New theme"]}else{vec![]},"model":"fixture","prompt_version":"new-pipeline","mock":false}))
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let models = Models {
+        processor_url: base,
+        processor_key: "fixture".into(),
+        ..Models::default()
+    };
+    let h = harness(Some(models.clone())).await;
+    let id = Uuid::new_v4().to_string();
+    h.state.lock().unwrap().execute("INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript) VALUES(?1,'diary','2026-12-10T00:00:00Z','hash',1,'transcribed','llm','Retained original transcript.')",[&id]).unwrap();
+    let old = json!({"title":"Original title","text":"Old model text.","themes":["Old theme"],"model":"fixture","prompt_version":"old"});
+    pts_sync_server::diary::publish(&h.state, &id, &old).unwrap();
+    let files = pts_sync_server::diary::list(&h.state.lock().unwrap()).unwrap();
+    let note = files["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "note")
+        .unwrap();
+    let note_id = note["id"].as_str().unwrap();
+    let edited = b"# My renamed note\r\n\r\nUser edits must survive exactly.\n";
+    let put = client()
+        .put(format!("{}/v1/diary/assets/{note_id}", h.base))
+        .bearer_auth(&h.key)
+        .query(&[
+            ("request_id", Uuid::new_v4().to_string()),
+            ("base_revision", note["revision"].to_string()),
+            ("path", "Notes/Edited.md".into()),
+        ])
+        .body(edited.to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), 200);
+    let url = format!("{}/v1/recordings/{id}/reprocess", h.base);
+    let body = json!({"request_id":Uuid::new_v4()});
+    assert_eq!(
+        client()
+            .post(&url)
+            .bearer_auth(&h.mobile)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let response = client()
+        .post(&url)
+        .bearer_auth(&h.key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let response: Value = response.json().await.unwrap();
+    assert_eq!(response["recording"]["state"], "transcribed");
+    assert_eq!(response["recording"]["result_text"], "Old model text.");
+    let replay: Value = client()
+        .post(&url)
+        .bearer_auth(&h.key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response, replay);
+    assert_eq!(
+        client()
+            .post(&url)
+            .bearer_auth(&h.key)
+            .json(&json!({"request_id":Uuid::new_v4()}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    assert!(!h.state.root.join("diary/Old_pages").exists());
+    // Invalid result returns to the tail with delay and retains the old file.
+    assert!(worker::run_once(h.state.clone()).await.unwrap());
+    assert_eq!(
+        std::fs::read(h.state.root.join("diary/Notes/Edited.md")).unwrap(),
+        edited
+    );
+    assert!(!h.state.root.join("diary/Old_pages").exists());
+    let row: (i64, i64) = h
+        .state
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT attempts,next_attempt FROM recordings WHERE id=?1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row.0, 1);
+    assert!(row.1 >= chrono::Utc::now().timestamp() + 58);
+    good.store(true, Ordering::SeqCst);
+    h.state
+        .lock()
+        .unwrap()
+        .execute("UPDATE recordings SET next_attempt=0 WHERE id=?1", [&id])
+        .unwrap();
+    let reopened = State::open(h.state.root.clone(), Some(models)).unwrap();
+    assert!(worker::run_once(reopened.clone()).await.unwrap());
+    let files = pts_sync_server::diary::list(&reopened.lock().unwrap()).unwrap();
+    let archive: Vec<_> = files["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["kind"] == "archive")
+        .collect();
+    assert_eq!(archive.len(), 1);
+    assert!(
+        archive[0]["path"]
+            .as_str()
+            .unwrap()
+            .starts_with("Old_pages/")
+    );
+    assert_eq!(
+        std::fs::read(
+            reopened
+                .root
+                .join("diary")
+                .join(archive[0]["path"].as_str().unwrap())
+        )
+        .unwrap(),
+        edited
+    );
+    let note = pts_sync_server::diary::asset(&reopened.lock().unwrap(), note_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(note["path"], "Notes/New title 10.12.2026.md");
+    assert!(!reopened.root.join("diary/Notes/Edited.md").exists());
+    assert!(
+        std::fs::read_to_string(
+            reopened
+                .root
+                .join("diary")
+                .join(note["path"].as_str().unwrap())
+        )
+        .unwrap()
+        .contains("Corrected again.")
+    );
+    let old_link = std::fs::read_to_string(reopened.root.join("diary/Links/Old theme.md")).unwrap();
+    assert!(!old_link.contains("[[Edited"));
+    assert!(!old_link.contains("[[Original title"));
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    for input in requests.lock().unwrap().iter() {
+        assert_eq!(input["text"], "Retained original transcript.");
+        assert_eq!(input["prompts"].as_object().unwrap().len(), 3);
+    }
+    let saved = store::recording(&reopened.lock().unwrap(), &id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved["state"], "ready");
+    assert_eq!(saved["transcript"], "Retained original transcript.");
+    // Successful publication replay and retrying an ACK never archive twice.
+    pts_sync_server::diary::publish(&reopened, &id, &old).unwrap();
+    let replay: Value = client()
+        .post(&url)
+        .bearer_auth(&h.key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(replay, response);
+    assert_eq!(
+        pts_sync_server::diary::list(&reopened.lock().unwrap()).unwrap(),
+        files
+    );
+    model_task.abort();
+}
+
+#[test]
+fn processing_config_v1_migration_preserves_types_task_and_original_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().into(), None).unwrap();
+    let mut old = serde_json::to_value(pts_sync_server::diary::defaults()).unwrap();
+    old["schema_version"] = json!(1);
+    old["task_prompt"] = json!("custom task prompt");
+    let types = old["diary_types"].as_array_mut().unwrap();
+    types.truncate(1);
+    types[0]["name"] = json!("Custom name");
+    types[0]["enabled"] = json!(false);
+    types[0]["correct_prompt"] = json!("old JSON correction");
+    types[0].as_object_mut().unwrap().remove("themes_prompt");
+    types[0].as_object_mut().unwrap().remove("title_prompt");
+    types[0]["metadata_prompt"] = json!("old JSON metadata");
+    state
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE meta SET value=?1 WHERE key='processing_config'",
+            [old.to_string()],
+        )
+        .unwrap();
+    drop(state);
+    let reopened = State::open(dir.path().into(), None).unwrap();
+    let config = pts_sync_server::diary::config(&reopened.lock().unwrap()).unwrap();
+    assert_eq!(config.schema_version, 2);
+    assert_eq!(config.task_prompt, "custom task prompt");
+    assert_eq!(config.diary_types.len(), 1);
+    assert_eq!(config.diary_types[0].name, "Custom name");
+    assert!(!config.diary_types[0].enabled);
+    assert!(config.diary_types[0].correct_prompt.contains("{text}"));
+    assert!(config.diary_types[0].themes_prompt.contains("<theme>"));
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            &store::meta(&reopened.lock().unwrap(), "processing_config_v1_backup")
+                .unwrap()
+                .unwrap()
+        )
+        .unwrap(),
+        old
+    );
+    drop(reopened);
+    let again = State::open(dir.path().into(), None).unwrap();
+    assert_eq!(
+        pts_sync_server::diary::config(&again.lock().unwrap())
+            .unwrap()
+            .schema_version,
+        2
     );
 }
