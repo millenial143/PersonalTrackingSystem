@@ -7,6 +7,7 @@ import httpx
 from contracts import BODY_LIMIT, ServiceError, GenerateOutput, resolved_options
 from context_guard import check_context
 from lifecycle import log
+from output_log import rejected_output
 
 
 class OllamaRunner:
@@ -68,6 +69,19 @@ class OllamaRunner:
         pending = b""
         done_reason = None
         started = False
+
+        def invalid_output(reason, fragment=None, candidate=None):
+            # Only data returned by a successful Ollama stream is included.
+            # Never substitute request messages or a non-200 HTTP error body.
+            if pieces or candidate is not None:
+                output, kind = "".join(pieces) + (candidate or ""), "model_text"
+            else:
+                output, kind = fragment, "wire_fragment"
+            rejected_output(output, reason, output_kind=kind,
+                            request_id=payload.request_id, model=self.settings.model,
+                            stage="gateway", done_reason=done_reason if done_reason in ("stop", "length", None) else "invalid")
+            return ServiceError("INVALID_MODEL_OUTPUT", 502)
+
         try:
             async with client.stream("POST", "/api/chat", json=body) as response:
                 if response.status_code != 200:
@@ -86,33 +100,43 @@ class OllamaRunner:
                     wire_bytes += len(part)
                     pending += part
                     if len(pending) > BODY_LIMIT or wire_bytes > 8*BODY_LIMIT:
-                        raise ServiceError("INVALID_MODEL_OUTPUT", 502)
+                        raise invalid_output("stream_too_large", pending)
                     while b"\n" in pending:
                         line, pending = pending.split(b"\n", 1)
                         if not line.strip():
                             continue
+                        candidate = None
+                        reason = "malformed_chunk"
                         try:
                             chunk = json.loads(line)
+                            reason = "invalid_chunk_shape"
                             if not isinstance(chunk, dict):
                                 raise ValueError()
                             if "error" in chunk:
                                 raw = str(chunk["error"]).lower()
                                 raise ServiceError("MODEL_OOM" if "out of memory" in raw or "cuda error" in raw else "OLLAMA_UNAVAILABLE")
+                            reason = "invalid_done_flag"
                             if type(chunk.get("done")) is not bool:
                                 raise ValueError()
+                            reason = "invalid_content"
                             content = chunk["message"]["content"]
                             if not isinstance(content, str):
                                 raise ValueError()
+                            candidate = content
+                            reason = "invalid_utf8_content"
                             content_bytes += len(content.encode("utf-8"))
+                            reason = "output_too_large"
                             if content_bytes > BODY_LIMIT:
                                 raise ValueError()
                             pieces.append(content)
+                            candidate = None
                             if chunk["done"]:
                                 done_reason = chunk.get("done_reason")
+                                reason = "unknown_done_reason"
                                 if done_reason not in ("stop", "length"):
                                     raise ValueError()
                         except (ValueError, KeyError, TypeError):
-                            raise ServiceError("INVALID_MODEL_OUTPUT", 502) from None
+                            raise invalid_output(reason, line, candidate) from None
                         if not started:
                             self.on_active()
                             started = True
@@ -121,11 +145,11 @@ class OllamaRunner:
                     if done_reason:
                         break
             if done_reason is None:
-                raise ServiceError("INVALID_MODEL_OUTPUT", 502)
+                raise invalid_output("missing_completion", pending or None)
             result = GenerateOutput(request_id=payload.request_id, content="".join(pieces), model=self.settings.model,
                                     done_reason=done_reason)
             if len(result.model_dump_json().encode()) > BODY_LIMIT:
-                raise ServiceError("INVALID_MODEL_OUTPUT", 502)
+                raise invalid_output("response_too_large")
             try:
                 for model in await self.running():
                     log("model_placement", model=model["name"], placement="unknown", size=model.get("size"), size_vram=model.get("size_vram"))

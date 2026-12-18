@@ -17,7 +17,7 @@
 | `PTS_LLM_GATEWAY_ALLOW_HTTP` | `false` по умолчанию; HTTP требует явного `true`, в том числе для loopback |
 | `PTS_PROCESSOR_TIMEOUT_SECONDS` | Общий срок цепочки, по умолчанию `1770` секунд |
 
-TLS проверяет имя сервера и доверие сертификату. Дополнительный CA применяется только к клиенту gateway; HTTPS-проверка не отключается. HTTP redirects и переменные proxy окружения не используются. LangChain tracing отключён, в том числе если переменные окружения включают LangSmith tracing. Ключи и тексты не логируются.
+TLS проверяет имя сервера и доверие сертификату. Дополнительный CA применяется только к клиенту gateway; HTTPS-проверка не отключается. HTTP redirects и переменные proxy окружения не используются. LangChain tracing отключён, в том числе если переменные окружения включают LangSmith tracing. Ключи, входные промпты и успешные результаты не логируются; по запросу пользователя отклонённый вывод модели при `INVALID_MODEL_OUTPUT` сохраняется для диагностики.
 
 Промпты можно монтировать как `./processor/prompts:/app/prompts:ro`; процесс работает под UID/GID `65532:65532` и должен иметь право их читать. Пакетные файлы перечитываются после пересоздания processor. Настройки из desktop передаются sync в каждом запросе и применяются без пересборки. Контейнер содержит исходники и точный `requirements.lock`; для сборки не нужны другие исходники вне папки processor.
 
@@ -88,7 +88,12 @@ Cancellation closes the current gateway response and HTTP pool.
 
 Logs contain request/recording correlation, `diary_correct`, `diary_themes`, or
 `diary_title`, stage attempt counters, rejection/exhaustion, and safe error codes.
-They never contain text, prompts, keys, or model output. Syntax checks do not prove
+On `INVALID_MODEL_OUTPUT`, rejected content is logged as `model_output` with
+`reason`, `stage`, attempt and correlation IDs. The UTF-8 prefix is limited to
+64 KiB, with full observed byte count and an explicit truncation flag. An upstream
+rejection without content uses `output_available=false` and `model_output=null`;
+inspect gateway logs for that request. Successful output, input prompts and keys
+remain excluded. The rejected output can contain private diary text. Syntax checks do not prove
 that the model preserved the meaning of the recording.
 
 Для длинных дневников учитывайте резерв ответа gateway (`PTS_LLM_OUTPUT_TOKENS`, по умолчанию 1024): исправленный текст должен целиком поместиться в ответ и вместе с входом — в контекст модели. При необходимости увеличьте существующие параметры gateway в его конфигурации. Ответ, оборванный по лимиту, не публикуется; исходная расшифровка сохраняется, после исправления лимитов используйте retry. Разбиение длинных записей на части в эту версию не входит.

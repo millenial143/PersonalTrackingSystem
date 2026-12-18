@@ -31,6 +31,38 @@ class FakeRunner:
     async def close(self): self.closed = True
 
 
+def test_oversized_generated_envelope_logs_bounded_output_not_input(capsys):
+    raw = "REJECTED_ENVELOPE\n" + "Я" * 300000
+    recording_id = str(uuid4())
+    ident = str(uuid4())
+    async def run():
+        class LargeRunner(FakeRunner):
+            async def generate(self, payload):
+                return GenerateOutput(request_id=payload.request_id, content=raw,
+                                      model="phi4", done_reason="stop")
+        api = create_app(Settings(key="PRIVATE_TEST_KEY", gpu_mode="dedicated"), LargeRunner())
+        async with api.router.lifespan_context(api), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
+            response = await client.post("/v1/generate", json={"request_id": ident,
+                "messages": [{"role": "user", "content": "PRIVATE_INPUT_VALUE"}]},
+                headers={"Authorization": "Bearer PRIVATE_TEST_KEY", "X-Recording-ID": recording_id})
+            assert response.status_code == 502
+            assert response.json()["error"]["code"] == "INVALID_MODEL_OUTPUT"
+            assert "REJECTED_ENVELOPE" not in response.text
+    asyncio.run(run())
+    lines = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    rejected = [line for line in lines if line["event"] == "model_output_rejected"]
+    assert len(rejected) == 1
+    event = rejected[0]
+    assert event["model_output"].startswith("REJECTED_ENVELOPE\n")
+    assert len(event["model_output"].encode()) <= 65536
+    assert event["model_output_bytes"] == len(raw.encode())
+    assert event["model_output_truncated"] is True
+    assert event["reason"] == "response_too_large" and event["stage"] == "gateway_response"
+    assert event["request_id"] == ident and event["recording_id"] == recording_id
+    assert "PRIVATE_INPUT_VALUE" not in json.dumps(lines) and "PRIVATE_TEST_KEY" not in json.dumps(lines)
+
+
 def payload(**updates):
     return {"request_id": str(uuid4()), "messages": [{"role":"user","content":"Не удалять 12 файлов."}], **updates}
 

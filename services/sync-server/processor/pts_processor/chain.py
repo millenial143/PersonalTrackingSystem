@@ -12,7 +12,7 @@ from langchain_core.runnables import RunnableLambda
 from langsmith import tracing_context
 from pydantic import ValidationError
 from .contracts import BODY_LIMIT, TEXT_LIMIT, GatewayOutput, TaskResult, ProcessOutput, ServiceError, CorrectedText, DiaryMetadata, DiaryOutput
-from .events import log
+from .events import log, model_output_fields
 
 # Safe, stable error codes only: never forward gateway exception/message content.
 GATEWAY_ERRORS = {
@@ -120,14 +120,30 @@ class TaskChain:
     async def _stage(self, instructions, text, schema, payload, stage):
         template = ChatPromptTemplate.from_messages([("system", "{instructions}"), ("human", "{transcript}")])
         pipeline = template | RunnableLambda(self._generate)
-        result = await pipeline.ainvoke({"instructions": instructions, "transcript": text}, config={"configurable": {
-            "request_id": payload.request_id, "recording_id": payload.recording_id,
-            "schema": schema.model_json_schema(), "stage": stage}, "callbacks": []})
+        try:
+            result = await pipeline.ainvoke({"instructions": instructions, "transcript": text}, config={"configurable": {
+                "request_id": payload.request_id, "recording_id": payload.recording_id,
+                "schema": schema.model_json_schema(), "stage": stage}, "callbacks": []})
+        except ServiceError as error:
+            if error.code == "INVALID_MODEL_OUTPUT":
+                log("model_output_rejected", stage=stage, attempt=1, gateway_request_id=payload.request_id,
+                    error_code=error.code, reason="upstream_invalid_model_output", **model_output_fields(None))
+            raise
         if result.done_reason != "stop":
+            log("model_output_rejected", stage=stage, attempt=1, gateway_request_id=payload.request_id,
+                error_code="INVALID_MODEL_OUTPUT", reason="output_truncated", **model_output_fields(result.content))
             raise ServiceError("INVALID_MODEL_OUTPUT", 502)
         try:
-            parsed = schema.model_validate(strict_json(result.content))
+            value = strict_json(result.content)
+        except (ValueError, UnicodeError):
+            log("model_output_rejected", stage=stage, attempt=1, gateway_request_id=payload.request_id,
+                error_code="INVALID_MODEL_OUTPUT", reason="invalid_json", **model_output_fields(result.content))
+            raise ServiceError("INVALID_MODEL_OUTPUT", 502) from None
+        try:
+            parsed = schema.model_validate(value)
         except (ValidationError, ValueError, UnicodeError):
+            log("model_output_rejected", stage=stage, attempt=1, gateway_request_id=payload.request_id,
+                error_code="INVALID_MODEL_OUTPUT", reason="invalid_schema", **model_output_fields(result.content))
             raise ServiceError("INVALID_MODEL_OUTPUT", 502) from None
         return parsed, result.model
 
@@ -139,16 +155,21 @@ class TaskChain:
         pipeline = template | RunnableLambda(self._generate)
         for attempt in range(1, 4):
             log("diary_stage_started", stage=stage, attempt=attempt, max_attempts=3)
+            result = None
+            gateway_request_id = str(uuid4())
             try:
                 result = await pipeline.ainvoke({"instructions": instructions}, config={"configurable": {
-                    "request_id": str(uuid4()), "recording_id": payload.recording_id,
+                    "request_id": gateway_request_id, "recording_id": payload.recording_id,
                     "schema": None, "stage": stage}, "callbacks": []})
                 if result.done_reason != "stop":
                     raise ValueError("unfinished output")
                 parsed = parse(result.content)
             except (ValidationError, ValueError, UnicodeError):
                 log("diary_stage_output_rejected", stage=stage, attempt=attempt,
-                    error_code="INVALID_MODEL_OUTPUT", retry_scheduled=attempt < 3)
+                    error_code="INVALID_MODEL_OUTPUT", retry_scheduled=attempt < 3,
+                    gateway_request_id=gateway_request_id,
+                    reason=diary_rejection_reason(stage, result),
+                    **model_output_fields(result.content if result is not None else None))
                 if attempt == 3:
                     log("diary_stage_exhausted", stage=stage, attempts=3,
                         error_code="INVALID_MODEL_OUTPUT", queue_retry_required=True)
@@ -158,7 +179,9 @@ class TaskChain:
                 if error.code != "INVALID_MODEL_OUTPUT":
                     raise
                 log("diary_stage_output_rejected", stage=stage, attempt=attempt,
-                    error_code=error.code, retry_scheduled=attempt < 3)
+                    error_code=error.code, retry_scheduled=attempt < 3,
+                    gateway_request_id=gateway_request_id,
+                    reason="upstream_invalid_model_output", **model_output_fields(None))
                 if attempt == 3:
                     log("diary_stage_exhausted", stage=stage, attempts=3,
                         error_code=error.code, queue_retry_required=True)
@@ -208,6 +231,25 @@ def render_diary_prompt(template, text, themes=()):
     # The original Actuarius theme separator is intentionally preserved.
     values = {"text": text, "themes": "".join(theme + ", /n" for theme in themes)}
     return re.sub(r"\{(text|themes)\}", lambda match: values[match.group(1)], template)
+
+
+def diary_rejection_reason(stage, result):
+    if result is None:
+        return "output_unavailable"
+    if result.done_reason != "stop":
+        return "output_truncated"
+    if stage == "diary_themes":
+        themes = re.findall(r"<theme>(.*?)</theme>", result.content, re.DOTALL)
+        if not themes or not any(theme.strip() for theme in themes):
+            return "no_themes"
+        if re.sub(r"<theme>.*?</theme>", "", result.content, flags=re.DOTALL).strip():
+            return "text_outside_theme_tags"
+        if any("<" in theme or ">" in theme for theme in themes):
+            return "nested_theme_tags"
+        return "invalid_themes"
+    if stage == "diary_title":
+        return "invalid_title"
+    return "invalid_corrected_text"
 
 
 def parse_correction(raw):
