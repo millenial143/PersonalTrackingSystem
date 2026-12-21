@@ -215,3 +215,63 @@ def test_duplicate_input_keys_rejected_without_gateway():
                 result=await client.post("/v2/process",content=body,headers={"Authorization":"Bearer processor-test","Content-Type":"application/json"})
                 assert result.status_code==422 and result.json()["error"]["code"]=="INVALID_REQUEST"
     asyncio.run(run())
+
+
+def test_rejected_output_is_per_attempt_and_not_reused_for_upstream_failure(capsys):
+    sent = []
+    bad = "INVALID_THEME_OUTPUT\nsecond line"
+    async def run():
+        def handler(req):
+            sent.append(json.loads(req.content))
+            call = len(sent)
+            if call == 1: return response(req, "PRIVATE_CORRECTION_SUCCESS")
+            if call == 2: return response(req, bad)
+            if call == 3:
+                return httpx.Response(502, json={"error":{"code":"INVALID_MODEL_OUTPUT", "message":"PRIVATE_ERROR_BODY"}})
+            if call == 4: return response(req, "<theme>PRIVATE_SUCCESS_THEME</theme>")
+            return response(req, "PRIVATE_SUCCESS_TITLE")
+        config = settings(); chain = TaskChain(config, httpx.MockTransport(handler))
+        body = diary(text="PRIVATE_DIARY_INPUT", prompts={key:"PRIVATE_PROMPT {text}" for key in ("correct","themes","title")})
+        result = await post(config, chain, body)
+        assert result.status_code == 200 and len(sent) == 5
+    asyncio.run(run())
+    text = capsys.readouterr().err
+    events = [json.loads(line) for line in text.splitlines()]
+    rejected = [event for event in events if event["event"] == "diary_stage_output_rejected"]
+    assert len(rejected) == 2
+    first, second = rejected
+    assert first["model_output"] == bad and first["attempt"] == 1
+    assert first["reason"] == "no_themes" and first["stage"] == "diary_themes"
+    assert first["gateway_request_id"] == sent[1]["request_id"]
+    assert second["attempt"] == 2 and second["model_output"] is None
+    assert second["model_output_bytes"] is None and second["output_available"] is False
+    assert second["reason"] == "upstream_invalid_model_output"
+    assert second["gateway_request_id"] == sent[2]["request_id"]
+    for private in ("PRIVATE_DIARY_INPUT", "PRIVATE_PROMPT", "PRIVATE_CORRECTION_SUCCESS",
+                    "PRIVATE_ERROR_BODY", "PRIVATE_SUCCESS_THEME", "PRIVATE_SUCCESS_TITLE", "gateway-test", "processor-test"):
+        assert private not in text
+
+
+@pytest.mark.parametrize("stage,bad,reason", [
+    (0, " ", "invalid_corrected_text"),
+    (1, "", "no_themes"),
+    (1, "<theme>topic</theme> extra", "text_outside_theme_tags"),
+    (1, "<theme><theme>nested</theme></theme>", "text_outside_theme_tags"),
+    (2, "bad/title", "invalid_title"),
+])
+def test_diary_rejection_diagnostics_include_reason_and_each_attempt(stage, bad, reason, capsys):
+    async def run():
+        count = 0
+        def handler(req):
+            nonlocal count
+            current = count; count += 1
+            return response(req, bad) if current >= stage else fixture_reply(req, current)
+        config = settings(); chain = TaskChain(config, httpx.MockTransport(handler))
+        result = await post(config, chain, diary())
+        assert result.json()["error"]["code"] == "INVALID_MODEL_OUTPUT"
+    asyncio.run(run())
+    rejected = [event for line in capsys.readouterr().err.splitlines()
+                if (event := json.loads(line))["event"] == "diary_stage_output_rejected"]
+    assert [event["attempt"] for event in rejected] == [1,2,3]
+    assert all(event["model_output"] == bad and event["reason"] == reason for event in rejected)
+    assert len({event["gateway_request_id"] for event in rejected}) == 3

@@ -22,6 +22,7 @@ target/
 rustc-ice-*.txt
 
 # Local credentials and task data.
+/client-access/
 .env
 .env.*
 !.env.example

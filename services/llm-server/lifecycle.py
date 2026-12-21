@@ -5,6 +5,7 @@ import sys
 import time
 from contextlib import suppress
 from contextvars import Context, ContextVar
+from uuid import UUID, uuid4
 from gpu_state import GpuState, GpuStateError
 from contracts import ServiceError
 
@@ -36,9 +37,12 @@ class Lifecycle:
                 self.lease = self.gpu.adopt(state["generation"])
                 if state["phase"] in ("loading", "active", "recovery"):
                     self._recovery("prior_request_state_unknown")
+                    async with self.mutex:
+                        await self._auto_recover()
                 else:
                     async with self.mutex:
-                        await self._cleanup()
+                        if not await self._cleanup():
+                            await self._auto_recover()
         self.watchdog_task = asyncio.create_task(self._watchdog())
 
     def _phase(self, phase):
@@ -50,7 +54,61 @@ class Lifecycle:
         self.recovery = True
         self._phase("recovery")
         log("gpu_recovery_required", owner="llm", generation=self.lease["generation"] if self.lease else None,
-            reason=reason, action="restart_dedicated_ollama_then_confirm_recovery")
+            reason=reason, action="automatic_ollama_restart" if self.settings.control_key else "restart_dedicated_ollama_then_confirm_recovery")
+
+    def _owns_recovery(self):
+        if not self.gpu:
+            return True
+        if not self.lease:
+            return False
+        state = self.gpu.snapshot()
+        return state["phase"] == "recovery" and all(
+            state.get(key) == self.lease.get(key)
+            for key in ("owner", "owner_instance_id", "generation"))
+
+    async def _auto_recover(self):
+        """Called only under the lifecycle mutex; never guess from empty ps.
+
+        Retain the lease on any failure, cancellation or changed ownership. The
+        next watchdog pass can retry once the supervisor becomes reachable.
+        """
+        if not self.recovery or self.busy:
+            return False
+        if not self.settings.control_key:
+            log("gpu_auto_recovery_disabled", reason="supervisor_not_configured")
+            return False
+        request_id = str(uuid4())
+        generation = self.lease["generation"] if self.lease else None
+        log("gpu_auto_recovery_started", generation=generation, recovery_request_id=request_id)
+        try:
+            if not self._owns_recovery():
+                raise ServiceError("GPU_STATE_CHANGED")
+            async with asyncio.timeout(self.settings.recovery_timeout):
+                proof = await self.runner.restart_runtime(request_id)
+                if (not isinstance(proof, dict) or proof.get("request_id") != request_id
+                        or proof.get("stopped") is not True or proof.get("ready") is not True
+                        or not isinstance(proof.get("epoch"), str)):
+                    raise ServiceError("OLLAMA_RESTART_FAILED")
+                epoch = str(UUID(proof["epoch"]))
+                if await self.runner.running():
+                    raise ServiceError("GPU_BUSY")
+            if not self._owns_recovery():
+                raise ServiceError("GPU_STATE_CHANGED")
+            self._release()
+            log("gpu_auto_recovery_completed", generation=generation,
+                recovery_request_id=request_id, runtime_epoch=epoch)
+            return True
+        except asyncio.CancelledError:
+            log("gpu_auto_recovery_cancelled", generation=generation,
+                recovery_request_id=request_id, gpu_released=False)
+            raise
+        except Exception as error:
+            code = (error.code if isinstance(error, ServiceError) else
+                    "OLLAMA_RESTART_TIMEOUT" if isinstance(error, TimeoutError) else "GPU_RECOVERY_FAILED")
+            log("gpu_auto_recovery_failed", generation=generation,
+                recovery_request_id=request_id, error_code=code, retry_seconds=self.settings.watchdog,
+                gpu_released=False)
+            return False
 
     def _release(self):
         if self.gpu and self.lease and not self.gpu.release(self.lease):
@@ -146,7 +204,8 @@ class Lifecycle:
             await asyncio.sleep(self.settings.watchdog)
             async with self.mutex:
                 if self.recovery:
-                    self._recovery("manual_confirmation_required")
+                    if not self.busy:
+                        await self._auto_recover()
                 elif not self.busy and self.lease:
                     try:
                         if not await self.runner.running():

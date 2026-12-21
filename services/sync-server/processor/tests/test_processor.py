@@ -172,3 +172,63 @@ def test_separate_ca_file_and_verified_tls(tmp_path):
     invalid=tmp_path/"ca.pem"; invalid.write_text("not a certificate")
     import ssl
     with pytest.raises(ssl.SSLError): settings(gateway_ca_file=str(invalid)).tls_context()
+
+
+@pytest.mark.parametrize("raw,done_reason,reason", [
+    ("INVALID_OUTPUT\nsecond line", "stop", "invalid_json"),
+    ('{"title":"invalid","description":"x","unexpected":true}', "stop", "invalid_schema"),
+    ("INCOMPLETE_OUTPUT", "length", "output_truncated"),
+])
+def test_invalid_task_logs_only_rejected_output_and_fixed_reason(raw, done_reason, reason, capsys):
+    body = payload(text="PRIVATE_INPUT_DO_NOT_LOG", prompts={"task":"PRIVATE_PROMPT_DO_NOT_LOG"})
+    async def run():
+        config = settings()
+        chain = TaskChain(config, httpx.MockTransport(lambda req: response(req, raw, done_reason=done_reason)))
+        result = await post(config, chain, body)
+        assert result.json()["error"]["code"] == "INVALID_MODEL_OUTPUT"
+        assert raw not in result.text
+    asyncio.run(run())
+    lines = capsys.readouterr().err.splitlines()
+    events = [json.loads(line) for line in lines]
+    rejected = [event for event in events if event["event"] == "model_output_rejected"]
+    assert len(rejected) == 1
+    event = rejected[0]
+    assert event["model_output"] == raw
+    assert event["model_output_bytes"] == len(raw.encode())
+    assert event["model_output_truncated"] is False and event["output_available"] is True
+    assert event["reason"] == reason and event["stage"] == "task" and event["attempt"] == 1
+    assert event["gateway_request_id"] == body["request_id"]
+    assert event["recording_id"] == body["recording_id"] and event["request_id"] == body["request_id"]
+    for private in ("PRIVATE_INPUT_DO_NOT_LOG", "PRIVATE_PROMPT_DO_NOT_LOG", "gateway-test", "processor-test"):
+        assert private not in "\n".join(lines)
+
+
+def test_invalid_task_upstream_error_logs_unavailable_without_http_error_body(capsys):
+    async def run():
+        config = settings()
+        def handler(req):
+            return httpx.Response(502, json={"error":{"code":"INVALID_MODEL_OUTPUT", "message":"PRIVATE_HTTP_BODY"}})
+        chain = TaskChain(config, httpx.MockTransport(handler))
+        result = await post(config, chain, payload())
+        assert result.json()["error"]["code"] == "INVALID_MODEL_OUTPUT"
+    asyncio.run(run())
+    text = capsys.readouterr().err
+    event = next(json.loads(line) for line in text.splitlines() if json.loads(line)["event"] == "model_output_rejected")
+    assert event["model_output"] is None and event["model_output_bytes"] is None
+    assert event["output_available"] is False and event["reason"] == "upstream_invalid_model_output"
+    assert "PRIVATE_HTTP_BODY" not in text
+
+
+def test_model_output_diagnostics_cap_multibyte_and_sanitize_surrogates(capsys):
+    from pts_processor.events import MODEL_OUTPUT_LOG_LIMIT, log, model_output_fields
+    raw = "я" * (MODEL_OUTPUT_LOG_LIMIT // 2 + 1)
+    log("synthetic_rejection", **model_output_fields(raw))
+    log("synthetic_rejection", **model_output_fields("bad\ud800\nline"))
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 2
+    large, malformed = [json.loads(line) for line in lines]
+    assert len(large["model_output"].encode()) == MODEL_OUTPUT_LOG_LIMIT
+    assert large["model_output_bytes"] == len(raw.encode())
+    assert large["model_output_truncated"] is True
+    assert malformed["model_output"] == "bad?\nline"
+    assert malformed["model_output_bytes"] == len("bad?\nline".encode())

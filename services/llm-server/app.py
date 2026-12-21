@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from contracts import BODY_LIMIT, TEXT_LIMIT, GenerateInput, GenerateOutput, RecoveryInput, ServiceError, resolved_options
 from lifecycle import Lifecycle, log, REQUEST_CONTEXT
 from settings import Settings
+from output_log import rejected_output
 
 
 def failure(error, request_id):
@@ -149,6 +150,9 @@ def create_app(settings=None, runner=None, lifecycle=None):
             result = await task
             output = result
             if len(output.model_dump_json().encode()) > BODY_LIMIT:
+                rejected_output(output.content, "response_too_large", stage="gateway_response",
+                                request_id=payload.request_id, model=output.model,
+                                done_reason=output.done_reason)
                 raise ServiceError("INVALID_MODEL_OUTPUT", 502)
             log("generation_finished", request_id=payload.request_id, outcome="success", duration_ms=int((time.monotonic()-began)*1000))
             return output
