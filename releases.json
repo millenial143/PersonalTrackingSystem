@@ -1,11 +1,41 @@
 {
   "schema_version": 1,
   "components": {
-    "desktop": {"version": "0.8.0", "source_dir": "apps/desktop", "tag_prefix": "desktop-v", "kind": "appimage"},
-    "android": {"version": "0.8.0", "source_dir": "apps/mobile", "tag_prefix": "android-v", "kind": "apk"},
-    "sync-server": {"version": "0.1.0", "source_dir": "services/sync-server", "tag_prefix": "sync-server-v", "kind": "source"},
-    "whisper": {"version": "0.1.0", "source_dir": "services/whisper", "tag_prefix": "whisper-v", "kind": "source"},
-    "llm-server": {"version": "0.1.0", "source_dir": "services/llm-server", "tag_prefix": "llm-server-v", "kind": "source"},
-    "dozzle": {"version": "0.1.0", "source_dir": "services/dozzle", "tag_prefix": "dozzle-v", "kind": "source"}
+    "desktop": {
+      "version": "0.9.0",
+      "source_dir": "apps/desktop",
+      "tag_prefix": "desktop-v",
+      "kind": "appimage"
+    },
+    "android": {
+      "version": "0.9.0",
+      "source_dir": "apps/mobile",
+      "tag_prefix": "android-v",
+      "kind": "apk"
+    },
+    "sync-server": {
+      "version": "0.2.0",
+      "source_dir": "services/sync-server",
+      "tag_prefix": "sync-server-v",
+      "kind": "source"
+    },
+    "whisper": {
+      "version": "0.1.1",
+      "source_dir": "services/whisper",
+      "tag_prefix": "whisper-v",
+      "kind": "source"
+    },
+    "llm-server": {
+      "version": "0.2.0",
+      "source_dir": "services/llm-server",
+      "tag_prefix": "llm-server-v",
+      "kind": "source"
+    },
+    "dozzle": {
+      "version": "0.1.0",
+      "source_dir": "services/dozzle",
+      "tag_prefix": "dozzle-v",
+      "kind": "source"
+    }
   }
 }

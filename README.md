@@ -110,7 +110,7 @@ cargo run --locked -p pts-service --bin pts -- request \
 {
   "mcpServers": {
     "personal-tracking-system": {
-      "command": "/absolute/path/Personal Tracking System_0.8.0_amd64.AppImage",
+      "command": "/absolute/path/Personal Tracking System_0.9.0_amd64.AppImage",
       "args": ["--pts-cli", "mcp", "--profile", "PROFILE_UUID", "--data-dir", "/absolute/path/pts-stage2"]
     }
   }
@@ -177,7 +177,7 @@ AppImage появляется в `target/release/bundle/appimage/`. Сборщи
 `crates/service/tests/mcp_process.rs` запускает отдельный MCP-клиент официального SDK и проверяет настоящий stdio-процесс. Для проверки упакованного AppImage:
 
 ```bash
-PTS_MCP_TEST_APP="$PWD/target/release/bundle/appimage/Personal Tracking System_0.8.0_amd64.AppImage" \
+PTS_MCP_TEST_APP="$PWD/target/release/bundle/appimage/Personal Tracking System_0.9.0_amd64.AppImage" \
   cargo test --locked -p pts-service --test mcp_process -- --test-threads=1
 ```
 
