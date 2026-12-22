@@ -54,7 +54,7 @@ def test_diary_three_calls_plain_outputs_actuarius_order_and_safe_logs(capsys):
 
 
 @pytest.mark.parametrize("stage,bad", [(0, ""), (0, " "),
-    (1, ""), (1, "[]"), (1, "<theme></theme>"), (1, "<theme>a</theme> extra"),
+    (1, ""), (1, "[]"), (1, "<theme></theme>"),
     (1, "<theme>a</theme><theme>a</theme>"), (1, "<theme>x\u0085y</theme>"),
     (1, "<theme>x\ud800</theme>"), (1, "<theme><theme>x</theme></theme>"),
     (1, "<theme>" + "x"*121 + "</theme>"), (2, "title\nsecond"),
@@ -89,6 +89,21 @@ def test_diary_retries_only_invalid_theme_then_continues_title():
         assert result.status_code == 200 and len(sent)==4
         assert sent[1]["messages"] == sent[2]["messages"]
         assert sent[1]["request_id"] != sent[2]["request_id"]
+    asyncio.run(run())
+
+
+def test_diary_themes_ignore_surrounding_explanations_without_retry():
+    async def run():
+        sent = []
+        def handler(request):
+            stage = len(sent); sent.append(request)
+            if stage == 1:
+                return response(request, "Выбранные темы:\n<theme>Память</theme>\nПояснение.\n<theme>Работа</theme>\nКонец ответа.")
+            return fixture_reply(request, stage)
+        config = settings(); chain = TaskChain(config, httpx.MockTransport(handler))
+        result = await post(config, chain, diary())
+        assert result.status_code == 200 and len(sent) == 3
+        assert result.json()["themes"] == ["Память", "Работа"]
     asyncio.run(run())
 
 
@@ -255,8 +270,7 @@ def test_rejected_output_is_per_attempt_and_not_reused_for_upstream_failure(caps
 @pytest.mark.parametrize("stage,bad,reason", [
     (0, " ", "invalid_corrected_text"),
     (1, "", "no_themes"),
-    (1, "<theme>topic</theme> extra", "text_outside_theme_tags"),
-    (1, "<theme><theme>nested</theme></theme>", "text_outside_theme_tags"),
+    (1, "<theme><theme>nested</theme></theme>", "nested_theme_tags"),
     (2, "bad/title", "invalid_title"),
 ])
 def test_diary_rejection_diagnostics_include_reason_and_each_attempt(stage, bad, reason, capsys):

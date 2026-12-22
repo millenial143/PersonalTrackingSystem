@@ -60,7 +60,8 @@ the processor never classifies it or extracts a date from filenames.
 A diary request performs three sequential calls through the existing LLM gateway:
 1. Correction: full plain text, using Actuarius `fix_note`.
 2. Themes: one or more `<theme>Название</theme>` tags, using `indentify_themes` on
-   the corrected text and the known theme list. Empty themes are invalid.
+   the corrected text and the known theme list. Text outside the tags is ignored;
+   empty themes and nested tags remain invalid.
 3. Title: a single plain-text line without slashes, using `generate_name` on
    `#### Type: #<selected type>` followed by the corrected text, as in Actuarius.
 

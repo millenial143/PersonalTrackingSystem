@@ -242,8 +242,6 @@ def diary_rejection_reason(stage, result):
         themes = re.findall(r"<theme>(.*?)</theme>", result.content, re.DOTALL)
         if not themes or not any(theme.strip() for theme in themes):
             return "no_themes"
-        if re.sub(r"<theme>.*?</theme>", "", result.content, flags=re.DOTALL).strip():
-            return "text_outside_theme_tags"
         if any("<" in theme or ">" in theme for theme in themes):
             return "nested_theme_tags"
         return "invalid_themes"
@@ -258,8 +256,6 @@ def parse_correction(raw):
 
 def parse_themes(raw):
     themes = re.findall(r"<theme>(.*?)</theme>", raw, re.DOTALL)
-    if re.sub(r"<theme>.*?</theme>", "", raw, flags=re.DOTALL).strip():
-        raise ValueError("text outside theme tags")
     if any("<" in theme or ">" in theme for theme in themes):
         raise ValueError("nested theme tags")
     return DiaryMetadata(title="validation", themes=[theme.strip() for theme in themes]).themes
