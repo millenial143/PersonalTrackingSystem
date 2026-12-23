@@ -1,0 +1,575 @@
+{
+  "schema_version": 2,
+  "owner": "pstack-for-codex/setup-pstack",
+  "scope": "project",
+  "created_at": "2026-12-23T15:34:05.806Z",
+  "runtime_capabilities": {},
+  "budget": {
+    "label": "unlimited",
+    "reasoning_effort": null
+  },
+  "budget_policies": {
+    "feature, refactoring": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      }
+    ],
+    "bug-fix": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "perf-issue": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "hillclimb": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "judgment and prose": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "hardest tasks": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "how explorer": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      }
+    ],
+    "how explainer": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "how critics": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      },
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      },
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "why investigators": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      }
+    ],
+    "why synthesizer": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "reflect tooling": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "reflect judgment, divergent, synthesizer": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "arena runners": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      },
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      },
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "arena cross-judge pool": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      },
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      }
+    ],
+    "swarm workers": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "low"
+      }
+    ],
+    "architect runners": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      },
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      },
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ],
+    "interrogate reviewers": [
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      },
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "medium"
+      },
+      {
+        "status": "unbudgeted",
+        "reasoning_effort": "high"
+      }
+    ]
+  },
+  "role_policies": {
+    "feature, refactoring": [
+      {
+        "status": "skill-default",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    ],
+    "bug-fix": [
+      {
+        "status": "skill-default",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    ],
+    "perf-issue": [
+      {
+        "status": "skill-default",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    ],
+    "hillclimb": [
+      {
+        "status": "skill-default",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    ],
+    "judgment and prose": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "high"
+        }
+      }
+    ],
+    "hardest tasks": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "high"
+        }
+      }
+    ],
+    "how explorer": [
+      {
+        "status": "skill-default",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    ],
+    "how explainer": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "high"
+        }
+      }
+    ],
+    "how critics": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "medium"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6-astra",
+          "model_reasoning_effort": "medium"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.3-astra",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.3-astra",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.3-astra",
+          "model_reasoning_effort": "high"
+        }
+      }
+    ],
+    "why investigators": [
+      {
+        "status": "skill-default",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    ],
+    "why synthesizer": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "high"
+        }
+      }
+    ],
+    "reflect tooling": [
+      {
+        "status": "skill-default",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    ],
+    "reflect judgment, divergent, synthesizer": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "high"
+        }
+      }
+    ],
+    "arena runners": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "medium"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6-astra",
+          "model_reasoning_effort": "medium"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.3-astra",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.3-astra",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.3-astra",
+          "model_reasoning_effort": "high"
+        }
+      }
+    ],
+    "arena cross-judge pool": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "medium"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6-astra",
+          "model_reasoning_effort": "medium"
+        }
+      }
+    ],
+    "swarm workers": [
+      {
+        "status": "skill-default",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    ],
+    "architect runners": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "medium"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6-astra",
+          "model_reasoning_effort": "medium"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.3-astra",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.3-astra",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.3-astra",
+          "model_reasoning_effort": "high"
+        }
+      }
+    ],
+    "interrogate reviewers": [
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6.2-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6.2-astra",
+          "model_reasoning_effort": "medium"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6-astra",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6-astra",
+          "model_reasoning_effort": "medium"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.3-astra",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.3-astra",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.3-astra",
+          "model_reasoning_effort": "high"
+        }
+      }
+    ]
+  },
+  "files": [
+    {
+      "path": ".codex/agents/pstack-poteto-agent.toml",
+      "sha256": "bfd2c6958053ad2e86bb73ffcd449ba1b24454dfa05982aab7ff08484bdfad3b",
+      "template": "templates/codex-agents/pstack-poteto-agent.toml",
+      "prompt": "skills/poteto-mode/references/poteto-agent-prompt.md",
+      "capability": {
+        "sandbox": "inherited-unverified-at-setup",
+        "writable_scope": "active-request-only",
+        "connectors": "inherited-main-agent-authority",
+        "skills": [
+          "principle-*"
+        ],
+        "fallback": "generic-agent-with-portable-prompt-or-sequential-main-agent"
+      },
+      "model_policy": {
+        "status": "inherited",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    },
+    {
+      "path": ".codex/agents/pstack-comment-sicko.toml",
+      "sha256": "cd6dc776a9386fc1b069ef6c09e3f1885ec2b325dac59c089c519650331780c3",
+      "template": "templates/codex-agents/pstack-comment-sicko.toml",
+      "prompt": "skills/no-comments/references/comment-sicko-prompt.md",
+      "capability": {
+        "sandbox": "requested-read-only-unverified-until-runtime",
+        "writable_scope": "none",
+        "connectors": "prohibited-by-review-scope",
+        "skills": [],
+        "fallback": "generic-agent-with-portable-prompt-and-review-scope"
+      },
+      "model_policy": {
+        "status": "inherited",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    },
+    {
+      "path": ".codex/pstack-models.json",
+      "sha256": "7f1063cc2dc1acc76ff032eece09369e53e83cc185b6b1975992c479101c2e68",
+      "kind": "model-role-registry"
+    }
+  ]
+}

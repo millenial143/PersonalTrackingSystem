@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "owner": "pstack-for-codex/setup-pstack",
+  "budget": {
+    "label": "unlimited",
+    "reasoning_effort": null
+  },
+  "roles": {
+    "feature, refactoring": [
+      {
+        "use_skill_default": true
+      }
+    ],
+    "bug-fix": [
+      {
+        "use_skill_default": true
+      }
+    ],
+    "perf-issue": [
+      {
+        "use_skill_default": true
+      }
+    ],
+    "hillclimb": [
+      {
+        "use_skill_default": true
+      }
+    ],
+    "judgment and prose": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "high"
+      }
+    ],
+    "hardest tasks": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "high"
+      }
+    ],
+    "how explorer": [
+      {
+        "use_skill_default": true
+      }
+    ],
+    "how explainer": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "high"
+      }
+    ],
+    "how critics": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "medium"
+      },
+      {
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium"
+      },
+      {
+        "model": "gpt-6.3-astra",
+        "reasoning_effort": "high"
+      }
+    ],
+    "why investigators": [
+      {
+        "use_skill_default": true
+      }
+    ],
+    "why synthesizer": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "high"
+      }
+    ],
+    "reflect tooling": [
+      {
+        "use_skill_default": true
+      }
+    ],
+    "reflect judgment, divergent, synthesizer": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "high"
+      }
+    ],
+    "arena runners": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "medium"
+      },
+      {
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium"
+      },
+      {
+        "model": "gpt-6.3-astra",
+        "reasoning_effort": "high"
+      }
+    ],
+    "arena cross-judge pool": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "medium"
+      },
+      {
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium"
+      }
+    ],
+    "swarm workers": [
+      {
+        "use_skill_default": true
+      }
+    ],
+    "architect runners": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "medium"
+      },
+      {
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium"
+      },
+      {
+        "model": "gpt-6.3-astra",
+        "reasoning_effort": "high"
+      }
+    ],
+    "interrogate reviewers": [
+      {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "medium"
+      },
+      {
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium"
+      },
+      {
+        "model": "gpt-6.3-astra",
+        "reasoning_effort": "high"
+      }
+    ]
+  }
+}
