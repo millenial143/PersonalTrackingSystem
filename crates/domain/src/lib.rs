@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, HashSet};
 use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
+mod recurrence;
+pub use recurrence::{RECURRENCE_KEY, RECURRENCE_OCCURRENCE_KEY, Recurrence, RecurrenceOccurrence};
+
 /// Read a PTS task flag with legacy LTT fallback. An explicit PTS value wins.
 pub fn task_extension_flag(extensions: &Map<String, Value>, name: &str) -> Option<bool> {
     extensions
@@ -659,8 +662,28 @@ impl Task {
         {
             task.planned_on = values.first().and_then(Value::as_str).map(str::to_owned);
         }
+        if let Some(rule) = Recurrence::from_extensions(&task.extensions)? {
+            if task
+                .extensions
+                .get(PLANNED_DATES_KEY)
+                .is_some_and(|dates| dates.as_array().is_none_or(|dates| dates.len() > 1))
+            {
+                return Err(ApiError::field(
+                    "planned_on",
+                    "У повтора должна быть одна плановая дата",
+                ));
+            }
+            task.set_recurrence_plan(rule.on_or_after(rule.start()?)?);
+        }
         task.validate()?;
         Ok(task)
+    }
+    pub fn set_recurrence_plan(&mut self, planned: NaiveDate) {
+        let planned = planned.to_string();
+        if let Some(dates) = self.extensions.get_mut(PLANNED_DATES_KEY) {
+            *dates = serde_json::json!([planned]);
+        }
+        self.planned_on = Some(planned);
     }
     pub fn validate(&self) -> Result<()> {
         if self.schema_version != 2 {
@@ -735,6 +758,7 @@ impl Task {
                 ));
             }
         }
+        recurrence::validate_recurrence(self)?;
         if let Some(due) = &self.due {
             match due {
                 Due::Date { date: v } => date(v)?,

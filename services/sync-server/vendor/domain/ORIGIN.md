@@ -18,3 +18,8 @@ leading and trailing title spaces while validating the raw 300-character limit
 and rejecting blank titles. Creation still normalizes titles. Copied only title
 assignment/validation and its regression test from the shared crate; card close
 performs the final trim. This is a scoped backport, not a full snapshot refresh.
+
+Recurring task compatibility backport (23 December 2026): copied the recurrence
+metadata model and validation from the shared crate. The server validates
+`pts.recurrence` and `pts.recurrence_occurrence` when accepting synced tasks.
+Task creation, scheduling and completion use the desktop storage implementation.

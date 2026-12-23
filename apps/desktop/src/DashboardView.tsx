@@ -6,6 +6,7 @@ import type { DashboardQuery, DashboardSection, ProjectView, TaskStatus, TaskVie
 import styles from './App.module.css';
 import { TaskBadges } from './userTask';
 import { useTaskPageSize } from './TaskDisplaySettings';
+import { calendarDay, futureRecurrence, recurrenceOccurrence, useCalendarClock } from './recurrence';
 import { taskCategory } from './taskActivity';
 
 export type Overview = 'today' | 'upcoming' | 'all';
@@ -13,10 +14,7 @@ export const overviewNames: Record<Overview, string> = { today: 'Сегодня'
 export type OverviewFilters = { done: boolean; canceled: boolean; archived: boolean };
 const sectionNames: Record<string, string> = { overdue: 'Просрочен срок', due_today: 'Срок сегодня', planned: 'Запланировано на сегодня или раньше', doing: 'В работе', all: 'Все задачи' };
 const statusNames: Record<TaskStatus, string> = { todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Готово', canceled: 'Отменено' };
-export function calendarDay(now: Date, timezone: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
-  return ['year', 'month', 'day'].map(part => parts.find(item => item.type === part)?.value).join('-');
-}
+export { calendarDay } from './recurrence';
 function displayDay(day: string): string { return formatDate(day); }
 
 export function DashboardView({ view, filters, onFilters, projects, timezone, disabled, onOpen }: {
@@ -38,6 +36,7 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
       void client.resetQueries({ queryKey: ['dashboard'] });
     }
   }, [query.error, query.data, request, client]);
+  const now = useCalendarClock();
   const sections = useMemo(() => {
     const merged = new Map<string, DashboardSection>();
     const seen = new Set<string>();
@@ -45,15 +44,18 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
       const target = merged.get(section.key) ?? { ...section, tasks: [] };
       for (const task of section.tasks) {
         const key = `${task.task.project_id}:${task.task.id}`;
-        if (!seen.has(key)) { target.tasks.push(task); seen.add(key); }
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (recurrenceOccurrence(task.task) || (view !== 'upcoming' && futureRecurrence(task.task, now))) target.count -= 1;
+        else target.tasks.push(task);
       }
       merged.set(section.key, target);
     }
-    return [...merged.values()];
-  }, [query.data]);
+    return [...merged.values()].filter(section => section.tasks.length);
+  }, [query.data, view, now]);
   const diagnostics = [...new Map((query.data?.pages.flatMap(page => page.diagnostics) ?? []).map(item => [`${item.path}:${item.code}:${item.message}`, item])).values()];
   const partial = query.data?.pages.some(page => page.partial);
-  const today = calendarDay(new Date(), timezone);
+  const today = calendarDay(now, timezone);
   return <div className={styles.dashboard}>
     {view === 'all' && <fieldset className={styles.dashboardFilters}><legend>Показывать дополнительно</legend>
       {([['done', 'Завершённые'], ['canceled', 'Отменённые'], ['archived', 'Архивные проекты']] as const).map(([key, title]) => <label key={key}><input type="checkbox" checked={filters[key]} disabled={disabled} onChange={event => onFilters({ ...filters, [key]: event.target.checked })} />{title}</label>)}

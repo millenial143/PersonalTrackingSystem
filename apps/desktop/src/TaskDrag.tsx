@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { DragEvent, ReactNode, RefObject } from 'react';
 import type { TaskView } from './bridge';
+import { recurrenceOccurrence } from './recurrence';
 import { taskCategory } from './taskActivity';
 import type { Placement } from './TaskList';
 
@@ -30,7 +31,7 @@ export function TaskDragProvider({ children, disabled, onDrop }: { children: Rea
   }, []);
   return <Context.Provider value={{ source, suppressOpenUntil, clear,
     start(view, orderEtag, event) {
-      if (disabled) { event.preventDefault(); return; }
+      if (disabled || recurrenceOccurrence(view.task)) { event.preventDefault(); return; }
       sourceRef.current = { view, orderEtag }; setSource(sourceRef.current);
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('application/x-pts-task', view.task.id);
@@ -38,7 +39,7 @@ export function TaskDragProvider({ children, disabled, onDrop }: { children: Rea
     },
     drop(category, target, placement) {
       const current = sourceRef.current; clear();
-      if (current && !disabled) onDrop(current, category, target, placement);
+      if (current && !disabled && !(target && recurrenceOccurrence(target.task))) onDrop(current, category, target, placement);
     },
   }}>{children}</Context.Provider>;
 }

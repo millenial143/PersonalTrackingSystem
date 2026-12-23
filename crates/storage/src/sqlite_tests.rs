@@ -820,3 +820,124 @@ fn title_updates_preserve_spaces_in_storage_and_idempotency() {
         assert!(update(&store, &trimmed, json!({"title":title})).is_err());
     }
 }
+
+#[test]
+fn recurring_completion_is_atomic_idempotent_and_hidden_from_general_views() {
+    let (root, store, project) = fixture();
+    let zone = chrono_tz::Asia::Yekaterinburg;
+    let today = chrono::Utc::now().with_timezone(&zone).date_naive();
+    let yesterday = today.pred_opt().unwrap().to_string();
+    let tomorrow = today.succ_opt().unwrap().to_string();
+    let checklist = json!([{"id":Uuid::new_v4(),"text":"Выполнено","done":true}]);
+    let series = store.request("tasks.create", json!({
+        "project_id":project,"title":"Повтор","request_id":Uuid::new_v4(),"checklist":checklist,
+        "extensions":{"pts.recurrence":{"kind":"interval","every_days":1,"start_on":yesterday,"timezone":"Asia/Yekaterinburg"},
+            "pts.planned_dates":[yesterday],"unrelated":"preserved"}
+    })).unwrap();
+    let change = json!({
+        "project_id":project,"task_id":series["task"]["id"],"expected_etag":series["etag"],
+        "request_id":Uuid::new_v4(),"patch":{"status":"done"}
+    });
+    let dashboard = |view, date| {
+        store.request("dashboard.get", json!({
+        "view":view,"timezone":"Asia/Yekaterinburg","date":date,"filters":{"include_done":true}
+    })).unwrap()
+    };
+    assert_eq!(dashboard("today", today.to_string())["total"], 1);
+
+    // Force the transaction to fail on the second write, after history insertion.
+    let (conn, _) = database::selected(root.path()).unwrap();
+    conn.execute_batch("CREATE TEMP TRIGGER fail_completion BEFORE UPDATE ON main.tasks BEGIN SELECT RAISE(ABORT, 'try again'); END;").unwrap();
+    {
+        let tx = conn.unchecked_transaction().unwrap();
+        let db = SqlStore { conn: &tx };
+        assert!(db.update(decode(change.clone()).unwrap()).is_err());
+        let uncommitted: u32 = tx
+            .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(uncommitted, 2);
+    }
+    assert_eq!(list(&store, &project)["tasks"].as_array().unwrap().len(), 1);
+
+    let advanced = store.request("tasks.update", change.clone()).unwrap();
+    assert_eq!(
+        advanced,
+        store.request("tasks.update", change.clone()).unwrap()
+    );
+    assert_eq!(advanced["task"]["status"], "todo");
+    assert_eq!(advanced["task"]["planned_on"], tomorrow);
+    assert_eq!(
+        advanced["task"]["extensions"][PLANNED_DATES_KEY],
+        json!([tomorrow])
+    );
+    assert_eq!(advanced["task"]["extensions"]["unrelated"], "preserved");
+    assert_eq!(advanced["task"]["checklist"][0]["done"], false);
+    assert!(advanced["task"]["completed_at"].is_null());
+    assert_eq!(advanced["task"]["outcome"], "");
+    let mut stale = change.clone();
+    stale["request_id"] = json!(Uuid::new_v4());
+    assert!(matches!(
+        store.request("tasks.update", stale).unwrap_err().code,
+        ErrorCode::Conflict
+    ));
+    let mut mismatch = change;
+    mismatch["patch"]["outcome"] = json!("Another payload");
+    assert!(matches!(
+        store.request("tasks.update", mismatch).unwrap_err().code,
+        ErrorCode::IdempotencyMismatch
+    ));
+    assert!(update(&store, &advanced, json!({"status":"done"})).is_err());
+    assert_eq!(dashboard("today", today.to_string())["total"], 0);
+    assert_eq!(dashboard("all", today.to_string())["total"], 0);
+    assert_eq!(dashboard("upcoming", today.to_string())["total"], 1);
+    assert_eq!(dashboard("all", tomorrow.clone())["total"], 1);
+    assert_eq!(
+        store
+            .request("tasks.list", json!({"project_id":project}))
+            .unwrap()["tasks"],
+        json!([])
+    );
+    let future = store
+        .request(
+            "tasks.get",
+            json!({"project_id":project,"task_id":series["task"]["id"]}),
+        )
+        .unwrap();
+    assert_eq!(future["task"]["planned_on"], tomorrow);
+    assert_eq!(
+        store
+            .request(
+                "tasks.list",
+                json!({"project_id":project,"statuses":["done"]})
+            )
+            .unwrap()["tasks"],
+        json!([])
+    );
+
+    let reopened = Store::new(root.path()).unwrap();
+    let all = list(&reopened, &project);
+    let history = all["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["task"]["status"] == "done")
+        .unwrap();
+    assert_eq!(all["tasks"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        history["task"]["extensions"][RECURRENCE_OCCURRENCE_KEY],
+        json!({"series_id":series["task"]["id"],"scheduled_on":yesterday})
+    );
+    assert!(history["task"]["extensions"].get(RECURRENCE_KEY).is_none());
+    assert!(history["task"]["parent_task_id"].is_null());
+    assert_eq!(history["task"]["checklist"], checklist);
+    assert!(matches!(
+        update(&reopened, history, json!({"status":"todo"}))
+            .unwrap_err()
+            .code,
+        ErrorCode::ReadOnly
+    ));
+    let amended = update(&reopened, &advanced, json!({"extensions":{
+        "pts.recurrence":{"kind":"interval","every_days":1,"start_on":"2024-01-01","timezone":"Asia/Yekaterinburg"}
+    }})).unwrap();
+    assert_eq!(amended["task"]["planned_on"], tomorrow);
+}

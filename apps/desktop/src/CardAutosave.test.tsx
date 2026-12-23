@@ -167,3 +167,56 @@ describe('card autosave and concurrent editing', () => {
     expect(ui.onNavigate).toHaveBeenCalledWith(child, true);
   });
 });
+
+describe('recurring tasks in the card', () => {
+  it('saves valid schedule edits without dropping legacy extensions or submitting an empty interval', async () => {
+    vi.setSystemTime(new Date('2026-12-10T12:00:00Z'));
+    stored.task.extensions = { custom: 'keep', 'ltt.requires_user': true, 'pts.planned_dates': ['2026-12-17', '2026-12-18'] };
+    stored.task.planned_on = '2026-12-17';
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    await mount();
+    const repeat = screen.getByRole('combobox', { name: 'Повторение' });
+    fireEvent.change(repeat, { target: { value: 'interval' } });
+    expect(screen.queryByLabelText('Плановая дата (необязательно)')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Интервал в днях' }), { target: { value: '' } });
+    await tick();
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ extensions: {
+      custom: 'keep', 'ltt.requires_user': true, 'pts.recurrence': { kind: 'interval', every_days: 1, start_on: '2026-12-17', timezone },
+    } });
+    fireEvent.change(repeat, { target: { value: 'weekdays' } });
+    fireEvent.change(screen.getByLabelText('Начало повторения'), { target: { value: '2026-12-14' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Пятница' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Понедельник' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Четверг' }));
+    await tick();
+    expect(api.patchTask.mock.calls[1][1]).toEqual({ extensions: {
+      custom: 'keep', 'ltt.requires_user': true, 'pts.recurrence': { kind: 'weekdays', start_on: '2026-12-14', timezone, weekdays: [1, 5] },
+    } });
+    fireEvent.change(repeat, { target: { value: 'off' } });
+    await tick();
+    expect(api.patchTask.mock.calls[2][1]).toEqual({ extensions: { custom: 'keep', 'ltt.requires_user': true } });
+  });
+
+  it('unlocks at midnight in the schedule timezone and accepts the advanced task without a false polling conflict', async () => {
+    vi.setSystemTime(new Date('2026-12-09T18:59:58Z'));
+    stored.task.planned_on = '2026-12-10';
+    stored.task.extensions['pts.recurrence'] = { kind: 'interval', every_days: 2, start_on: '2026-12-08', timezone: 'Asia/Yekaterinburg' };
+    const ui = await mount();
+    const complete = screen.getByRole('button', { name: 'Завершить задачу' });
+    expect(complete).toBeDisabled();
+    await tick(2000);
+    expect(complete).toBeEnabled();
+    let resolve!: (value: TaskView) => void; api.patchTask.mockReturnValueOnce(new Promise<TaskView>(done => { resolve = done; }));
+    fireEvent.click(complete);
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ status: 'done' });
+    const advanced = fresh({ planned_on: '2026-12-12', status: 'todo' });
+    ui.poll(advanced);
+    await tick(1);
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    await act(async () => resolve(advanced));
+    expect(complete).toBeDisabled();
+    expect(screen.getByText('12.12.2026')).toBeVisible();
+    await tick(3000);
+    expect(api.patchTask).toHaveBeenCalledTimes(1);
+  });
+});

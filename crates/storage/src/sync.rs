@@ -45,7 +45,7 @@ fn schema(conn: &Connection) -> Result<()> {
       CREATE TABLE IF NOT EXISTS sync_project_parents(project_id TEXT PRIMARY KEY,parent_id TEXT);") .map_err(sql)
 }
 fn context(root: &Path, expected: &str) -> Result<()> {
-    if database::database_info(root)?["context"].as_str() != Some(expected) {
+    if database::database_info_locked(root)?["context"].as_str() != Some(expected) {
         return Err(bad("Открыта другая база. Обновите настройки синхронизации"));
     }
     Ok(())
@@ -900,6 +900,44 @@ mod tests {
             serde_json::from_value(result["project_id"].clone()).unwrap()
         }
     }
+    #[test]
+    fn recurring_series_and_occurrence_survive_sync_restore() {
+        let f = Fixture::new();
+        let initial = f.baseline();
+        let series: TaskView = decode(f.store.request("tasks.create", json!({
+            "project_id":f.personal,"title":"Повтор","request_id":Uuid::new_v4(),
+            "extensions":{"pts.recurrence":{"kind":"weekdays","weekdays":[1,5],"start_on":"2024-01-01","timezone":"UTC"}}
+        })).unwrap()).unwrap();
+        let updated = f.update(&series, json!({"status":"done","outcome":"Сделано"}));
+        let pending = prepare(f.dir.path(), &f.context, &initial).unwrap();
+        let changes = pending.request["changes"].as_array().unwrap();
+        assert_eq!(
+            changes
+                .iter()
+                .filter(|change| change["kind"] == "task")
+                .count(),
+            2
+        );
+
+        let snapshot = f.snapshot();
+        let restored = f.dir.path().join("recurring-sync.sqlite3");
+        restore_file(f.dir.path(), &f.context, &restored, &snapshot).unwrap();
+        let conn = Connection::open(restored).unwrap();
+        let records = export(&conn).unwrap();
+        let original = &records[&format!("task:{}/{}", f.personal, updated.task.id)];
+        assert_eq!(original["status"], "todo");
+        assert_eq!(original["planned_on"], json!(updated.task.planned_on));
+        let history = records
+            .values()
+            .find(|value| value["extensions"].get(RECURRENCE_OCCURRENCE_KEY).is_some())
+            .unwrap();
+        assert_eq!(
+            history["extensions"][RECURRENCE_OCCURRENCE_KEY]["series_id"],
+            json!(series.task.id)
+        );
+        assert_eq!(history["outcome"], "Сделано");
+    }
+
     #[test]
     fn pending_replay_local_edit_and_conflict_resolution_are_durable() {
         let f = Fixture::new();

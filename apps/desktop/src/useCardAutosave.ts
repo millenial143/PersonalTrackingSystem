@@ -106,7 +106,18 @@ export function useCardAutosave(initial: TaskView, remote: TaskView | undefined,
     if (!dirty && !write.current) { accept(remote); return; }
     if (!Object.keys(cardPatch(remote, draftRef.current)).length && !write.current) { accept(remote); return; }
     // Polling may observe this very request before its response arrives.
-    if (inFlight.current && !Object.keys(cardPatch(remote, inFlight.current.draft)).length) return;
+    if (inFlight.current) {
+      const { base: previous, draft: sent } = inFlight.current;
+      if (!Object.keys(cardPatch(remote, sent)).length) return;
+      if (sent.recurrence && sent.status === 'done' && previous.task.status !== 'done'
+        && remote.task.revision === previous.task.revision + 1 && remote.task.status === 'todo'
+        && !remote.task.outcome && remote.task.planned_on && previous.task.planned_on
+        && remote.task.planned_on > previous.task.planned_on) {
+        const observed = taskDraft(remote);
+        const advanced = { ...sent, status: observed.status, plannedDates: observed.plannedDates, outcome: observed.outcome };
+        if (!Object.keys(cardPatch(remote, advanced)).length) return;
+      }
+    }
     updateConflict(remote);
   }, [remote]);
   const callbacks = useRef({ save, requestLeave }); callbacks.current = { save, requestLeave };

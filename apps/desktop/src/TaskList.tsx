@@ -8,12 +8,13 @@ import { TaskBadges } from './userTask';
 import { taskCategory } from './taskActivity';
 import { DeleteTaskDialog } from './DeleteTaskDialog';
 import controls from './TaskControls.module.css';
+import { futureRecurrence, recurrenceOccurrence } from './recurrence';
 import { useTaskDrag } from './TaskDrag';
 
 export type Placement = 'before' | 'after';
 export const isCompleted = (view: TaskView) => ['done', 'canceled'].includes(view.task.status);
 export function projectRootTasks(views: TaskView[], complete: boolean) {
-  const available = views.filter(view => !view.task.deleted_at);
+  const available = views.filter(view => !view.task.deleted_at && !recurrenceOccurrence(view.task));
   const ids = new Set(available.map(view => view.task.id));
   // An unloaded parent is not an orphan. Recover missing/deleted parents only
   // once the complete project snapshot has been read successfully.
@@ -26,9 +27,9 @@ export function completedNewestFirst(views: TaskView[]) {
   };
   return [...views].sort((a, b) => time(b) - time(a) || a.task.id.localeCompare(b.task.id));
 }
-export function projectTaskPositions(views: TaskView[], complete = true) {
+export function projectTaskPositions(views: TaskView[], complete = true, now = new Date()) {
   const roots = projectRootTasks(views, complete);
-  return new Map([...roots.filter(view => taskCategory(view.task) === 'active'), ...(complete ? [...roots.filter(view => taskCategory(view.task) === 'inactive'), ...roots.filter(view => taskCategory(view.task) === 'idea'), ...completedNewestFirst(roots.filter(isCompleted))] : [])].map((view, index) => [view.task.id, index + 1]));
+  return new Map([...roots.filter(view => taskCategory(view.task) === 'active' && !futureRecurrence(view.task, now)), ...(complete ? [...roots.filter(view => taskCategory(view.task) === 'inactive'), ...roots.filter(view => taskCategory(view.task) === 'idea'), ...completedNewestFirst(roots.filter(isCompleted))] : [])].map((view, index) => [view.task.id, index + 1]));
 }
 
 export function TaskList({ views, startNumber, label, disabled, openingDisabled, orderEtag, onOpen, onMove, onBusyChange }: {
@@ -51,13 +52,13 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
   }
   function canDrop(target: TaskView) {
     const source = drag.source?.view;
-    return movable && target.availability === 'available' && !target.task.deleted_at && source && source.task.id !== target.task.id && source.task.project_id === target.task.project_id && (taskCategory(source.task) !== 'completed' || taskCategory(target.task) !== 'completed');
+    return movable && target.availability === 'available' && !target.task.deleted_at && source && !recurrenceOccurrence(target.task) && !recurrenceOccurrence(source.task) && source.task.id !== target.task.id && source.task.project_id === target.task.project_id && (taskCategory(source.task) !== 'completed' || taskCategory(target.task) !== 'completed');
   }
   return <><ul className={styles.tasks} aria-label={label}>{views.map((view, index) => {
     const done = isCompleted(view);
     const completedAt = done ? view.task.completed_at ?? view.task.updated_at : null;
     const days = plannedDates(view.task), nearest = nearestPlannedDate(days);
-    const writable = movable && view.availability === 'available' && !view.task.deleted_at;
+    const writable = movable && !recurrenceOccurrence(view.task) && view.availability === 'available' && !view.task.deleted_at;
     return <li key={view.task.id} data-task-id={view.task.id} className={`${styles.taskRow} ${styles.clickableTaskRow} ${done ? styles.taskDone : ''} ${drag.source?.view.task.id === view.task.id ? styles.taskDragging : ''} ${hint?.id === view.task.id ? (hint.placement === 'before' ? styles.dropBefore : styles.dropAfter) : ''}`}
       draggable={writable && !done}
       onDragStart={event => {

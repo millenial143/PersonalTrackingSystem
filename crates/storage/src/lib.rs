@@ -3,10 +3,11 @@ mod agent_instructions;
 mod database;
 #[cfg(test)]
 mod legacy;
-mod queries;
-mod project_locations;
 #[cfg(test)]
 mod project_location_tests;
+mod project_locations;
+mod queries;
+mod recurrence;
 #[cfg(test)]
 mod sqlite_tests;
 pub mod sync;
@@ -100,7 +101,10 @@ impl Store {
                 .transaction_with_behavior(behavior)
                 .map_err(sql)?;
             let store = SqlStore { conn: &transaction };
-            if matches!(method, "projects.list" | "projects.get" | "projects.connect") {
+            if matches!(
+                method,
+                "projects.list" | "projects.get" | "projects.connect"
+            ) {
                 store.refresh_project_locations()?;
             }
             let mut receipt_key = None;
@@ -306,7 +310,12 @@ impl SqlStore<'_> {
         let mut diagnostics = vec![];
         if id != self.personal()? && database::directory(Path::new(&path)).is_err() {
             diagnostics.push(Diagnostic { path:path.clone(),code:ErrorCode::ProjectUnavailable,message:"Папка проекта недоступна. Задачи сохранены в базе; подключите новое расположение папки.".into() });
-        } else if id != self.personal()? && !database::project_marker(Path::new(&path)).ok().flatten().is_some_and(|marker| marker.project_id == id) {
+        } else if id != self.personal()?
+            && !database::project_marker(Path::new(&path))
+                .ok()
+                .flatten()
+                .is_some_and(|marker| marker.project_id == id)
+        {
             diagnostics.push(Diagnostic { path:path.clone(),code:ErrorCode::ProjectUnavailable,message:"Маркер папки отсутствует или относится к другому проекту. Подключите актуальную папку; задачи сохранены в базе.".into() });
         }
         let pending = self
@@ -623,6 +632,16 @@ impl SqlStore<'_> {
             let parent = self.task(task.project_id, id).map_err(|_| {
                 ApiError::field("parent_task_id", "Родитель не найден в этом проекте")
             })?;
+            if parent
+                .task
+                .extensions
+                .contains_key(RECURRENCE_OCCURRENCE_KEY)
+            {
+                return Err(ApiError::field(
+                    "parent_task_id",
+                    "Запись повтора не может быть родителем",
+                ));
+            }
             if parent.task.deleted_at.is_some() {
                 return Err(ApiError::field(
                     "parent_task_id",
@@ -654,7 +673,7 @@ impl SqlStore<'_> {
     }
     fn create(&self, input: CreateTask) -> Result<Value> {
         self.writable_project(input.project_id)?;
-        if self.all_tasks(input.project_id)?.len() >= 20000 {
+        if self.project_at_task_limit(input.project_id)? {
             return Err(ApiError::field("tasks", "Лимит проекта: 20000 задач"));
         }
         let task = Task::from_create(input, Uuid::new_v4())?;
@@ -672,12 +691,15 @@ impl SqlStore<'_> {
         }
         let parent = input.patch.parent_task_id.is_some();
         let links = input.patch.file_links.is_some();
-        task.apply(input.patch)?;
+        let occurrence = self.apply_task_patch(&mut task, input.patch, chrono::Utc::now())?;
         if parent {
             self.validate_parent(&task)?;
         }
         if links {
             self.validate_links(&task)?;
+        }
+        if let Some(occurrence) = occurrence {
+            self.save_task(occurrence)?;
         }
         self.save_task(task)
     }
@@ -686,6 +708,12 @@ impl SqlStore<'_> {
         let mut task = self
             .expected(input.project_id, input.task_id, &input.expected_etag)?
             .task;
+        if task.extensions.contains_key(RECURRENCE_OCCURRENCE_KEY) {
+            return Err(ApiError::new(
+                ErrorCode::ReadOnly,
+                "Запись повтора доступна только для чтения",
+            ));
+        }
         task.deleted_at = deleted.then(now);
         task.updated_at = now();
         task.revision = task
@@ -696,7 +724,7 @@ impl SqlStore<'_> {
     }
     fn copy_task(&self, input: CopyTask) -> Result<Value> {
         self.writable_project(input.target_project_id)?;
-        if self.all_tasks(input.target_project_id)?.len() >= 20000 {
+        if self.project_at_task_limit(input.target_project_id)? {
             return Err(ApiError::field("tasks", "Лимит проекта: 20000 задач"));
         }
         let mut task = self
@@ -705,6 +733,7 @@ impl SqlStore<'_> {
         if input.project_id != input.target_project_id {
             task.file_links.clear();
         }
+        task.extensions.remove(RECURRENCE_OCCURRENCE_KEY);
         task.id = Uuid::new_v4();
         task.project_id = input.target_project_id;
         task.parent_task_id = None;
@@ -722,6 +751,14 @@ impl SqlStore<'_> {
         }
         self.save_task(task)
     }
+    fn project_at_task_limit(&self, project: Uuid) -> Result<bool> {
+        self.conn.query_row(
+            r#"SELECT COUNT(*) >= 20000 FROM tasks
+               WHERE project_id=?1 AND json_type(json,'$.extensions."pts.recurrence_occurrence"') IS NULL"#,
+            [project.to_string()],
+            |row| row.get(0),
+        ).map_err(sql)
+    }
     fn order(&self, project: Uuid) -> Result<Option<Vec<Uuid>>> {
         self.conn
             .query_row(
@@ -737,6 +774,7 @@ impl SqlStore<'_> {
     fn order_etag(&self, project: Uuid, tasks: &[TaskView]) -> Result<String> {
         let mut versions = tasks
             .iter()
+            .filter(|v| !v.task.extensions.contains_key(RECURRENCE_OCCURRENCE_KEY))
             .map(|v| (v.task.id, &v.etag))
             .collect::<Vec<_>>();
         versions.sort_by_key(|v| v.0);
@@ -752,7 +790,10 @@ impl SqlStore<'_> {
         let known = ids.iter().copied().collect::<HashSet<_>>();
         let mut remaining = tasks
             .iter()
-            .filter(|v| !known.contains(&v.task.id))
+            .filter(|v| {
+                !known.contains(&v.task.id)
+                    && !v.task.extensions.contains_key(RECURRENCE_OCCURRENCE_KEY)
+            })
             .collect::<Vec<_>>();
         if order.is_some() {
             remaining.sort_by(|a, b| {
@@ -782,9 +823,13 @@ impl SqlStore<'_> {
                 .map(|(i, id)| (id, i))
                 .collect::<HashMap<_, _>>();
             tasks.sort_by(|a, b| {
-                completed(&a.task)
-                    .cmp(&completed(&b.task))
-                    .then(ranks[&a.task.id].cmp(&ranks[&b.task.id]))
+                completed(&a.task).cmp(&completed(&b.task)).then_with(|| {
+                    ranks
+                        .get(&a.task.id)
+                        .copied()
+                        .unwrap_or(usize::MAX)
+                        .cmp(&ranks.get(&b.task.id).copied().unwrap_or(usize::MAX))
+                })
             });
         }
         Ok(Some(etag))
@@ -807,6 +852,14 @@ impl SqlStore<'_> {
             .find(|v| v.task.id == input.target_task_id)
             .ok_or_else(|| ApiError::field("target_task_id", "Цель не найдена"))?;
         if source.task.id == target.task.id
+            || source
+                .task
+                .extensions
+                .contains_key(RECURRENCE_OCCURRENCE_KEY)
+            || target
+                .task
+                .extensions
+                .contains_key(RECURRENCE_OCCURRENCE_KEY)
             || source.task.deleted_at.is_some()
             || target.task.deleted_at.is_some()
             || completed(&source.task) != completed(&target.task)

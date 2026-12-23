@@ -492,6 +492,11 @@ fn info(locator: &Locator, available: bool, message: Option<String>) -> Value {
     json!({"database_id":locator.database_id,"path":locator.path,"schema_version":1,"context":context,"available":available,"message":message})
 }
 pub fn database_info(root: &Path) -> Result<Value> {
+    let _guard = installation_lock(root)?;
+    database_info_locked(root)
+}
+
+pub(super) fn database_info_locked(root: &Path) -> Result<Value> {
     let selected = match locator(root)? {
         Some(v) => v,
         None => {
@@ -510,6 +515,7 @@ pub fn database_info(root: &Path) -> Result<Value> {
     }
 }
 pub fn active_database_id(root: &Path) -> Result<Uuid> {
+    let _guard = installation_lock(root)?;
     let (_, selected) = selected(root)?;
     Ok(selected.database_id)
 }
@@ -637,7 +643,7 @@ struct OperationReceipt {
 pub(super) fn request(root: &Path, method: &str, params: Value) -> Result<Value> {
     if method == "database.get" {
         let _: Empty = decode(params)?;
-        return database_info(root);
+        return database_info_locked(root);
     }
     if !matches!(
         method,
@@ -1266,5 +1272,60 @@ mod rename_compatibility_tests {
             project_marker(root.path()).err().unwrap().code,
             ErrorCode::Conflict
         ));
+    }
+}
+
+#[cfg(test)]
+mod installation_lock_tests {
+    use super::*;
+    use std::{sync::mpsc, thread};
+
+    #[test]
+    fn public_database_reads_wait_for_first_initialization() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        thread::scope(|scope| {
+            let guard = installation_lock(root).unwrap();
+            let pending = root.join("tasks.sqlite3");
+            reserve(&pending).unwrap();
+
+            let (started_tx, started_rx) = mpsc::channel();
+            let (result_tx, result_rx) = mpsc::channel();
+            let started_info = started_tx.clone();
+            let result_info = result_tx.clone();
+            scope.spawn(move || {
+                started_info.send(()).unwrap();
+                result_info
+                    .send(database_info(root).map(|info| info["database_id"].clone()))
+                    .unwrap();
+            });
+            scope.spawn(move || {
+                started_tx.send(()).unwrap();
+                result_tx
+                    .send(active_database_id(root).map(|id| json!(id)))
+                    .unwrap();
+            });
+            started_rx.recv().unwrap();
+            started_rx.recv().unwrap();
+            let early = result_rx.recv_timeout(Duration::from_millis(100));
+
+            fs::remove_file(pending).unwrap();
+            let (_, initialized) = initialize(root).unwrap();
+            drop(guard);
+
+            assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
+            for _ in 0..2 {
+                let read = result_rx
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(read, json!(initialized.database_id));
+            }
+
+            // The Store already owns the installation lock when it calls database.get.
+            let store = crate::Store::new(root).unwrap();
+            let info = store.request("database.get", json!({})).unwrap();
+            assert_eq!(info["database_id"], json!(initialized.database_id));
+        });
     }
 }

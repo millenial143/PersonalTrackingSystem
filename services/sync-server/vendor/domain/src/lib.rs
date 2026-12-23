@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, HashSet};
 use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
+mod recurrence;
+pub use recurrence::{RECURRENCE_KEY, RECURRENCE_OCCURRENCE_KEY, Recurrence, RecurrenceOccurrence};
+
 /// Read a PTS task flag with legacy LTT fallback. An explicit PTS value wins.
 pub fn task_extension_flag(extensions: &Map<String, Value>, name: &str) -> Option<bool> {
     extensions
@@ -671,6 +674,7 @@ impl Task {
         if let Some(v) = &self.planned_on {
             date(v)?;
         }
+        recurrence::validate_recurrence(self)?;
         if let Some(due) = &self.due {
             match due {
                 Due::Date { date: v } => date(v)?,

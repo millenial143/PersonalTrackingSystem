@@ -1,6 +1,7 @@
 import type { Task } from '../../../packages/contracts';
-import { Bot, UserRound } from 'lucide-react';
+import { Bot, Repeat, UserRound } from 'lucide-react';
 import styles from './App.module.css';
+import { recurrenceKey } from './recurrence';
 import { Tooltip } from './Tooltip';
 
 export function requiresUser(task: Pick<Task, 'extensions'>): boolean {
@@ -15,5 +16,5 @@ export function fromAgent(task: Pick<Task, 'extensions'>): boolean {
   return task.extensions['pts.from_agent'] === true;
 }
 export function TaskBadges({ task }: { task: Pick<Task, 'extensions'> }) {
-  return <><UserTaskBadge task={task} />{fromAgent(task) && <Tooltip content="Задача от агента"><span className={styles.userTaskBadge} role="img" aria-label="Задача от агента" tabIndex={-1}><Bot size={15} aria-hidden="true" /></span></Tooltip>}</>;
+  return <><UserTaskBadge task={task} />{fromAgent(task) && <Tooltip content="Задача от агента"><span className={styles.userTaskBadge} role="img" aria-label="Задача от агента" tabIndex={-1}><Bot size={15} aria-hidden="true" /></span></Tooltip>}{Boolean(task.extensions[recurrenceKey]) && <Tooltip content="Повторяющаяся задача"><span className={styles.userTaskBadge} role="img" aria-label="Повторяющаяся задача" tabIndex={-1}><Repeat size={15} aria-hidden="true" /></span></Tooltip>}</>;
 }

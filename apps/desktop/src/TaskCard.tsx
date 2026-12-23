@@ -7,7 +7,7 @@ import type { TaskView } from './bridge';
 import { descendantIds } from './hierarchy';
 import styles from './App.module.css';
 import { requiresUser, TaskBadges } from './userTask';
-import { projectTaskPositions } from './TaskList';
+import { completedNewestFirst, projectTaskPositions } from './TaskList';
 import { activityNames, taskActivity, taskCategory, type TaskActivity } from './taskActivity';
 import { useCardAutosave } from './useCardAutosave';
 import { nextTaskTitle } from './cardDraft';
@@ -16,6 +16,9 @@ import { useCardWindowClose } from './cardWindowClose';
 import { DeleteTaskDialog } from './DeleteTaskDialog';
 import controls from './TaskControls.module.css';
 import { PlannedDates } from './PlannedDates';
+import { futureRecurrence, recurrenceOccurrence, recurrenceRule, useCalendarClock } from './recurrence';
+import { NextRecurrenceDate, RecurrenceSettings } from './RecurrenceSettings';
+import { formatDate } from './plannedDates';
 
 export type TaskCardHandle = { requestLeave: (action: () => void) => void };
 
@@ -30,11 +33,18 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const current = detail.data ?? view;
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const writable = canWrite && !projectUnavailable && current.availability === 'available' && !current.task.deleted_at && !detail.error;
+  const occurrence = recurrenceOccurrence(current.task);
+  const now = useCalendarClock();
+  const writable = !occurrence && canWrite && !projectUnavailable && current.availability === 'available' && !current.task.deleted_at && !detail.error;
   const editor = useCardAutosave(view, detail.data, writable, deleting || deleteBusy);
   const { base, draft, dirty, valid } = editor;
   const completedAt = ['done', 'canceled'].includes(base.task.status) ? base.task.completed_at ?? base.task.updated_at : null;
-  const { title, description, outcome, forUser, fromAgent, activity, parentId, plannedDates } = draft;
+  const { title, description, outcome, forUser, fromAgent, activity, parentId, plannedDates, recurrence } = draft;
+  const recurrenceChanged = JSON.stringify(recurrence) !== JSON.stringify(recurrenceRule(base.task));
+  const nextRepeatDay = recurrenceChanged ? undefined : base.task.planned_on ?? undefined;
+  const canComplete = base.task.status === 'done' || (recurrence
+    ? Boolean(nextRepeatDay) && !futureRecurrence(base.task, now)
+    : Boolean(outcome.trim()));
   const setTitle = (value: string) => editor.change('title', value);
   const setDescription = (value: string) => editor.change('description', value);
   const setOutcome = (value: string) => editor.change('outcome', value);
@@ -77,15 +87,17 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   }, [editingTitle]);
   useEffect(() => { if (!writable) headingRef.current?.focus({ preventScroll: true }); window.scrollTo({ top: 0 }); }, []);
   const blockedParents = useMemo(() => descendantIds(views, view.task.id), [views, view.task.id]);
-  const possibleParents = views.filter(item => !blockedParents.has(item.task.id));
-  const children = views.filter(item => item.task.parent_task_id === view.task.id);
-  const positions = useMemo(() => projectTaskPositions(views, projectListComplete), [views, projectListComplete]);
+  const possibleParents = views.filter(item => !blockedParents.has(item.task.id) && !recurrenceOccurrence(item.task));
+  const children = views.filter(item => item.task.parent_task_id === view.task.id && !recurrenceOccurrence(item.task) && (taskCategory(item.task) !== 'active' || !futureRecurrence(item.task, now)));
+  const history = completedNewestFirst(views.filter(item => !item.task.deleted_at && recurrenceOccurrence(item.task)?.series_id === view.task.id));
+  const series = occurrence && views.find(item => item.task.id === occurrence.series_id && !item.task.deleted_at);
+  const positions = useMemo(() => projectTaskPositions(views, projectListComplete, now), [views, projectListComplete, now]);
   const position = positions.get(view.task.id);
   const parent = views.find(item => item.task.id === parentId);
   const dueDay = draft.due?.kind === 'datetime'
     ? new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, calendar: 'gregory', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(draft.due.at))
     : date;
-  const plannedAfterDue = Boolean(dueDay && plannedDates.some(day => day > dueDay));
+  const plannedAfterDue = Boolean(dueDay && (recurrence ? nextRepeatDay && nextRepeatDay > dueDay : plannedDates.some(day => day > dueDay)));
 
   const childAttempt = useRef<{ title: string; requestId: string } | null>(null);
   const createChild = useMutation({
@@ -101,10 +113,10 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
   function submitSave(event?: FormEvent) { event?.preventDefault(); requestLeave(() => onNavigate(null)); }
   function changeCompletion() {
-    if (!valid || busy || !writable || editor.conflict || (base.task.status !== 'done' && !outcome.trim())) return;
+    if (!valid || busy || !writable || editor.conflict || !canComplete) return;
     const reopen = base.task.status === 'done';
     editor.change('status', reopen ? 'todo' : 'done');
-    if (reopen) void editor.save(true); else editor.requestLeave(() => onNavigate(null));
+    if (reopen || recurrence) void editor.save(true, Boolean(recurrence)); else editor.requestLeave(() => onNavigate(null));
   }
   function requestLeave(action: () => void) {
     if (createChild.isPending || deleteBusy || deleting) return;
@@ -164,11 +176,15 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
             <div className={styles.taskMetadata}>
               <Tooltip content="Требует вашего участия: агент не сможет выполнить её самостоятельно."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={forUser} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setForUser(event.target.checked)} />Задача для пользователя</label></Tooltip>
               <Tooltip content="Создана агентом. Пометку можно изменить вручную."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={fromAgent} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setFromAgent(event.target.checked)} />Задача от агента</label></Tooltip>
+              {!occurrence && (base.task.source
+                ? <p className={styles.agentHint}>Повторение календарной задачи задаётся в календаре.</p>
+                : <RecurrenceSettings rule={recurrence} timezone={timezone} now={now} planned={plannedDates[0]}
+                    disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (completedAt !== null && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
               <div className={styles.taskMetadataRow}>
-                <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
+                {recurrence ? <NextRecurrenceDate day={nextRepeatDay} /> : <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
                   <label htmlFor="card-planned">Плановая дата (необязательно)</label>
                   <PlannedDates value={plannedDates} onChange={setPlannedDates} disabled={!writable || createChild.isPending || deleteBusy} />
-                </div>
+                </div>}
                 <div className={styles.taskDeadline}>
                   <label htmlFor="card-due">Дедлайн (необязательно)</label>
                   {preservedDatetime && draft.due?.kind === 'datetime' ? <div className={styles.dateActions}>
@@ -207,27 +223,41 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
             <textarea ref={descriptionRef} id="card-description" className={styles.cardDescription} value={description} disabled={!writable || createChild.isPending || deleteBusy} placeholder="Что нужно сделать и какой результат ожидается?" onChange={event => setDescription(event.target.value)} onKeyDown={event => { if (event.key === 'Tab' && event.shiftKey && writable) { event.preventDefault(); event.stopPropagation(); setEditingTitle(true); } }} />
           </div>
           <div className={styles.cardField}>
-            <Tooltip content="Для завершения задачи заполните итог."><label htmlFor="card-outcome">Итог</label></Tooltip>
+            {occurrence ? <label htmlFor="card-outcome">Итог</label> : <Tooltip content={recurrence ? 'Для повторяющейся задачи итог необязателен.' : 'Для завершения задачи заполните итог.'}><label htmlFor="card-outcome">Итог</label></Tooltip>}
             <textarea ref={outcomeRef} id="card-outcome" className={styles.cardDescription} value={outcome} disabled={!writable || createChild.isPending || deleteBusy} placeholder="Что сделано и какой результат получен?" onChange={event => setOutcome(event.target.value)} />
           </div>
           {!valid && <p className={styles.fieldError} role="alert">Укажите название до 300 символов; описание и итог — до 64 КиБ каждый.</p>}
           {error && !conflictView && <div className={styles.error} role="alert"><strong>Не удалось сохранить</strong><p>{error.message}</p><p>Черновик сохранён в карточке.</p>{Object.values(error.field_errors).map((message, index) => <p key={index}>{message}</p>)}<button type="button" className={styles.textButton} disabled={busy || !valid || !writable} onClick={() => void editor.save(true)}>Повторить сохранение</button></div>}
           {conflictView && <div className={styles.conflictCurrent}><strong>Актуальная версия</strong><p>{conflictView.task.title}</p><p className={styles.conflictDescription}>{conflictView.task.description || 'Без описания'}</p><p className={styles.conflictDescription}>Итог: {conflictView.task.outcome || 'не заполнен'}</p><p>Задача для пользователя: {requiresUser(conflictView.task) ? 'да' : 'нет'}</p><p>Категория: {activityNames[taskActivity(conflictView.task)]}</p></div>}
-          <div className={controls.actions}>
+          {!occurrence && <div className={controls.actions}>
             <button type="button" className={controls.deleteButton} disabled={busy || !writable} onClick={() => setDeleting(true)}><Trash2 size={16} aria-hidden="true" />Удалить задачу</button>
             <div className={controls.saveActions}>
-              <button type="button" className={styles.secondary} disabled={!valid || busy || !writable || Boolean(conflictView) || (base.task.status !== 'done' && !outcome.trim())} onClick={changeCompletion}>{base.task.status === 'done' ? 'Открыть задачу' : 'Завершить задачу'}</button>
+              <button type="button" className={styles.secondary} disabled={!valid || busy || !writable || Boolean(conflictView) || !canComplete} onClick={changeCompletion}>{base.task.status === 'done' ? 'Открыть задачу' : 'Завершить задачу'}</button>
             </div>
-          </div>
+          </div>}
         </form>
-        <section className={styles.subtasks} aria-labelledby="subtasks-heading">
+        {occurrence && <p className={styles.agentHint}>Повторение за <time dateTime={occurrence.scheduled_on}>{formatDate(occurrence.scheduled_on)}</time>
+          {series && <> · <button type="button" className={styles.textButton} onClick={() => navigate(series)}>К расписанию задачи</button></>}
+        </p>}
+        {!occurrence && (recurrence || history.length > 0) && <section className={styles.subtasks} aria-labelledby="recurrence-history-heading">
+          <h3 id="recurrence-history-heading">История повторений ({history.length}{hasMore ? '+' : ''})</h3>
+          <ul className={styles.tasks}>{history.map(item => {
+            const occurrenceDay = recurrenceOccurrence(item.task)!.scheduled_on;
+            return <li key={item.task.id} className={styles.childRow}><button type="button" className={styles.cardTaskLink} onClick={() => navigate(item)}>
+              <time dateTime={occurrenceDay}>{formatDate(occurrenceDay)}</time> · {item.task.title}
+            </button></li>;
+          })}</ul>
+          {!history.length && <p className={styles.agentHint}>{hasMore ? 'История может находиться на следующих страницах.' : 'Завершённых повторений пока нет.'}</p>}
+          {hasMore && <button type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё для истории</button>}
+        </section>}
+        {!occurrence && <section className={styles.subtasks} aria-labelledby="subtasks-heading">
           <Tooltip content="Каждая подзадача имеет собственный статус и дедлайн."><h3 id="subtasks-heading">Подзадачи ({children.length}{hasMore ? '+' : ''})</h3></Tooltip>
           <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button type="button" className={styles.cardTaskLink} onClick={() => navigate(child)}>{child.task.title}{' '}<TaskBadges task={child.task} /></button><span className={styles.status}>{taskCategory(child.task) === 'idea' ? 'Идея' : taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
           {!children.length && <p className={styles.agentHint}>{hasMore ? 'Подзадачи могут находиться на следующих страницах.' : 'Подзадач пока нет.'}</p>}
           {hasMore && <button type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё задачи проекта</button>}
           <button type="button" className={styles.primary} disabled={busy || !writable || Boolean(conflictView)} onClick={submitChild}>Добавить подзадачу</button>
           {createChild.error && <p className={styles.error} role="alert">{normalizeError(createChild.error).message}</p>}
-        </section>
+        </section>}
         <p className={styles.notice} role="status">{editor.pending ? 'Сохраняем…' : ''}</p>
     </section>
     {deleting && <DeleteTaskDialog view={base} hasDraft={dirty} onBusyChange={setDeleteBusy} onCancel={() => setDeleting(false)} onDeleted={() => { setDeleting(false); onNavigate(null); }} />}

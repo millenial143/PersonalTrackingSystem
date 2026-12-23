@@ -323,7 +323,9 @@ async fn sdk_scope_readonly_conflict_redaction_and_live_revoke() {
     );
     let create = json!({"request_id":Uuid::new_v4(),"project_id":f.project,"title":"visible","planned_on":"2026-11-30","extensions":{"diagnostics":["x",null,3],"canonical_path":"literal user data"}});
     let task = success(call(&client, "pts_create_task", create.clone()).await);
-    assert_eq!(task["task"]["extensions"], create["extensions"]);
+    let mut expected_extensions = create["extensions"].clone();
+    expected_extensions["pts.from_agent"] = json!(true);
+    assert_eq!(task["task"]["extensions"], expected_extensions);
     for method in ["pts_delete_task", "pts_restore_task"] {
         denied(call(&reader, method, mutation(&task)).await);
     }
@@ -640,18 +642,23 @@ async fn sdk_user_task_marker_roundtrips_with_extensions_and_restart() {
         )
         .await,
     );
-    assert_eq!(task["task"]["extensions"], extensions);
+    let mut expected_extensions = extensions;
+    expected_extensions["pts.from_agent"] = json!(true);
+    assert_eq!(task["task"]["extensions"], expected_extensions);
     assert_eq!(task["task"]["status"], "todo");
     let mut update = mutation(&task);
     update["patch"] = json!({"description":"Действие пользователя","status":"waiting"});
     let changed = success(call(&client, "pts_update_task", update).await);
-    assert_eq!(changed["task"]["extensions"], extensions);
+    assert_eq!(changed["task"]["extensions"], expected_extensions);
     let listed = success(call(&client, "pts_list_tasks", json!({"project_id":f.project})).await);
-    assert_eq!(listed["tasks"][0]["task"]["extensions"], extensions);
+    assert_eq!(
+        listed["tasks"][0]["task"]["extensions"],
+        expected_extensions
+    );
     let mut copy = mutation(&changed);
     copy["target_project_id"] = f.other.clone();
     let copied = success(call(&client, "pts_copy_task", copy).await);
-    assert_eq!(copied["task"]["extensions"], extensions);
+    assert_eq!(copied["task"]["extensions"], expected_extensions);
     client.cancel().await.unwrap();
     f.stop();
     let (restarted, _) = f.client(&profile, ProtocolVersion::V_2025_11_25).await;
@@ -953,6 +960,82 @@ async fn sdk_outcome_required_completion_reopen_copy_and_restart() {
         .await,
     );
     assert_eq!(restored["task"], opened["task"]);
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sdk_recurring_completion_replays_and_keeps_history_out_of_active_list() {
+    let f = Fixture::new();
+    let profile = f.profile(vec![f.project.clone()], true, false);
+    let (client, _) = f.client(&profile, ProtocolVersion::V_2026_07_28).await;
+    let series = success(
+        call(
+            &client,
+            "pts_create_task",
+            json!({
+                "request_id": Uuid::new_v4(),
+                "project_id": f.project,
+                "title": "Recurring MCP",
+                "extensions": {
+                    "pts.recurrence": {
+                        "kind": "interval", "every_days": 1, "start_on": "2024-01-01", "timezone": "UTC"
+                    }
+                }
+            }),
+        )
+        .await,
+    );
+    let mut request = mutation(&series);
+    request["patch"] = json!({"status":"done"});
+    let advanced = success(call(&client, "pts_update_task", request.clone()).await);
+    assert_eq!(advanced["task"]["id"], series["task"]["id"]);
+    assert_eq!(advanced["task"]["status"], "todo");
+    assert!(advanced["task"]["completed_at"].is_null());
+    assert_eq!(
+        success(call(&client, "pts_update_task", request).await),
+        advanced
+    );
+
+    let active = success(call(&client, "pts_list_tasks", json!({"project_id":f.project})).await);
+    assert_eq!(active["tasks"], json!([]));
+    let full = success(
+        call(
+            &client,
+            "pts_list_tasks",
+            json!({"project_id":f.project,"include_done":true}),
+        )
+        .await,
+    );
+    let tasks = full["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    let history = tasks
+        .iter()
+        .find(|row| row["task"]["status"] == "done")
+        .unwrap();
+    assert_eq!(
+        history["task"]["extensions"]["pts.recurrence_occurrence"],
+        json!({"series_id":series["task"]["id"],"scheduled_on":"2024-01-01"})
+    );
+    assert_eq!(history["task"]["outcome"], "");
+    let completed =
+        chrono::DateTime::parse_from_rfc3339(history["task"]["completed_at"].as_str().unwrap())
+            .unwrap();
+    let next = completed
+        .with_timezone(&chrono::Utc)
+        .date_naive()
+        .succ_opt()
+        .unwrap();
+    assert_eq!(advanced["task"]["planned_on"], next.to_string());
+
+    let fetched = success(
+        call(
+            &client,
+            "pts_get_task",
+            json!({"project_id":f.project,"task_id":series["task"]["id"]}),
+        )
+        .await,
+    );
+    assert_eq!(fetched["task"], advanced["task"]);
     client.cancel().await.unwrap();
 }
 

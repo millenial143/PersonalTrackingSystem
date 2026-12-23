@@ -21,6 +21,9 @@ import { ProjectInstructions } from './ProjectInstructions';
 import { ProjectDropButton } from './ProjectDropButton';
 import { TaskDragProvider, TaskDropZone, type TaskCategory } from './TaskDrag';
 import { Tooltip } from './Tooltip';
+import { futureRecurrence, recurrenceOccurrence, recurrenceRule, useCalendarClock } from './recurrence';
+import { formatDate } from './plannedDates';
+import { TaskBadges } from './userTask';
 import { nextTaskTitle } from './cardDraft';
 import { SyncExitGuard } from './SyncExitGuard';
 
@@ -53,6 +56,8 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const [completionToast, setCompletionToast] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
+  const now = useCalendarClock();
+  const [futureOpen, setFutureOpen] = useState(false);
   const [activeOpen, setActiveOpen] = useState(true);
   const [completedOpen, setCompletedOpen] = useState(false);
   const [inactiveOpen, setInactiveOpen] = useState(false);
@@ -93,7 +98,8 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const tasks = useProjectTasks(projectId, !overview);
   const views = useMemo(() => tasks.data?.pages.flatMap(page => page.tasks) ?? [], [tasks.data]);
   const roots = projectRootTasks(views, Boolean(tasks.data) && !tasks.hasNextPage && !tasks.error);
-  const active = roots.filter(view => taskCategory(view.task) === 'active');
+  const active = roots.filter(view => taskCategory(view.task) === 'active' && !futureRecurrence(view.task, now));
+  const future = views.filter(view => !view.task.deleted_at && taskCategory(view.task) === 'active' && futureRecurrence(view.task, now));
   const inactive = roots.filter(view => taskCategory(view.task) === 'inactive');
   const ideas = roots.filter(view => taskCategory(view.task) === 'idea');
   const completed = completedNewestFirst(roots.filter(view => taskCategory(view.task) === 'completed'));
@@ -107,8 +113,8 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   // Fill the visible root quota even when raw pages contain only subtasks.
   // Completed order is global, so wait for all pages before showing that section.
   useEffect(() => {
-    if (!overview && !openedTask && tasks.hasNextPage && !tasks.isFetching && !tasks.error && (completedOpen || inactiveOpen || ideaOpen || active.length <= activeLimit)) void tasks.fetchNextPage();
-  }, [overview, openedTask, completedOpen, inactiveOpen, ideaOpen, active.length, activeLimit, tasks.hasNextPage, tasks.isFetching, tasks.error, tasks.fetchNextPage]);
+    if (!overview && !openedTask && tasks.hasNextPage && !tasks.isFetching && !tasks.error && (completedOpen || inactiveOpen || ideaOpen || futureOpen || active.length <= activeLimit)) void tasks.fetchNextPage();
+  }, [overview, openedTask, completedOpen, inactiveOpen, ideaOpen, futureOpen, active.length, activeLimit, tasks.hasNextPage, tasks.isFetching, tasks.error, tasks.fetchNextPage]);
   function showNext(section: 'active' | 'inactive' | 'idea' | 'completed') {
     setVisiblePages({ ...pages, [section]: pages[section] + 1 });
   }
@@ -197,7 +203,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const writing = operationsPending || cardBusy || databaseBlocked;
   const navigationDisabled = operationsPending || databaseBlocked;
   function moveTask(view: TaskView, target: TaskView, placement: Placement, expectedOrderEtag: string) {
-    if (writing || !canWrite || !orderEtag || view.task.project_id !== projectId || target.task.project_id !== projectId || view.task.id === target.task.id || taskCategory(view.task) === 'completed' || taskCategory(view.task) !== taskCategory(target.task)) return;
+    if (writing || !canWrite || !orderEtag || recurrenceOccurrence(view.task) || recurrenceOccurrence(target.task) || view.task.project_id !== projectId || target.task.project_id !== projectId || view.task.id === target.task.id || taskCategory(view.task) === 'completed' || taskCategory(view.task) !== taskCategory(target.task)) return;
     const request = { project_id: projectId, task_id: view.task.id, target_task_id: target.task.id, placement, expected_order_etag: expectedOrderEtag };
     const key = JSON.stringify(request);
     const requestId = reorderAttempts.current.get(key) ?? crypto.randomUUID();
@@ -208,12 +214,13 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
 
   function dropTask(source: { view: TaskView; orderEtag: string }, category: TaskCategory, target?: TaskView, placement?: Placement) {
     const { view } = source;
-    if (writing || !canWrite || !orderEtag || view.availability !== 'available' || view.task.deleted_at || view.task.project_id !== projectId || (target && target.task.project_id !== projectId)) return;
+    if (writing || !canWrite || !orderEtag || view.availability !== 'available' || view.task.deleted_at || recurrenceOccurrence(view.task) || view.task.project_id !== projectId || (target && (target.task.project_id !== projectId || recurrenceOccurrence(target.task)))) return;
     if (taskCategory(view.task) === category) {
       if (category !== 'completed' && target && placement) moveTask(view, target, placement, source.orderEtag);
       return;
     }
-    if (category === 'completed' && !(view.task.outcome ?? '').trim()) {
+    if (category === 'completed' && futureRecurrence(view.task, new Date())) return;
+    if (category === 'completed' && !recurrenceRule(view.task) && !(view.task.outcome ?? '').trim()) {
       if (toastTimer.current) clearTimeout(toastTimer.current);
       setCompletionToast(true);
       toastTimer.current = setTimeout(() => setCompletionToast(false), 1000);
@@ -262,6 +269,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       create.reset();
       changeOrder.reset();
       setCompletedOpen(false);
+      setFutureOpen(false);
       setInactiveOpen(false);
     });
   }
@@ -349,9 +357,19 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
         {overview ? projects.data && <DashboardView view={overview} filters={overviewFilters} onFilters={setOverviewFilters} projects={projects.data?.projects ?? []} timezone={timezone} disabled={writing} onOpen={openTask} /> : <>
         <TaskDropZone category="active" disabled={writing || !canWrite}><Collapsible.Root open={activeOpen} onOpenChange={setActiveOpen}><section aria-labelledby="active-heading" className={styles.taskSection}>
           <h2 id="active-heading"><Collapsible.Trigger className={styles.completedTrigger}><ChevronDown size={16} className={activeOpen ? '' : styles.chevronClosed} />Нужно сделать ({active.length})</Collapsible.Trigger></h2><Collapsible.Content>
-          {tasks.isPending ? <p role="status" className={styles.loading}>Загружаем задачи…</p> : active.length === 0 && !tasks.error ? <div className={styles.empty}><div className={styles.emptyIcon}><Check size={25} /></div><h3>{tasks.hasNextPage ? 'На загруженных страницах нет открытых задач верхнего уровня' : (inactive.length || ideas.length) ? 'Нет активных задач верхнего уровня' : completed.length ? 'Все задачи верхнего уровня завершены' : 'Пока нет задач'}</h3></div> : <TaskList key={`${projectId}-active`} views={active.slice(0, activeLimit)} startNumber={1} label="Открытые задачи" onBusyChange={setActiveListBusy} disabled={writing || !canWrite} openingDisabled={writing} orderEtag={orderEtag} onOpen={openTask} onMove={moveTask} />}
+          {tasks.isPending ? <p role="status" className={styles.loading}>Загружаем задачи…</p> : active.length === 0 && !tasks.error ? <div className={styles.empty}><div className={styles.emptyIcon}><Check size={25} /></div><h3>{tasks.hasNextPage ? 'На загруженных страницах нет открытых задач верхнего уровня' : (inactive.length || ideas.length || future.length) ? 'Нет активных задач верхнего уровня' : completed.length ? 'Все задачи верхнего уровня завершены' : 'Пока нет задач'}</h3></div> : <TaskList key={`${projectId}-active`} views={active.slice(0, activeLimit)} startNumber={1} label="Открытые задачи" onBusyChange={setActiveListBusy} disabled={writing || !canWrite} openingDisabled={writing} orderEtag={orderEtag} onOpen={openTask} onMove={moveTask} />}
           {(active.length > activeLimit || tasks.hasNextPage) && <button type="button" className={styles.secondary} disabled={tasks.isFetchingNextPage || Boolean(tasks.error)} onClick={() => showNext('active')}>{tasks.isFetchingNextPage ? 'Загружаем…' : 'Загрузить следующие открытые задачи'}</button>}
         </Collapsible.Content></section></Collapsible.Root></TaskDropZone>
+        {(future.length > 0 || tasks.hasNextPage) && <Collapsible.Root open={futureOpen} onOpenChange={setFutureOpen} className={styles.completed}>
+          <Collapsible.Trigger className={styles.completedTrigger}><ChevronDown size={16} className={futureOpen ? '' : styles.chevronClosed} />Предстоящие повторения ({future.length}{tasks.hasNextPage ? '+' : ''})</Collapsible.Trigger>
+          <Collapsible.Content>
+            <ul className={styles.tasks} aria-label="Предстоящие повторения">{future.map(item => <li key={item.task.id} className={styles.childRow}>
+              <button id={`task-open-${item.task.id}`} type="button" className={styles.cardTaskLink} disabled={writing} onClick={() => openTask(item)}><TaskBadges task={item.task} /> {item.task.title}</button>
+              {item.task.planned_on && <time className={styles.taskPlanned} dateTime={item.task.planned_on}>{formatDate(item.task.planned_on)}</time>}
+            </li>)}</ul>
+            {tasks.hasNextPage && !tasks.error && <p role="status" className={styles.loading}>Загружаем расписание…</p>}
+          </Collapsible.Content>
+        </Collapsible.Root>}
         <TaskDropZone category="inactive" disabled={writing || !canWrite}><Collapsible.Root open={inactiveOpen} onOpenChange={setInactiveOpen} className={styles.completed}>
           <Collapsible.Trigger className={styles.completedTrigger}><ChevronDown size={16} className={inactiveOpen ? '' : styles.chevronClosed} />Неактивные ({inactive.length})</Collapsible.Trigger>
           <Collapsible.Content>
