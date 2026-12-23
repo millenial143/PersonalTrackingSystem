@@ -2,7 +2,7 @@
   "schema_version": 2,
   "owner": "pstack-for-codex/setup-pstack",
   "scope": "project",
-  "created_at": "2026-12-23T15:34:05.806Z",
+  "created_at": "2026-12-23T15:37:57.215Z",
   "runtime_capabilities": {},
   "budget": {
     "label": "unlimited",
@@ -54,13 +54,13 @@
     "how explainer": [
       {
         "status": "unbudgeted",
-        "reasoning_effort": "high"
+        "reasoning_effort": "medium"
       }
     ],
     "how critics": [
       {
         "status": "unbudgeted",
-        "reasoning_effort": "medium"
+        "reasoning_effort": "high"
       },
       {
         "status": "unbudgeted",
@@ -74,7 +74,7 @@
     "why investigators": [
       {
         "status": "unbudgeted",
-        "reasoning_effort": "medium"
+        "reasoning_effort": "high"
       }
     ],
     "why synthesizer": [
@@ -86,7 +86,7 @@
     "reflect tooling": [
       {
         "status": "unbudgeted",
-        "reasoning_effort": "high"
+        "reasoning_effort": "medium"
       }
     ],
     "reflect judgment, divergent, synthesizer": [
@@ -112,27 +112,27 @@
     "arena cross-judge pool": [
       {
         "status": "unbudgeted",
-        "reasoning_effort": "medium"
+        "reasoning_effort": "high"
       },
       {
         "status": "unbudgeted",
-        "reasoning_effort": "medium"
+        "reasoning_effort": "high"
       }
     ],
     "swarm workers": [
       {
         "status": "unbudgeted",
-        "reasoning_effort": "low"
+        "reasoning_effort": "medium"
       }
     ],
     "architect runners": [
       {
         "status": "unbudgeted",
-        "reasoning_effort": "medium"
+        "reasoning_effort": "high"
       },
       {
         "status": "unbudgeted",
-        "reasoning_effort": "medium"
+        "reasoning_effort": "high"
       },
       {
         "status": "unbudgeted",
@@ -142,7 +142,7 @@
     "interrogate reviewers": [
       {
         "status": "unbudgeted",
-        "reasoning_effort": "medium"
+        "reasoning_effort": "high"
       },
       {
         "status": "unbudgeted",
@@ -157,49 +157,85 @@
   "role_policies": {
     "feature, refactoring": [
       {
-        "status": "skill-default",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "medium"
+        }
       }
     ],
     "bug-fix": [
       {
-        "status": "skill-default",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "high"
+        }
       }
     ],
     "perf-issue": [
       {
-        "status": "skill-default",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "high"
+        }
       }
     ],
     "hillclimb": [
       {
-        "status": "skill-default",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "high"
+        }
       }
     ],
     "judgment and prose": [
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.1-terra",
           "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.1-terra",
           "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.1-terra",
           "model_reasoning_effort": "high"
         }
       }
@@ -208,41 +244,50 @@
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.3-astra",
           "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.3-astra",
           "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.3-astra",
           "model_reasoning_effort": "high"
         }
       }
     ],
     "how explorer": [
       {
-        "status": "skill-default",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6-luna",
+          "model_reasoning_effort": "medium"
+        }
       }
     ],
     "how explainer": [
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
-          "reasoning_effort": "high"
+          "model": "gpt-6.1-terra",
+          "reasoning_effort": "medium"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
-          "reasoning_effort": "high"
+          "model": "gpt-6.1-terra",
+          "reasoning_effort": "medium"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
-          "model_reasoning_effort": "high"
+          "model": "gpt-6.1-terra",
+          "model_reasoning_effort": "medium"
         }
       }
     ],
@@ -250,95 +295,113 @@
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "high"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.1-terra",
           "reasoning_effort": "medium"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.1-terra",
           "reasoning_effort": "medium"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.1-terra",
           "model_reasoning_effort": "medium"
         }
       },
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6-astra",
-          "reasoning_effort": "medium"
-        },
-        "resolved": {
-          "model": "gpt-6-astra",
-          "reasoning_effort": "medium"
-        },
-        "toml": {
-          "model": "gpt-6-astra",
-          "model_reasoning_effort": "medium"
-        }
-      },
-      {
-        "status": "verified-explicit",
-        "requested": {
-          "model": "gpt-6.3-astra",
+          "model": "gpt-6-luna",
           "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6.3-astra",
+          "model": "gpt-6-luna",
           "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6.3-astra",
+          "model": "gpt-6-luna",
           "model_reasoning_effort": "high"
         }
       }
     ],
     "why investigators": [
       {
-        "status": "skill-default",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "high"
+        }
       }
     ],
     "why synthesizer": [
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
           "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
           "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
           "model_reasoning_effort": "high"
         }
       }
     ],
     "reflect tooling": [
       {
-        "status": "skill-default",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6-luna",
+          "model_reasoning_effort": "medium"
+        }
       }
     ],
     "reflect judgment, divergent, synthesizer": [
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
           "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
           "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
           "model_reasoning_effort": "high"
         }
       }
@@ -347,45 +410,45 @@
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
           "reasoning_effort": "medium"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
           "reasoning_effort": "medium"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
           "model_reasoning_effort": "medium"
         }
       },
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6-astra",
+          "model": "gpt-6.1-terra",
           "reasoning_effort": "medium"
         },
         "resolved": {
-          "model": "gpt-6-astra",
+          "model": "gpt-6.1-terra",
           "reasoning_effort": "medium"
         },
         "toml": {
-          "model": "gpt-6-astra",
+          "model": "gpt-6.1-terra",
           "model_reasoning_effort": "medium"
         }
       },
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.3-astra",
+          "model": "gpt-6-luna",
           "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6.3-astra",
+          "model": "gpt-6-luna",
           "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6.3-astra",
+          "model": "gpt-6-luna",
           "model_reasoning_effort": "high"
         }
       }
@@ -394,71 +457,80 @@
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
-          "reasoning_effort": "medium"
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
-          "reasoning_effort": "medium"
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
-          "model_reasoning_effort": "medium"
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "high"
         }
       },
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6-astra",
-          "reasoning_effort": "medium"
+          "model": "gpt-6.1-terra",
+          "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6-astra",
-          "reasoning_effort": "medium"
+          "model": "gpt-6.1-terra",
+          "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6-astra",
-          "model_reasoning_effort": "medium"
+          "model": "gpt-6.1-terra",
+          "model_reasoning_effort": "high"
         }
       }
     ],
     "swarm workers": [
       {
-        "status": "skill-default",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6-luna",
+          "model_reasoning_effort": "medium"
+        }
       }
     ],
     "architect runners": [
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
-          "reasoning_effort": "medium"
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
-          "reasoning_effort": "medium"
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
-          "model_reasoning_effort": "medium"
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "high"
         }
       },
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6-astra",
-          "reasoning_effort": "medium"
+          "model": "gpt-6.1-terra",
+          "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6-astra",
-          "reasoning_effort": "medium"
+          "model": "gpt-6.1-terra",
+          "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6-astra",
-          "model_reasoning_effort": "medium"
+          "model": "gpt-6.1-terra",
+          "model_reasoning_effort": "high"
         }
       },
       {
@@ -481,45 +553,45 @@
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "resolved": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "high"
+        },
+        "toml": {
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "high"
+        }
+      },
+      {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.1-terra",
           "reasoning_effort": "medium"
         },
         "resolved": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.1-terra",
           "reasoning_effort": "medium"
         },
         "toml": {
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.1-terra",
           "model_reasoning_effort": "medium"
         }
       },
       {
         "status": "verified-explicit",
         "requested": {
-          "model": "gpt-6-astra",
-          "reasoning_effort": "medium"
-        },
-        "resolved": {
-          "model": "gpt-6-astra",
-          "reasoning_effort": "medium"
-        },
-        "toml": {
-          "model": "gpt-6-astra",
-          "model_reasoning_effort": "medium"
-        }
-      },
-      {
-        "status": "verified-explicit",
-        "requested": {
-          "model": "gpt-6.3-astra",
+          "model": "gpt-6-luna",
           "reasoning_effort": "high"
         },
         "resolved": {
-          "model": "gpt-6.3-astra",
+          "model": "gpt-6-luna",
           "reasoning_effort": "high"
         },
         "toml": {
-          "model": "gpt-6.3-astra",
+          "model": "gpt-6-luna",
           "model_reasoning_effort": "high"
         }
       }
@@ -528,7 +600,7 @@
   "files": [
     {
       "path": ".codex/agents/pstack-poteto-agent.toml",
-      "sha256": "bfd2c6958053ad2e86bb73ffcd449ba1b24454dfa05982aab7ff08484bdfad3b",
+      "sha256": "02d6f51d57a6fe07b789fa07324b275885529035341b0cdf13d76cf2f51a357d",
       "template": "templates/codex-agents/pstack-poteto-agent.toml",
       "prompt": "skills/poteto-mode/references/poteto-agent-prompt.md",
       "capability": {
@@ -541,15 +613,24 @@
         "fallback": "generic-agent-with-portable-prompt-or-sequential-main-agent"
       },
       "model_policy": {
-        "status": "inherited",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6.2-sol",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6.2-sol",
+          "model_reasoning_effort": "medium"
+        }
       }
     },
     {
       "path": ".codex/agents/pstack-comment-sicko.toml",
-      "sha256": "cd6dc776a9386fc1b069ef6c09e3f1885ec2b325dac59c089c519650331780c3",
+      "sha256": "f63b01a722865b2a83e15c255e5dd29edc23bb0969e5c8081c49ed8f3862f648",
       "template": "templates/codex-agents/pstack-comment-sicko.toml",
       "prompt": "skills/no-comments/references/comment-sicko-prompt.md",
       "capability": {
@@ -560,15 +641,24 @@
         "fallback": "generic-agent-with-portable-prompt-and-review-scope"
       },
       "model_policy": {
-        "status": "inherited",
-        "requested": null,
-        "resolved": null,
-        "toml": {}
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "medium"
+        },
+        "resolved": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "medium"
+        },
+        "toml": {
+          "model": "gpt-6-luna",
+          "model_reasoning_effort": "medium"
+        }
       }
     },
     {
       "path": ".codex/pstack-models.json",
-      "sha256": "7f1063cc2dc1acc76ff032eece09369e53e83cc185b6b1975992c479101c2e68",
+      "sha256": "4561ffe76ff56b40b2f4884bc0439d2a1f463ec405e1b8a73c9331e7f681ab00",
       "kind": "model-role-registry"
     }
   ]

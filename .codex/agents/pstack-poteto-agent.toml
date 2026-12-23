@@ -1,6 +1,7 @@
 name = "pstack-poteto-agent"
 description = "Poteto delegate for bounded engineering work. Perform the brief directly and do not start another Poteto delegate."
-
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
 developer_instructions = """
 # Poteto agent prompt
 
