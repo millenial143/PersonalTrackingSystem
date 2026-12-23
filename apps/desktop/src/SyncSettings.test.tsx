@@ -8,6 +8,21 @@ import type { ProjectView } from '../../../packages/contracts';
 const api = vi.hoisted(() => ({ syncRequest: vi.fn(), chooseDatabaseFile: vi.fn(), changeDatabase: vi.fn(), chooseProjectFolder: vi.fn() }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), ...api }));
 const settings = { origin: 'https://server.example', has_token: true, ca_pem: '', server_id: 'server', diary_folder: '/tmp/diary', allow_loopback_http: false };
+const recurrenceConflict = {
+  kind: 'recurrence', id: 'project/series', local_hash: 'series-hash',
+  local: {
+    'task:project/series': { title: 'Проверять отчёт', planned_on: '2026-12-25' },
+    'task:project/local-run': { outcome: 'Локальный итог' },
+  },
+  remote: {
+    value: {
+      'task:project/series': { title: 'Проверять отчёт', planned_on: '2026-12-24' },
+      'task:project/server-run': { outcome: 'Серверный итог' },
+    },
+    revision: 4, records: [],
+  },
+  reason: 'run_already_published',
+};
 function mount(disabled = false) {
   const onDirtyChange = vi.fn(); const onDatabaseChanged = vi.fn().mockResolvedValue(undefined);
   const client = new QueryClient();
@@ -125,6 +140,57 @@ describe('device synchronization settings', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
     expect(screen.queryByText('Конфликт: задача')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Подтвердить удаление файлов' })).not.toBeInTheDocument();
+  });
+  it.each([
+    ['local', 'Оставить локальную версию серии', /Локальные изменения серии будут отправлены/],
+    ['server', 'Принять серверную версию серии', /Серверная версия серии принята/],
+  ] as const)('shows both versions of the series and retains archived outcomes after the %s choice', async (choice, button, notice) => {
+    const user = userEvent.setup(); mount();
+    const implementation = api.syncRequest.getMockImplementation()!;
+    let resolved = false;
+    api.syncRequest.mockImplementation(async (method: string, ...args: unknown[]) => {
+      if (method === 'resolve') { resolved = true; return { resolved }; }
+      if (method === 'conflicts') return {
+        records: resolved ? [] : [recurrenceConflict], files: [],
+        archive: resolved ? [{ ...recurrenceConflict, archive_id: 'archive-1', resolution: choice }] : [],
+      };
+      return implementation(method, ...args);
+    });
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    const conflict = within(await screen.findByRole('article'));
+    expect(conflict.getByRole('heading', { name: 'Конфликт: повторяющаяся задача' })).toBeVisible();
+    expect(conflict.getByText('Проверять отчёт')).toBeVisible();
+    expect(conflict.getByText(/Опубликованные выполнения сохраняются/)).toBeVisible();
+    await user.click(conflict.getByText('Сравнить версии'));
+    expect(conflict.getByText(/Локальный итог/)).toBeVisible();
+    expect(conflict.getByText(/Серверный итог/)).toBeVisible();
+    await user.click(conflict.getByRole('button', { name: button }));
+    expect(api.syncRequest).toHaveBeenCalledWith('resolve', { kind: 'recurrence', id: 'project/series', local_hash: 'series-hash', choice });
+    expect(await screen.findByText(notice)).toBeVisible();
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    const archive = within(screen.getByRole('region', { name: 'Архив конфликтов повторений' }));
+    await user.click(archive.getByText('Проверять отчёт'));
+    expect(archive.getByText(/Локальный итог/)).toHaveTextContent('Серверный итог');
+    expect(archive.queryByRole('button')).not.toBeInTheDocument();
+  });
+  it('lets the user read blocked recurrence snapshots without offering a choice', async () => {
+    const user = userEvent.setup(); mount();
+    const implementation = api.syncRequest.getMockImplementation()!;
+    const blockedConflict = { ...recurrenceConflict, blocked: true, reason: 'duplicate_published_run' };
+    api.syncRequest.mockImplementation(async (method: string, ...args: unknown[]) => method === 'conflicts'
+      ? { records: [blockedConflict], files: [], archive: [{ ...blockedConflict, archive_id: 'archive-1' }] }
+      : implementation(method, ...args));
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    const conflict = within(await screen.findByRole('article'));
+    expect(conflict.getByText(/Выбор версии недоступен/)).toBeVisible();
+    expect(conflict.queryByRole('button')).not.toBeInTheDocument();
+    const archive = screen.getByRole('region', { name: 'Архив конфликтов повторений' });
+    await user.click(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Сбросить привязку' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    await user.click(within(archive).getByText('Проверять отчёт'));
+    expect(within(archive).getByText(/Локальный итог/)).toBeVisible();
   });
   it('refreshes the server binding when database sync first connects to a server', async () => {
     const user = userEvent.setup(); mount(); api.syncRequest.mockResolvedValueOnce({ ...settings, server_id: null });

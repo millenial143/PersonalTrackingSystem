@@ -10,6 +10,9 @@ use uuid::Uuid;
 mod recurrence;
 pub use recurrence::{RECURRENCE_KEY, RECURRENCE_OCCURRENCE_KEY, Recurrence, RecurrenceOccurrence};
 
+const TASK_EXTENSIONS_LIMIT: usize = 16 * 1024;
+const TASK_JSON_LIMIT: usize = 256 * 1024;
+
 /// Read a PTS task flag with legacy LTT fallback. An explicit PTS value wins.
 pub fn task_extension_flag(extensions: &Map<String, Value>, name: &str) -> Option<bool> {
     extensions
@@ -676,6 +679,7 @@ impl Task {
             task.set_recurrence_plan(rule.on_or_after(rule.start()?)?);
         }
         task.validate()?;
+        task.validate_recurrence_completion_size()?;
         Ok(task)
     }
     pub fn set_recurrence_plan(&mut self, planned: NaiveDate) {
@@ -758,7 +762,7 @@ impl Task {
                 ));
             }
         }
-        recurrence::validate_recurrence(self)?;
+        let generated_occurrence = recurrence::validate_recurrence(self)?;
         if let Some(due) = &self.due {
             match due {
                 Due::Date { date: v } => date(v)?,
@@ -889,10 +893,20 @@ impl Task {
                 "Задача не может одновременно быть неактивной и идеей",
             ));
         }
-        if serde_json::to_vec(&self.extensions).unwrap().len() > 16384 {
+        let extensions_size = if generated_occurrence {
+            let ordinary: BTreeMap<_, _> = self
+                .extensions
+                .iter()
+                .filter(|(key, _)| key.as_str() != RECURRENCE_OCCURRENCE_KEY)
+                .collect();
+            serde_json::to_vec(&ordinary).unwrap().len()
+        } else {
+            serde_json::to_vec(&self.extensions).unwrap().len()
+        };
+        if extensions_size > TASK_EXTENSIONS_LIMIT {
             return Err(ApiError::field("extensions", "Расширения превышают 16 KiB"));
         }
-        if serde_json::to_vec(self).unwrap().len() > 262144 {
+        if serde_json::to_vec(self).unwrap().len() > TASK_JSON_LIMIT {
             return Err(ApiError::field("task", "Файл задачи превышает 256 KiB"));
         }
         Ok(())
@@ -982,7 +996,8 @@ impl Task {
             .checked_add(1)
             .ok_or_else(|| ApiError::field("revision", "Исчерпан счётчик revision"))?;
         self.updated_at = now();
-        self.validate()
+        self.validate()?;
+        self.validate_recurrence_completion_size()
     }
 }
 

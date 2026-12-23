@@ -89,7 +89,7 @@ fn daemon_syncs_startup_and_debounced_owner_and_mcp_writes_without_blocking_rpc(
             personal_project_id: None,
             revision: 0,
             records: vec![],
-            conflicts: vec![],
+            ..Snapshot::default()
         };
         let mut records = BTreeMap::new();
         for _ in 0..6 {
@@ -263,7 +263,7 @@ impl Fixture {
             personal_project_id: None,
             revision: 0,
             records: vec![],
-            conflicts: vec![],
+            ..Snapshot::default()
         }
     }
 
@@ -312,7 +312,7 @@ fn snapshot(server_id: Uuid, pending: &storage::Pending) -> Snapshot {
                 }
             })
             .collect(),
-        conflicts: vec![],
+        ..Snapshot::default()
     }
 }
 
@@ -351,6 +351,14 @@ fn peer(script: Vec<(&'static str, Value)>) -> (String, thread::JoinHandle<Vec<V
                         header.lines().next().unwrap(),
                         format!("{expected} HTTP/1.1")
                     );
+                    if expected == "POST /v1/sync" {
+                        assert!(header.lines().any(|line| {
+                            line.split_once(':').is_some_and(|(key, value)| {
+                                key.eq_ignore_ascii_case("x-pts-recurrence-fence")
+                                    && value.trim() == "1"
+                            })
+                        }));
+                    }
                     let length = header
                         .lines()
                         .find_map(|line| {

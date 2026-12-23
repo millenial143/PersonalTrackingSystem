@@ -120,10 +120,19 @@ fn json_error(rejection: axum::extract::rejection::JsonRejection) -> Error {
 async fn sync(
     State(s): State<Shared>,
     Extension(d): Extension<Device>,
+    headers: HeaderMap,
     input: std::result::Result<Json<SyncRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>> {
     let Json(input) = input.map_err(json_error)?;
-    Ok(Json(store::sync(&mut *s.lock()?, &d.id, input)?))
+    let accepts_recurrence = headers
+        .get("x-pts-recurrence-fence")
+        .is_some_and(|v| v == "1");
+    Ok(Json(store::sync(
+        &mut *s.lock()?,
+        &d.id,
+        input,
+        accepts_recurrence,
+    )?))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

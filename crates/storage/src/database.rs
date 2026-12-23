@@ -1322,7 +1322,6 @@ mod installation_lock_tests {
                 assert_eq!(read, json!(initialized.database_id));
             }
 
-            // The Store already owns the installation lock when it calls database.get.
             let store = crate::Store::new(root).unwrap();
             let info = store.request("database.get", json!({})).unwrap();
             assert_eq!(info["database_id"], json!(initialized.database_id));

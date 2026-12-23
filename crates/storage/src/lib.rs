@@ -749,6 +749,7 @@ impl SqlStore<'_> {
             item.id = Uuid::new_v4();
             item.done = false;
         }
+        task.validate_recurrence_completion_size()?;
         self.save_task(task)
     }
     fn project_at_task_limit(&self, project: Uuid) -> Result<bool> {

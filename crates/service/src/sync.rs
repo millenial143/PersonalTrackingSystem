@@ -153,10 +153,14 @@ impl Remote {
         path: &str,
         payload: Option<&Value>,
     ) -> Result<Value> {
+        let recurrence_sync = method == Method::POST && path == "/v1/sync";
         let mut request = self
             .client
             .request(method, format!("{}{}", self.settings.origin, path))
             .bearer_auth(&self.settings.token);
+        if recurrence_sync {
+            request = request.header("x-pts-recurrence-fence", "1");
+        }
         if let Some(value) = payload {
             if serde_json::to_vec(value).unwrap().len() > storage::LIMIT {
                 return Err(error("Запрос превышает 64 MiB"));
@@ -320,7 +324,7 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                 ),
                 "database" => {
                     let pending = storage::prepare(root, expected, &snapshot)?;
-                    let result: Snapshot = serde_json::from_value(remote.request(
+                    let mut result: Snapshot = serde_json::from_value(remote.request(
                         Method::POST,
                         "/v1/sync",
                         Some(&pending.request),
@@ -328,6 +332,17 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                     .map_err(|_| error("Некорректный ответ синхронизации"))?;
                     if result.server_id != snapshot.server_id {
                         return Err(conflict("Изменился ID сервера"));
+                    }
+                    if result.revision < snapshot.revision
+                        || result.revision == snapshot.revision
+                            && snapshot.supports_recurrence()
+                            && !result.supports_recurrence()
+                    {
+                        // An idempotent retry may return a receipt preceding the GET.
+                        result.revision = snapshot.revision;
+                        result.records = snapshot.records;
+                        result.capabilities = snapshot.capabilities;
+                        result.recurrence_issues = snapshot.recurrence_issues;
                     }
                     storage::finish(root, expected, &pending, &result)
                 }
@@ -365,13 +380,12 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                 vec![]
             };
             for row in &mut rows {
-                row["local_hash"] = json!(pts_storage::hash(
-                    serde_json::to_string(&row["local"]).unwrap().as_bytes()
-                ));
+                row["local_hash"] = json!(storage::conflict_hash(row));
             }
             let mut files = diary::conflicts(root, &settings)?;
             files.extend(assets::conflicts(root, &settings)?);
-            Ok(json!({"records":rows,"files":files}))
+            let archive = storage::conflict_archive(root, expected)?;
+            Ok(json!({"records":rows,"files":files,"archive":archive}))
         }
         "resolve" => {
             let server = settings

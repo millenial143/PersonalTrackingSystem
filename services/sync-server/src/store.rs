@@ -2,7 +2,7 @@ use crate::*;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 use uuid::Uuid;
+mod recurrence;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +36,8 @@ pub struct SyncRequest {
     pub database_id: Uuid,
     pub personal_project_id: Uuid,
     pub changes: Vec<Change>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recurrence_bases: BTreeMap<String, u64>,
 }
 
 pub fn open(root: PathBuf, models: Option<Models>) -> Result<Shared> {
@@ -150,7 +153,7 @@ pub fn bump(conn: &Connection) -> Result<u64> {
 }
 pub fn info(conn: &Connection) -> Result<Value> {
     Ok(
-        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"diary_reprocess":true,"diary_types":true,"diary_assets":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
+        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"recurrence_fence_v1":true,"diary_reprocess":true,"diary_types":true,"diary_assets":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
     )
 }
 pub fn record(conn: &Connection, kind: &str, id: &str) -> Result<Option<Record>> {
@@ -207,11 +210,15 @@ pub fn records(conn: &Connection) -> Result<Vec<Record>> {
 pub fn snapshot(conn: &Connection) -> Result<Value> {
     let mut out = info(conn)?;
     out.as_object_mut().unwrap().remove("api_version");
-    out.as_object_mut().unwrap().remove("capabilities");
+    out["capabilities"] = json!({"recurrence_fence_v1":true});
     out["revision"] = json!(revision(conn)?);
     let values = records(conn)?;
     if values.len() > RECORD_LIMIT {
         return Err(Error::bad("Snapshot record limit exceeded"));
+    }
+    let issues = recurrence::Families::new(&values).issues();
+    if !issues.is_empty() {
+        out["recurrence_issues"] = json!(issues);
     }
     out["records"] = serde_json::to_value(values)?;
     if serde_json::to_vec(&out)?.len() > SNAPSHOT_LIMIT {
@@ -400,8 +407,13 @@ fn validate_graph(conn: &Connection, personal: &str) -> Result<()> {
     }
     Ok(())
 }
-pub fn sync(conn: &mut Connection, device: &str, input: SyncRequest) -> Result<Value> {
-    if input.changes.len() > RECORD_LIMIT {
+pub fn sync(
+    conn: &mut Connection,
+    device: &str,
+    input: SyncRequest,
+    accepts_recurrence: bool,
+) -> Result<Value> {
+    if input.changes.len() > RECORD_LIMIT || input.recurrence_bases.len() > RECORD_LIMIT {
         return Err(Error::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "LIMIT_EXCEEDED",
@@ -413,38 +425,53 @@ pub fn sync(conn: &mut Connection, device: &str, input: SyncRequest) -> Result<V
     if let Some(v) = receipt(&tx, device, "sync", &input.request_id, &payload)? {
         return Ok(v);
     }
-    match meta(&tx, "database_id")? {
-        Some(id) if id != input.database_id.to_string() => {
+    let database_id = input.database_id.to_string();
+    let personal_id = input.personal_project_id.to_string();
+    let needs_binding = match meta(&tx, "database_id")? {
+        Some(id) if id != database_id => {
             return Err(Error::conflict(
                 "DATABASE_MISMATCH",
                 "Open the matching database or restore into a new file",
             ));
         }
         Some(_) => {
-            if meta(&tx, "personal_project_id")? != Some(input.personal_project_id.to_string()) {
+            if meta(&tx, "personal_project_id")?.as_deref() != Some(personal_id.as_str()) {
                 return Err(Error::conflict(
                     "DATABASE_MISMATCH",
                     "Personal project identity differs",
                 ));
             }
+            false
         }
-        None => {
-            tx.execute(
-                "INSERT INTO meta VALUES('database_id',?1),('personal_project_id',?2)",
-                params![
-                    input.database_id.to_string(),
-                    input.personal_project_id.to_string()
-                ],
-            )?;
-        }
-    }
+        None => true,
+    };
     let mut keys = HashSet::new();
-    let mut applied = Vec::new();
-    let mut conflicts = Vec::new();
     for c in &input.changes {
         validate_change(c)?;
         if !keys.insert((&c.kind, &c.id)) {
             return Err(Error::bad("Duplicate change"));
+        }
+    }
+    let stored = records(&tx)?;
+    let (rejected, recurrence_conflicts, mut conflicts) =
+        recurrence::Families::new(&stored).rejected(&input.changes, &input.recurrence_bases);
+    if !recurrence_conflicts.is_empty() && !accepts_recurrence && input.recurrence_bases.is_empty()
+    {
+        return Err(Error::conflict(
+            "RECURRENCE_UPGRADE_REQUIRED",
+            "Update the desktop client to synchronize recurring tasks",
+        ));
+    }
+    if needs_binding {
+        tx.execute(
+            "INSERT INTO meta VALUES('database_id',?1),('personal_project_id',?2)",
+            params![database_id, personal_id],
+        )?;
+    }
+    let mut applied = Vec::new();
+    for (index, c) in input.changes.iter().enumerate() {
+        if rejected.contains(&index) {
+            continue;
         }
         let old = record(&tx, &c.kind, &c.id)?;
         let rev = old.as_ref().map(|r| r.revision).unwrap_or(0);
@@ -457,10 +484,13 @@ pub fn sync(conn: &mut Connection, device: &str, input: SyncRequest) -> Result<V
             applied.push(json!({"kind":c.kind,"id":c.id,"revision":rev}));
         }
     }
-    validate_graph(&tx, &input.personal_project_id.to_string())?;
+    validate_graph(&tx, &personal_id)?;
     let mut response = snapshot(&tx)?;
     response["applied"] = json!(applied);
     response["conflicts"] = json!(conflicts);
+    if !recurrence_conflicts.is_empty() {
+        response["recurrence_conflicts"] = json!(recurrence_conflicts);
+    }
     if serde_json::to_vec(&response)?.len() > SNAPSHOT_LIMIT {
         return Err(Error::new(
             StatusCode::PAYLOAD_TOO_LARGE,

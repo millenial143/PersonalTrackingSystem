@@ -250,7 +250,19 @@
           "Database"
         ],
         "summary": "Apply record changes with CAS",
-        "description": "At most 64 MiB JSON / 50000 changes. First valid sync adopts database_id and personal_project_id, and must include the personal Project record. base_revision=0 creates a new record. Changes and receipt commit in one transaction. CAS conflicts are returned inside a 200 response; they do not overwrite current values. Invalid data/reference graphs roll back the whole request. Same current value may be accepted without a new revision. Repeat identical request_id + body after lost response; a changed body under the same ID returns 409 IDEMPOTENCY_MISMATCH. Server record revision differs from Task.revision.\n\nRole: desktop only.",
+        "parameters": [
+          {
+            "name": "X-PTS-Recurrence-Fence",
+            "in": "header",
+            "required": false,
+            "description": "Set to 1 when the client can handle recurrence_conflicts, including for previously queued request bodies without recurrence_bases. A legacy client without either signal receives 409 RECURRENCE_UPGRADE_REQUIRED when a family change is refused. Exact stored receipts replay first.",
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            }
+          }
+        ],
+        "description": "At most 64 MiB JSON / 50000 changes. First valid sync adopts database_id and personal_project_id, and must include the personal Project record. base_revision=0 creates a new record. Changes and receipt commit in one transaction. CAS conflicts are returned inside a 200 response; they do not overwrite current values. Invalid data/reference graphs roll back the whole request. Same current value may be accepted without a new revision. Repeat identical request_id + body after lost response; a changed body under the same ID returns 409 IDEMPOTENCY_MISMATCH. Server record revision differs from Task.revision.\n\nWhen the server advertises recurrence_fence_v1, provide recurrence_bases and include the series master with changed history records. Each family commits atomically. Published runs are immutable and unique by series and scheduled day. Missing or stale family baselines result in recurrence_conflicts.\n\nRole: desktop only.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -1862,6 +1874,10 @@
           "capabilities": {
             "type": "object",
             "properties": {
+              "recurrence_fence_v1": {
+                "type": "boolean",
+                "description": "Supports atomic synchronization of recurring series and their history."
+              },
               "recording_task_categories": {
                 "type": "array",
                 "items": {
@@ -2495,6 +2511,21 @@
               "$ref": "#/components/schemas/Record"
             },
             "maxItems": 50000
+          },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "recurrence_fence_v1": {
+                "type": "boolean"
+              }
+            }
+          },
+          "recurrence_issues": {
+            "type": "array",
+            "description": "Previously published inconsistent families. Existing records remain in the snapshot.",
+            "items": {
+              "$ref": "#/components/schemas/RecurrenceStatus"
+            }
           }
         },
         "required": [
@@ -2526,6 +2557,17 @@
               "$ref": "#/components/schemas/Change"
             },
             "maxItems": 50000
+          },
+          "recurrence_bases": {
+            "type": "object",
+            "maxProperties": 50000,
+            "description": "Maps projectUUID/seriesUUID to the maximum known server revision of the family, including history. Use zero for a new family.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
           }
         },
         "required": [
@@ -2630,6 +2672,13 @@
                 "items": {
                   "$ref": "#/components/schemas/SyncConflict"
                 }
+              },
+              "recurrence_conflicts": {
+                "type": "array",
+                "description": "Families refused by this request. No changes in a refused family were applied.",
+                "items": {
+                  "$ref": "#/components/schemas/RecurrenceStatus"
+                }
               }
             },
             "required": [
@@ -2638,6 +2687,25 @@
             ]
           }
         ]
+      },
+      "RecurrenceStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "projectUUID/seriesUUID"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Current family revision, returned for a refused proposal."
+          }
+        },
+        "required": ["id", "reason"]
       },
       "Recording": {
         "type": "object",

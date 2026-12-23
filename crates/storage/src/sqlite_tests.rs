@@ -845,7 +845,6 @@ fn recurring_completion_is_atomic_idempotent_and_hidden_from_general_views() {
     };
     assert_eq!(dashboard("today", today.to_string())["total"], 1);
 
-    // Force the transaction to fail on the second write, after history insertion.
     let (conn, _) = database::selected(root.path()).unwrap();
     conn.execute_batch("CREATE TEMP TRIGGER fail_completion BEFORE UPDATE ON main.tasks BEGIN SELECT RAISE(ABORT, 'try again'); END;").unwrap();
     {

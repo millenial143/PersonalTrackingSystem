@@ -147,8 +147,9 @@ describe('P04 common task overview', () => {
 });
 
 describe('recurring tasks across desktop views', () => {
-  it('keeps upcoming series discoverable and completed occurrences inside their task card', async () => {
+  it('keeps upcoming series discoverable and links legacy occurrences inside their task card', async () => {
     const master = tasks[1];
+    master.task.id = '521ca2af-5f2d-4865-b89d-46b146dca70a';
     const parent = task('Уход за растениями', projectId);
     parent.task.status = 'todo';
     const currentChild = task('Проверить землю', projectId);
@@ -161,8 +162,12 @@ describe('recurring tasks across desktop views', () => {
     const occurrence = task('Снимок завершения', projectId);
     occurrence.task.status = 'done';
     occurrence.task.completed_at = timestamp;
-    occurrence.task.extensions['pts.recurrence_occurrence'] = { series_id: master.task.id, scheduled_on: '2026-12-01' };
-    tasks.push(parent, currentChild, occurrence);
+    occurrence.task.extensions['pts.recurrence_occurrence'] = { series_id: '521CA2AF5F2D4865B89D46B146DCA70A', scheduled_on: '2026-12-01' };
+    const laterOccurrence = task('Следующее завершение', projectId);
+    laterOccurrence.task.status = 'done';
+    laterOccurrence.task.completed_at = '2026-12-06T10:00:00Z';
+    laterOccurrence.task.extensions['pts.recurrence_occurrence'] = { series_id: master.task.id, scheduled_on: '2026-12-06' };
+    tasks.push(parent, currentChild, occurrence, laterOccurrence);
     const user = userEvent.setup();
     mount();
     await screen.findByRole('button', { name: 'Личная подготовка' });
@@ -184,10 +189,11 @@ describe('recurring tasks across desktop views', () => {
     expect(screen.queryByRole('button', { name: 'Снимок завершения' })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Предстоящие повторения (1)' }));
     await user.click(screen.getByRole('button', { name: /Полить цветы/ }));
-    expect(await screen.findByRole('heading', { name: 'История повторений (1)' })).toBeVisible();
+    const history = within(await screen.findByRole('region', { name: 'История повторений (2)' }));
+    expect(history.getByRole('button', { name: /Следующее завершение/ })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Завершить задачу' })).toBeDisabled();
     expect(within(screen.getByRole('combobox', { name: 'Родительская задача' })).queryByRole('option', { name: 'Снимок завершения' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Снимок завершения/ }));
+    await user.click(history.getByRole('button', { name: /Снимок завершения/ }));
     expect(await screen.findByRole('heading', { name: 'Снимок завершения' })).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Итог' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Открыть задачу' })).not.toBeInTheDocument();

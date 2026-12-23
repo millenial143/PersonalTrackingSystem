@@ -968,6 +968,18 @@ async fn sdk_recurring_completion_replays_and_keeps_history_out_of_active_list()
     let f = Fixture::new();
     let profile = f.profile(vec![f.project.clone()], true, false);
     let (client, _) = f.client(&profile, ProtocolVersion::V_2026_07_28).await;
+    let mut extensions = json!({
+        "pts.recurrence": {
+            "kind": "interval", "every_days": 1, "start_on": "2024-01-01", "timezone": "UTC"
+        },
+        "pts.from_agent": true,
+        "custom": {"data": "", "retained": [1, null, "метка"]}
+    });
+    let limit = 16 * 1024;
+    let padding = limit - serde_json::to_vec(&extensions).unwrap().len();
+    extensions["custom"]["data"] = json!("x".repeat(padding));
+    let mut input_extensions = extensions.as_object().unwrap().clone();
+    input_extensions.remove("pts.from_agent");
     let series = success(
         call(
             &client,
@@ -976,20 +988,24 @@ async fn sdk_recurring_completion_replays_and_keeps_history_out_of_active_list()
                 "request_id": Uuid::new_v4(),
                 "project_id": f.project,
                 "title": "Recurring MCP",
-                "extensions": {
-                    "pts.recurrence": {
-                        "kind": "interval", "every_days": 1, "start_on": "2024-01-01", "timezone": "UTC"
-                    }
-                }
+                "extensions": input_extensions
             }),
         )
         .await,
+    );
+    assert_eq!(series["task"]["extensions"], extensions);
+    assert_eq!(
+        serde_json::to_vec(&series["task"]["extensions"])
+            .unwrap()
+            .len(),
+        limit
     );
     let mut request = mutation(&series);
     request["patch"] = json!({"status":"done"});
     let advanced = success(call(&client, "pts_update_task", request.clone()).await);
     assert_eq!(advanced["task"]["id"], series["task"]["id"]);
     assert_eq!(advanced["task"]["status"], "todo");
+    assert_eq!(advanced["task"]["extensions"], extensions);
     assert!(advanced["task"]["completed_at"].is_null());
     assert_eq!(
         success(call(&client, "pts_update_task", request).await),
@@ -998,6 +1014,9 @@ async fn sdk_recurring_completion_replays_and_keeps_history_out_of_active_list()
 
     let active = success(call(&client, "pts_list_tasks", json!({"project_id":f.project})).await);
     assert_eq!(active["tasks"], json!([]));
+    client.cancel().await.unwrap();
+    f.stop();
+    let (client, _) = f.client(&profile, ProtocolVersion::V_2026_07_28).await;
     let full = success(
         call(
             &client,
@@ -1015,6 +1034,17 @@ async fn sdk_recurring_completion_replays_and_keeps_history_out_of_active_list()
     assert_eq!(
         history["task"]["extensions"]["pts.recurrence_occurrence"],
         json!({"series_id":series["task"]["id"],"scheduled_on":"2024-01-01"})
+    );
+    assert_eq!(
+        history["task"]["extensions"]["custom"],
+        extensions["custom"]
+    );
+    assert_eq!(history["task"]["extensions"]["pts.from_agent"], true);
+    assert!(
+        serde_json::to_vec(&history["task"]["extensions"])
+            .unwrap()
+            .len()
+            > limit
     );
     assert_eq!(history["task"]["outcome"], "");
     let completed =

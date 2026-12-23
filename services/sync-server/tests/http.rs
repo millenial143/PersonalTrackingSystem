@@ -38,6 +38,7 @@ async fn harness(models: Option<Models>) -> Harness {
     let project = pts_domain::Project::new("Project".into());
     let database = Uuid::new_v4();
     let request = store::SyncRequest {
+        recurrence_bases: Default::default(),
         request_id: Uuid::new_v4(),
         database_id: database,
         personal_project_id: personal.id,
@@ -56,7 +57,7 @@ async fn harness(models: Option<Models>) -> Harness {
             },
         ],
     };
-    store::sync(&mut state.lock().unwrap(), &device, request).unwrap();
+    store::sync(&mut state.lock().unwrap(), &device, request, false).unwrap();
     Harness {
         _dir: dir,
         state,

@@ -23,11 +23,21 @@ export function recurrenceRule(task: Extensions): Recurrence | null {
   return null;
 }
 
+function canonicalUuid(value: string): string | null {
+  let id = value.toLowerCase();
+  if (id.length === 32 && /^[0-9a-f]{32}$/.test(id)) {
+    return id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  }
+  if (id.startsWith('urn:uuid:')) id = id.slice('urn:uuid:'.length);
+  else if (id.startsWith('{') && id.endsWith('}')) id = id.slice(1, -1);
+  return id.length === 36 && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ? id : null;
+}
+
 export function recurrenceOccurrence(task: Extensions): RecurrenceOccurrence | null {
   const value = record(task.extensions[occurrenceKey]);
-  return value && typeof value.series_id === 'string' && typeof value.scheduled_on === 'string'
-    ? { series_id: value.series_id, scheduled_on: value.scheduled_on }
-    : null;
+  if (!value || typeof value.series_id !== 'string' || typeof value.scheduled_on !== 'string') return null;
+  const seriesId = canonicalUuid(value.series_id);
+  return seriesId ? { series_id: seriesId, scheduled_on: value.scheduled_on } : null;
 }
 
 export function calendarDay(now: Date, timezone: string): string {

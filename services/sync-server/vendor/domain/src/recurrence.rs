@@ -76,6 +76,19 @@ impl Recurrence {
             .map_err(|_| rule_error("Ожидается часовой пояс IANA"))
     }
 
+    pub fn after_occurrence(&self, scheduled_on: &str, completed_at: &str) -> Result<NaiveDate> {
+        let scheduled = parse_day(scheduled_on)?;
+        let completed = DateTime::parse_from_rfc3339(completed_at)
+            .map_err(|_| ApiError::field("completed_at", "Некорректная дата завершения повтора"))?
+            .with_timezone(&self.timezone()?)
+            .date_naive();
+        scheduled
+            .max(completed)
+            .succ_opt()
+            .filter(|day| date(&day.to_string()).is_ok())
+            .ok_or_else(|| rule_error("Следующий повтор выходит за диапазон дат"))
+    }
+
     pub fn on_or_after(&self, minimum: NaiveDate) -> Result<NaiveDate> {
         let start = self.start()?;
         let minimum = start.max(minimum);
@@ -111,8 +124,9 @@ fn parse_day(value: &str) -> Result<NaiveDate> {
         .map_err(|_| ApiError::field("date", "Некорректная дата YYYY-MM-DD"))
 }
 
-pub(crate) fn validate_recurrence(task: &Task) -> Result<()> {
+pub(crate) fn validate_recurrence(task: &Task) -> Result<bool> {
     let rule = Recurrence::from_extensions(&task.extensions)?;
+    let mut generated_occurrence = false;
     if let Some(value) = task.extensions.get(RECURRENCE_OCCURRENCE_KEY) {
         let occurrence: RecurrenceOccurrence =
             serde_json::from_value(value.clone()).map_err(|_| {
@@ -133,7 +147,10 @@ pub(crate) fn validate_recurrence(task: &Task) -> Result<()> {
                 "Некорректная запись повтора",
             ));
         }
-        parse_day(&occurrence.scheduled_on)?;
+        let scheduled = parse_day(&occurrence.scheduled_on)?;
+        generated_occurrence = task.source.is_none()
+            && value["series_id"] == occurrence.series_id.to_string()
+            && scheduled.to_string() == occurrence.scheduled_on;
     }
     if let Some(rule) = rule {
         if task.source.is_some() {
@@ -158,5 +175,5 @@ pub(crate) fn validate_recurrence(task: &Task) -> Result<()> {
     {
         return Err(rule_error("У повтора должна быть одна плановая дата"));
     }
-    Ok(())
+    Ok(generated_occurrence)
 }

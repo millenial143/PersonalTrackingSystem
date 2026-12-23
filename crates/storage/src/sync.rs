@@ -1,6 +1,8 @@
 //! Owner-only record synchronization. Network I/O is deliberately outside these locks.
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+mod recurrence;
 
 pub const LIMIT: usize = 64 * 1024 * 1024;
 pub const MAX_RECORDS: usize = 50_000;
@@ -18,7 +20,7 @@ impl Record {
         format!("{}:{}", self.kind, self.id)
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub server_id: Uuid,
     pub database_id: Option<Uuid>,
@@ -27,6 +29,17 @@ pub struct Snapshot {
     pub records: Vec<Record>,
     #[serde(default)]
     pub conflicts: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub capabilities: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recurrence_conflicts: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recurrence_issues: Vec<Value>,
+}
+impl Snapshot {
+    pub fn supports_recurrence(&self) -> bool {
+        self.capabilities["recurrence_fence_v1"] == true
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Pending {
@@ -112,6 +125,16 @@ pub(super) fn project_parent(conn: &Connection, id: Uuid) -> Result<Option<Uuid>
 }
 
 pub fn export(conn: &Connection) -> Result<BTreeMap<String, Value>> {
+    let records = export_local(conn)?;
+    if records.len() > MAX_RECORDS || serde_json::to_vec(&records).unwrap().len() > LIMIT {
+        return Err(bad(
+            "База превышает лимит синхронизации: 50 000 записей / 64 MiB",
+        ));
+    }
+    Ok(records)
+}
+
+fn export_local(conn: &Connection) -> Result<BTreeMap<String, Value>> {
     let mut records = BTreeMap::new();
     let mut statement = conn
         .prepare("SELECT id,json FROM projects ORDER BY id")
@@ -163,11 +186,6 @@ pub fn export(conn: &Connection) -> Result<BTreeMap<String, Value>> {
             records.insert(format!("{kind}:{id}"), json!({field:value}));
         }
     }
-    if records.len() > MAX_RECORDS || serde_json::to_vec(&records).unwrap().len() > LIMIT {
-        return Err(bad(
-            "База превышает лимит синхронизации: 50 000 записей / 64 MiB",
-        ));
-    }
     Ok(records)
 }
 
@@ -198,17 +216,155 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
         .optional()
         .map_err(sql)?
     {
-        return serde_json::from_str(&raw)
-            .map_err(|_| bad("Повреждён сохранённый запрос синхронизации"));
+        let pending: Pending = serde_json::from_str(&raw)
+            .map_err(|_| bad("Повреждён сохранённый запрос синхронизации"))?;
+        if !remote.supports_recurrence() {
+            let captured = &pending.captured;
+            let base_values = recurrence::from_baselines(&read_baselines(&tx, &sid)?);
+            let remote_values = recurrence::from_remote(&remote.records);
+            let live = export(&tx)?;
+            require_recurrence_upgrade([captured, &base_values, &remote_values, &live])?;
+            if pending.request.get("recurrence_bases").is_some() {
+                return Err(recurrence_upgrade());
+            }
+        }
+        return Ok(pending);
     }
     let captured = export(&tx)?;
-    let mut changes = vec![];
+    let baselines = read_baselines(&tx, &sid)?;
+    let base_values = recurrence::from_baselines(&baselines);
+    let remote_values = recurrence::from_remote(&remote.records);
+    if !remote.supports_recurrence() {
+        require_recurrence_upgrade([&captured, &base_values, &remote_values])?;
+    }
+    let previous = recurrence::stored_conflicts(&tx, &sid)?;
+    let families = family_index([&captured, &base_values, &remote_values], &previous, remote);
+    let family_keys: BTreeSet<_> = families.0.values().flatten().collect();
+    let remote_issues = recurrence_statuses(&remote.recurrence_issues);
+    let mut changes = Vec::new();
+    let mut fences = BTreeMap::new();
+    for (id, keys) in &families.0 {
+        if previous.contains_key(&format!("recurrence:{id}"))
+            || keys.iter().any(|key| previous.contains_key(key))
+            || remote_issues.contains_key(id.as_str())
+        {
+            continue;
+        }
+        if keys
+            .iter()
+            .all(|key| captured.get(key) == base_values.get(key))
+        {
+            continue;
+        }
+        fences.insert(id, recurrence::baseline_fence(keys, &baselines));
+        let master = format!("task:{id}");
+        for key in keys {
+            if key == &master || captured.get(key) != base_values.get(key) {
+                changes.push(change(key, &captured, &baselines));
+            }
+        }
+    }
+    let keys: BTreeSet<_> = captured.keys().chain(baselines.keys()).collect();
+    for key in keys {
+        if family_keys.contains(key) || previous.contains_key(key) {
+            continue;
+        }
+        if captured.get(key) != base_values.get(key)
+            && !(baselines.get(key).is_none() && remote_values.get(key) == captured.get(key))
+        {
+            changes.push(change(key, &captured, &baselines));
+        }
+    }
+    let mut request = json!({"request_id":Uuid::new_v4(),"database_id":database_id,"personal_project_id":personal,"changes":changes});
+    if !fences.is_empty() {
+        request["recurrence_bases"] = json!(fences);
+    }
+    let pending = Pending { request, captured };
+    let raw = serde_json::to_string(&pending).unwrap();
+    if serde_json::to_vec(&pending.request).unwrap().len() > LIMIT {
+        return Err(bad("Запрос превышает 64 MiB"));
+    }
+    tx.execute(
+        "INSERT INTO sync_pending(server,json) VALUES(?1,?2)",
+        params![sid, raw],
+    )
+    .map_err(sql)?;
+    tx.commit().map_err(sql)?;
+    Ok(pending)
+}
+
+fn recurrence_upgrade() -> ApiError {
+    bad("Сервер не поддерживает безопасную синхронизацию повторов. Обновите сервер")
+}
+
+fn require_recurrence_upgrade<'a>(
+    layers: impl IntoIterator<Item = &'a recurrence::Values>,
+) -> Result<()> {
+    if layers.into_iter().any(|values| {
+        values.iter().any(|(key, value)| {
+            key.starts_with("task:")
+                && [RECURRENCE_KEY, RECURRENCE_OCCURRENCE_KEY]
+                    .iter()
+                    .any(|marker| !value["extensions"][*marker].is_null())
+        })
+    }) {
+        return Err(recurrence_upgrade());
+    }
+    Ok(())
+}
+
+fn recurrence_statuses(items: &[Value]) -> BTreeMap<&str, &Value> {
+    items
+        .iter()
+        .filter_map(|item| Some((item["id"].as_str()?, item)))
+        .collect()
+}
+
+fn family_index<'a>(
+    layers: impl IntoIterator<Item = &'a recurrence::Values>,
+    previous: &BTreeMap<String, Value>,
+    snapshot: &Snapshot,
+) -> recurrence::Families {
+    let mut families = recurrence::Families::default();
+    for values in layers {
+        for (key, value) in values {
+            families.include(key, value);
+        }
+    }
+    for key in previous.keys() {
+        if let Some(id) = key.strip_prefix("recurrence:") {
+            families.ensure(id);
+        }
+    }
+    for group in snapshot
+        .recurrence_conflicts
+        .iter()
+        .chain(&snapshot.recurrence_issues)
+    {
+        if let Some(id) = group["id"].as_str() {
+            families.ensure(id);
+        }
+    }
+    families
+}
+
+fn change(key: &str, local: &recurrence::Values, baselines: &recurrence::Revisions) -> Value {
+    let (kind, id) = key.split_once(':').unwrap();
+    let value = local.get(key);
+    let revision = baselines
+        .get(key)
+        .map(|(revision, _)| *revision)
+        .unwrap_or(0);
+    json!({"kind":kind,"id":id,"base_revision":revision,"value":value})
+}
+
+fn read_baselines(conn: &Connection, sid: &str) -> Result<recurrence::Revisions> {
     let mut baselines = BTreeMap::new();
-    let mut stmt = tx
+    let mut stmt = conn
         .prepare("SELECT kind,id,revision,value FROM sync_baselines WHERE server=?1")
         .map_err(sql)?;
     for row in stmt
-        .query_map([&sid], |r| {
+        .query_map([sid], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -221,50 +377,7 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
         let (kind, id, revision, raw) = row.map_err(sql)?;
         baselines.insert(format!("{kind}:{id}"), (revision, parse::<Value>(&raw)?));
     }
-    drop(stmt);
-    let keys: std::collections::BTreeSet<_> =
-        captured.keys().chain(baselines.keys()).cloned().collect();
-    for key in keys {
-        let (kind, id) = key.split_once(':').unwrap();
-        let conflicted: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sync_conflicts WHERE server=?1 AND kind=?2 AND id=?3)",
-                params![sid, kind, id],
-                |r| r.get(0),
-            )
-            .map_err(sql)?;
-        if conflicted {
-            continue;
-        }
-        let local = captured.get(&key).cloned().unwrap_or(Value::Null);
-        let (revision, base) = baselines.get(&key).cloned().unwrap_or((0, Value::Null));
-        if local != base {
-            if revision == 0
-                && remote
-                    .records
-                    .iter()
-                    .any(|r| r.key() == key && r.value == local && !r.deleted)
-            {
-                continue;
-            }
-            changes.push(json!({"kind":kind,"id":id,"base_revision":revision,"value":local}));
-        }
-    }
-    let pending = Pending {
-        request: json!({"request_id":Uuid::new_v4(),"database_id":database_id,"personal_project_id":personal,"changes":changes}),
-        captured,
-    };
-    let raw = serde_json::to_string(&pending).unwrap();
-    if serde_json::to_vec(&pending.request).unwrap().len() > LIMIT {
-        return Err(bad("Запрос превышает 64 MiB"));
-    }
-    tx.execute(
-        "INSERT INTO sync_pending(server,json) VALUES(?1,?2)",
-        params![sid, raw],
-    )
-    .map_err(sql)?;
-    tx.commit().map_err(sql)?;
-    Ok(pending)
+    Ok(baselines)
 }
 
 // Keep the full portable JSON, including the optional outcome introduced by
@@ -566,36 +679,98 @@ pub fn finish(
     if saved.request != pending.request {
         return Err(bad("Незавершённый запрос изменился"));
     }
+    let captured = &saved.captured;
     let current = export(&tx)?;
+    let remote_values = recurrence::from_remote(&snapshot.records);
+    let base_values = recurrence::from_baselines(&read_baselines(&tx, &sid)?);
+    let previous = recurrence::stored_conflicts(&tx, &sid)?;
+    let families = family_index(
+        [&current, captured, &base_values, &remote_values],
+        &previous,
+        snapshot,
+    );
+    let family_keys: BTreeSet<_> = families.0.values().flatten().collect();
+    let remote_records: BTreeMap<_, _> = snapshot.records.iter().map(|r| (r.key(), r)).collect();
+    let refused_records: BTreeSet<_> = snapshot
+        .conflicts
+        .iter()
+        .filter_map(|c| Some(format!("{}:{}", c["kind"].as_str()?, c["id"].as_str()?)))
+        .collect();
+    let remote_issues = recurrence_statuses(&snapshot.recurrence_issues);
+    let refused_families = recurrence_statuses(&snapshot.recurrence_conflicts);
     let mut changed = 0;
     let mut actions = vec![];
     let mut merged = current.clone();
-    let mut records = snapshot.records.clone();
-    records.sort_by_key(|r| {
-        let rank = match r.kind.as_str() {
-            "project" => 0,
-            "task" => 1,
-            "order" => 2,
-            _ => 3,
-        };
-        if r.deleted { 7 - rank } else { rank }
-    });
-    for record in &records {
-        let key = record.key();
-        let local = current.get(&key).cloned().unwrap_or(Value::Null);
-        let captured = pending.captured.get(&key).cloned().unwrap_or(Value::Null);
-        let remote_conflict = snapshot
-            .conflicts
+    let mut group_actions = Vec::new();
+    for (id, keys) in &families.0 {
+        let live = recurrence::projection(keys, &current);
+        let sent = recurrence::projection(keys, captured);
+        let remote = recurrence::projection(keys, &remote_values);
+        let prior = previous.get(&format!("recurrence:{id}"));
+        let issue = remote_issues.get(id.as_str()).copied();
+        let refused = refused_families.get(id.as_str()).copied();
+        let legacy = keys
             .iter()
-            .any(|c| c["kind"] == record.kind && c["id"] == record.id);
-        let previous: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sync_conflicts WHERE server=?1 AND kind=?2 AND id=?3)",
-                params![sid, record.kind, record.id],
-                |r| r.get(0),
-            )
-            .map_err(sql)?;
-        if (remote_conflict || previous || local != captured) && local != record.value {
+            .any(|key| refused_records.contains(key) || previous.contains_key(key));
+        let competing_edit = live != sent && sent != remote;
+        if issue.is_some()
+            || live != remote && (refused.is_some() || prior.is_some() || legacy || competing_edit)
+        {
+            let mut conflict = recurrence::conflict(
+                id,
+                &live,
+                recurrence::remote_family(keys, &remote_records),
+                &sent,
+                &recurrence::projection(keys, &base_values),
+            );
+            conflict["reason"] = issue
+                .or(refused)
+                .map(|row| row["reason"].clone())
+                .unwrap_or_else(|| json!("concurrent_family"));
+            conflict["blocked"] = json!(issue.is_some());
+            recurrence::save(&tx, &sid, conflict, prior)?;
+            if legacy {
+                for key in keys {
+                    tx.execute(
+                        "DELETE FROM sync_conflicts WHERE server=?1 AND kind='task' AND id=?2",
+                        params![sid, key.strip_prefix("task:").unwrap()],
+                    )
+                    .map_err(sql)?;
+                }
+            }
+        } else {
+            if prior.is_some() || legacy {
+                recurrence::clear(&tx, &sid, id, keys)?;
+            }
+            if live == sent && live != remote {
+                for key in keys {
+                    merged.remove(key);
+                }
+                merged.extend(remote);
+                group_actions.push((
+                    recurrence::conflict(
+                        id,
+                        &live,
+                        recurrence::remote_family(keys, &remote_records),
+                        &sent,
+                        &recurrence::projection(keys, &base_values),
+                    ),
+                    recurrence::actions(keys, &current, &merged),
+                ));
+            }
+        }
+    }
+    for record in &snapshot.records {
+        let key = record.key();
+        base(&tx, &sid, record)?;
+        if family_keys.contains(&key) {
+            continue;
+        }
+        let local = current.get(&key).cloned().unwrap_or(Value::Null);
+        let sent = captured.get(&key).cloned().unwrap_or(Value::Null);
+        if (refused_records.contains(&key) || previous.contains_key(&key) || local != sent)
+            && local != record.value
+        {
             archive(&tx, &sid, record, local)?;
         } else {
             if local != record.value {
@@ -612,12 +787,37 @@ pub fn finish(
             )
             .map_err(sql)?;
         }
-        base(&tx, &sid, record)?;
     }
-    if validate_graph(&merged, identity(&tx, "personal_project_id")?).is_err() {
-        // A conflict may keep a local parent while a remote child/delete depends
-        // on the other version. Acknowledge and archive the whole dependent
-        // group instead of rolling back the very conflicts needed to resolve it.
+    let personal = identity(&tx, "personal_project_id")?;
+    let mut valid = validate_graph(&merged, personal).is_ok();
+    if valid {
+        tx.execute_batch("SAVEPOINT sync_apply").map_err(sql)?;
+        let mut writes: Vec<_> = actions
+            .iter()
+            .chain(group_actions.iter().flat_map(|(_, members)| members))
+            .collect();
+        writes.sort_by_key(|record| {
+            let rank = match record.kind.as_str() {
+                "project" => 0,
+                "task" => 1,
+                "order" => 2,
+                _ => 3,
+            };
+            if record.deleted { 7 - rank } else { rank }
+        });
+        for record in &writes {
+            apply_record(&tx, record)?;
+        }
+        valid = validate_graph(&export(&tx)?, personal).is_ok();
+        if valid {
+            tx.execute_batch("RELEASE sync_apply").map_err(sql)?;
+            changed = writes.len();
+        } else {
+            tx.execute_batch("ROLLBACK TO sync_apply; RELEASE sync_apply")
+                .map_err(sql)?;
+        }
+    }
+    if !valid {
         for record in &actions {
             archive(
                 &tx,
@@ -626,25 +826,9 @@ pub fn finish(
                 current.get(&record.key()).cloned().unwrap_or(Value::Null),
             )?;
         }
-    } else {
-        tx.execute_batch("SAVEPOINT sync_apply").map_err(sql)?;
-        for record in &actions {
-            apply_record(&tx, record)?;
-        }
-        if validate_graph(&export(&tx)?, identity(&tx, "personal_project_id")?).is_err() {
-            tx.execute_batch("ROLLBACK TO sync_apply; RELEASE sync_apply")
-                .map_err(sql)?;
-            for record in &actions {
-                archive(
-                    &tx,
-                    &sid,
-                    record,
-                    current.get(&record.key()).cloned().unwrap_or(Value::Null),
-                )?;
-            }
-        } else {
-            tx.execute_batch("RELEASE sync_apply").map_err(sql)?;
-            changed = actions.len();
+        for (mut conflict, _) in group_actions {
+            conflict["reason"] = json!("dependent_records");
+            recurrence::save(&tx, &sid, conflict, None)?;
         }
     }
     tx.execute("DELETE FROM sync_pending WHERE server=?1", [&sid])
@@ -667,22 +851,95 @@ pub fn conflicts(root: &Path, expected: &str, server: Uuid) -> Result<Vec<Value>
     let mut stmt = conn
         .prepare("SELECT json FROM sync_conflicts WHERE server=?1 ORDER BY kind,id")
         .map_err(sql)?;
-    let current = export(&conn)?;
-    stmt.query_map([server.to_string()], |r| r.get::<_, String>(0))
+    let rows = stmt
+        .query_map([server.to_string()], |r| r.get::<_, String>(0))
         .map_err(sql)?
-        .map(|r| {
-            let mut value: Value =
-                serde_json::from_str(&r.map_err(sql)?).map_err(|_| bad("Повреждён конфликт"))?;
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(sql)?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let current = export_local(&conn)?;
+    rows.into_iter()
+        .map(|raw| {
+            let mut value: Value = parse(&raw)?;
             let key = format!(
                 "{}:{}",
                 value["kind"].as_str().unwrap_or(""),
                 value["id"].as_str().unwrap_or("")
             );
-            value["local"] = current.get(&key).cloned().unwrap_or(Value::Null);
+            value["local"] = if value["kind"] == recurrence::KIND {
+                let id = value["id"]
+                    .as_str()
+                    .ok_or_else(|| bad("Повреждён конфликт повтора"))?;
+                let keys = saved_family_keys(id, &current, &value)?;
+                json!(recurrence::projection(&keys, &current))
+            } else {
+                current.get(&key).cloned().unwrap_or(Value::Null)
+            };
             Ok(value)
         })
         .collect()
 }
+
+pub fn conflict_archive(root: &Path, expected: &str) -> Result<Vec<Value>> {
+    let _guard = database::installation_lock(root)?;
+    context(root, expected)?;
+    let (conn, _) = database::selected(root)?;
+    schema(&conn)?;
+    recurrence::archived(&conn)
+}
+
+pub fn conflict_hash(conflict: &Value) -> String {
+    let data = if conflict["kind"] == recurrence::KIND {
+        json!({"local":conflict["local"],"remote":conflict["remote"],"blocked":conflict["blocked"]})
+    } else {
+        conflict["local"].clone()
+    };
+    hash(serde_json::to_string(&data).unwrap().as_bytes())
+}
+
+fn saved_family_keys(
+    id: &str,
+    live: &recurrence::Values,
+    saved: &Value,
+) -> Result<BTreeSet<String>> {
+    let mut families = recurrence::Families::default();
+    for (key, value) in live {
+        families.include(key, value);
+    }
+    let keys = families.ensure(id);
+    for value in [
+        &saved["local"],
+        &saved["captured"],
+        &saved["base"],
+        &saved["remote"]["value"],
+    ] {
+        if let Some(fields) = value.as_object() {
+            keys.extend(fields.keys().cloned());
+        }
+    }
+    let rows: Vec<Record> = decode(saved["remote"]["records"].clone())?;
+    keys.extend(rows.iter().map(Record::key));
+    Ok(std::mem::take(keys))
+}
+
+fn check_pending_resolution(conn: &Connection, sid: &str) -> Result<()> {
+    let pending: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_pending WHERE server=?1)",
+            [sid],
+            |r| r.get(0),
+        )
+        .map_err(sql)?;
+    if pending {
+        return Err(bad(
+            "Завершите ожидающую синхронизацию перед выбором версии повтора",
+        ));
+    }
+    Ok(())
+}
+
 /// Refresh a conflict before a user chooses; stale selections never overwrite newer server data.
 pub fn refresh_conflict(
     root: &Path,
@@ -710,7 +967,41 @@ pub fn refresh_conflict(
             |r| r.get(0),
         )
         .map_err(sql)?;
-    let saved: Value = decode(serde_json::from_str(&raw).map_err(|_| bad("Повреждён конфликт"))?)?;
+    let mut saved: Value = parse(&raw)?;
+    if kind == recurrence::KIND {
+        if !snapshot.supports_recurrence() {
+            return Err(recurrence_upgrade());
+        }
+        check_pending_resolution(&tx, &sid)?;
+        let current = export(&tx)?;
+        let mut keys = saved_family_keys(id, &current, &saved)?;
+        let records = snapshot.records.iter().map(|r| (r.key(), r)).collect();
+        let remote_values = recurrence::from_remote(&snapshot.records);
+        let mut families = family_index([&remote_values], &BTreeMap::new(), snapshot);
+        keys.append(families.ensure(id));
+        let fresh = recurrence::remote_family(&keys, &records);
+        let issue = snapshot
+            .recurrence_issues
+            .iter()
+            .find(|row| row["id"] == id);
+        if saved["remote"] == fresh
+            && saved["blocked"].as_bool().unwrap_or(false) == issue.is_some()
+        {
+            return Ok(false);
+        }
+        if let Some(issue) = issue {
+            saved["reason"] = issue["reason"].clone();
+        }
+        saved["blocked"] = json!(issue.is_some());
+        saved["remote"] = fresh;
+        saved["local"] = json!(recurrence::projection(&keys, &current));
+        recurrence::save(&tx, &sid, saved.clone(), None)?;
+        for record in decode::<Vec<Record>>(saved["remote"]["records"].clone())? {
+            base(&tx, &sid, &record)?;
+        }
+        tx.commit().map_err(sql)?;
+        return Ok(true);
+    }
     let fresh = snapshot
         .records
         .iter()
@@ -751,7 +1042,42 @@ pub fn resolve(
             |r| r.get(0),
         )
         .map_err(sql)?;
-    let value: Value = serde_json::from_str(&raw).map_err(|_| bad("Повреждён конфликт"))?;
+    let mut value: Value = parse(&raw)?;
+    if kind == recurrence::KIND {
+        let sid = server.to_string();
+        check_pending_resolution(&tx, &sid)?;
+        if value["blocked"] == true {
+            return Err(bad(
+                "Серверная история повтора требует проверки перед разрешением конфликта",
+            ));
+        }
+        let current = export(&tx)?;
+        let keys = saved_family_keys(id, &current, &value)?;
+        let local = recurrence::projection(&keys, &current);
+        value["local"] = json!(local);
+        if conflict_hash(&value) != expected_local {
+            return Err(bad("Версии повтора изменились. Обновите конфликт"));
+        }
+        let remote = decode::<recurrence::Values>(value["remote"]["value"].clone())?;
+        let records = decode::<Vec<Record>>(value["remote"]["records"].clone())?;
+        let chosen = match choice {
+            "server" => remote,
+            "local" => recurrence::prefer_local(id, &local, &remote, &records)?,
+            _ => return Err(bad("Выберите локальную или серверную версию")),
+        };
+        value["resolution"] = json!(choice);
+        value["detected_at"] = json!(now());
+        recurrence::retain(&tx, &value)?;
+        for record in recurrence::actions(&keys, &local, &chosen) {
+            apply_record(&tx, &record)?;
+        }
+        validate_graph(&export(&tx)?, identity(&tx, "personal_project_id")?)?;
+        for record in records {
+            base(&tx, &sid, &record)?;
+        }
+        recurrence::clear(&tx, &sid, id, &keys)?;
+        return tx.commit().map_err(sql);
+    }
     let remote: Record = decode(value["remote"].clone())?;
     let local = export(&tx)?
         .get(&format!("{kind}:{id}"))
@@ -839,7 +1165,8 @@ mod tests {
                 personal_project_id: None,
                 revision: 0,
                 records: vec![],
-                conflicts: vec![],
+                capabilities: json!({"recurrence_fence_v1":true}),
+                ..Snapshot::default()
             }
         }
         fn snapshot(&self) -> Snapshot {
@@ -864,7 +1191,8 @@ mod tests {
                         }
                     })
                     .collect(),
-                conflicts: vec![],
+                capabilities: json!({"recurrence_fence_v1":true}),
+                ..Snapshot::default()
             }
         }
         fn baseline(&self) -> Snapshot {
@@ -879,6 +1207,20 @@ mod tests {
                     .request(
                         "tasks.create",
                         json!({"project_id":project,"title":title,"request_id":Uuid::new_v4()}),
+                    )
+                    .unwrap(),
+            )
+            .unwrap()
+        }
+        fn series(&self, extensions: Value) -> TaskView {
+            decode(
+                self.store
+                    .request(
+                        "tasks.create",
+                        json!({
+                            "project_id":self.personal,"title":"Повтор","request_id":Uuid::new_v4(),
+                            "extensions":extensions
+                        }),
                     )
                     .unwrap(),
             )
@@ -904,10 +1246,14 @@ mod tests {
     fn recurring_series_and_occurrence_survive_sync_restore() {
         let f = Fixture::new();
         let initial = f.baseline();
-        let series: TaskView = decode(f.store.request("tasks.create", json!({
-            "project_id":f.personal,"title":"Повтор","request_id":Uuid::new_v4(),
-            "extensions":{"pts.recurrence":{"kind":"weekdays","weekdays":[1,5],"start_on":"2024-01-01","timezone":"UTC"}}
-        })).unwrap()).unwrap();
+        let mut extensions = json!({
+            "pts.recurrence":{"kind":"weekdays","weekdays":[1,5],"start_on":"2024-01-01","timezone":"UTC"},
+            "app.opaque":""
+        });
+        let opaque = "x".repeat(16_384 - serde_json::to_vec(&extensions).unwrap().len());
+        extensions["app.opaque"] = json!(opaque);
+        assert_eq!(serde_json::to_vec(&extensions).unwrap().len(), 16_384);
+        let series = f.series(extensions);
         let updated = f.update(&series, json!({"status":"done","outcome":"Сделано"}));
         let pending = prepare(f.dir.path(), &f.context, &initial).unwrap();
         let changes = pending.request["changes"].as_array().unwrap();
@@ -936,6 +1282,199 @@ mod tests {
             json!(series.task.id)
         );
         assert_eq!(history["outcome"], "Сделано");
+        assert_eq!(history["extensions"]["app.opaque"], opaque);
+        assert!(serde_json::to_vec(&history["extensions"]).unwrap().len() > 16_384);
+    }
+
+    fn daily_series(f: &Fixture) -> TaskView {
+        f.series(json!({"pts.recurrence":{"kind":"interval","every_days":1,"start_on":"2024-01-01","timezone":"UTC"}}))
+    }
+
+    #[test]
+    fn recurrence_receipt_keeps_local_master_edit_made_during_post() {
+        let f = Fixture::new();
+        let series = daily_series(&f);
+        let initial = f.baseline();
+        let advanced = f.update(
+            &series,
+            json!({"status":"done","outcome":"Offline outcome"}),
+        );
+        let pending = prepare(f.dir.path(), &f.context, &initial).unwrap();
+        let receipt = f.snapshot();
+        f.update(&advanced, json!({"title":"Edited during POST"}));
+        assert_eq!(
+            prepare(f.dir.path(), &f.context, &initial).unwrap().request,
+            pending.request
+        );
+        let result = finish(f.dir.path(), &f.context, &pending, &receipt).unwrap();
+        assert_eq!(result["conflicts"], 0);
+        let next = prepare(f.dir.path(), &f.context, &receipt).unwrap();
+        let id = format!("{}/{}", f.personal, series.task.id);
+        let expected_fence = receipt
+            .records
+            .iter()
+            .filter(|r| r.kind == "task")
+            .map(|r| r.revision)
+            .max()
+            .unwrap();
+        assert_eq!(next.request["recurrence_bases"][&id], expected_fence);
+        let changes = next.request["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0]["value"]["title"], "Edited during POST");
+    }
+
+    #[test]
+    fn rejected_recurrence_insert_stays_held_until_fresh_group_choice() {
+        let f = Fixture::new();
+        let series = daily_series(&f);
+        let mut remote = f.baseline();
+        f.update(
+            &series,
+            json!({"status":"done","outcome":"Unpublished outcome"}),
+        );
+        let pending = prepare(f.dir.path(), &f.context, &remote).unwrap();
+        let id = format!("{}/{}", f.personal, series.task.id);
+        let master = remote.records.iter_mut().find(|r| r.id == id).unwrap();
+        remote.revision += 1;
+        master.revision = remote.revision;
+        master.value["title"] = json!("Renamed remotely");
+        remote
+            .recurrence_conflicts
+            .push(json!({"id":id,"reason":"stale_family"}));
+        finish(f.dir.path(), &f.context, &pending, &remote).unwrap();
+        remote.recurrence_conflicts.clear();
+        let first = conflicts(f.dir.path(), &f.context, f.server)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(first["local"].as_object().unwrap().len(), 2);
+        assert_eq!(first["remote"]["value"].as_object().unwrap().len(), 1);
+        let paused = prepare(f.dir.path(), &f.context, &remote).unwrap();
+        assert_eq!(paused.request["changes"], json!([]));
+        finish(f.dir.path(), &f.context, &paused, &remote).unwrap();
+        remote.revision += 1;
+        let master = remote.records.iter_mut().find(|r| r.id == id).unwrap();
+        master.revision = remote.revision;
+        master.value["title"] = json!("Renamed again");
+        assert!(
+            refresh_conflict(f.dir.path(), &f.context, &remote, recurrence::KIND, &id).unwrap()
+        );
+        assert!(
+            resolve(
+                f.dir.path(),
+                &f.context,
+                f.server,
+                recurrence::KIND,
+                &id,
+                &conflict_hash(&first),
+                "server"
+            )
+            .is_err()
+        );
+        let fresh = conflicts(f.dir.path(), &f.context, f.server)
+            .unwrap()
+            .pop()
+            .unwrap();
+        resolve(
+            f.dir.path(),
+            &f.context,
+            f.server,
+            recurrence::KIND,
+            &id,
+            &conflict_hash(&fresh),
+            "server",
+        )
+        .unwrap();
+        assert!(
+            conflicts(f.dir.path(), &f.context, f.server)
+                .unwrap()
+                .is_empty()
+        );
+        let archived = conflict_archive(f.dir.path(), &f.context).unwrap();
+        assert!(archived.iter().any(|entry| {
+            entry["resolution"] == "server"
+                && entry["local"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .any(|value| value["outcome"] == "Unpublished outcome")
+        }));
+        assert_eq!(
+            prepare(f.dir.path(), &f.context, &remote).unwrap().request["changes"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn legacy_pending_replays_exact_bytes_and_requires_server_capability() {
+        let f = Fixture::new();
+        let series = daily_series(&f);
+        let remote = f.baseline();
+        f.update(&series, json!({"status":"done","outcome":"Legacy outcome"}));
+        let mut pending = prepare(f.dir.path(), &f.context, &remote).unwrap();
+        pending
+            .request
+            .as_object_mut()
+            .unwrap()
+            .remove("recurrence_bases");
+        let (conn, _) = database::selected(f.dir.path()).unwrap();
+        conn.execute(
+            "UPDATE sync_pending SET json=?1",
+            [encode(&pending).unwrap()],
+        )
+        .unwrap();
+        drop(conn);
+        let mut legacy_peer = remote.clone();
+        legacy_peer.capabilities = Value::Null;
+        assert!(prepare(f.dir.path(), &f.context, &legacy_peer).is_err());
+        assert_eq!(
+            prepare(f.dir.path(), &f.context, &remote).unwrap().request,
+            pending.request
+        );
+        let mut old_receipt = f.snapshot();
+        old_receipt.capabilities = Value::Null;
+        assert_eq!(
+            finish(f.dir.path(), &f.context, &pending, &old_receipt).unwrap()["conflicts"],
+            0
+        );
+        assert_eq!(
+            prepare(f.dir.path(), &f.context, &f.snapshot())
+                .unwrap()
+                .request["changes"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn recurrence_conflicts_and_archive_remain_readable_above_transport_limit() {
+        let f = Fixture::new();
+        let series = daily_series(&f);
+        let id = format!("{}/{}", f.personal, series.task.id);
+        {
+            let (conn, _) = database::selected(f.dir.path()).unwrap();
+            schema(&conn).unwrap();
+            conn.execute(
+                "WITH RECURSIVE scopes(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM scopes WHERE x < ?1)
+                 INSERT INTO instruction_templates SELECT printf('%08x-0000-4000-8000-000000000000',x), '' FROM scopes",
+                [MAX_RECORDS as i64],
+            ).unwrap();
+            assert!(export(&conn).is_err());
+            recurrence::save(
+                &conn,
+                &f.server.to_string(),
+                json!({
+                    "kind":recurrence::KIND,"id":id,"local":{},"remote":{"records":[],"value":{}}
+                }),
+                None,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            conflicts(f.dir.path(), &f.context, f.server).unwrap().len(),
+            1
+        );
+        assert_eq!(conflict_archive(f.dir.path(), &f.context).unwrap().len(), 1);
+        assert!(prepare(f.dir.path(), &f.context, &f.empty()).is_err());
     }
 
     #[test]
