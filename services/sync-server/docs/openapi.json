@@ -1445,7 +1445,7 @@
             }
           },
           "409": {
-            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "description": "Revision conflict, PATH_CONFLICT before mutation, or changed idempotency request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1524,7 +1524,7 @@
           "Diary"
         ],
         "summary": "Create, edit, rename or delete diary asset",
-        "description": "Desktop only. Raw stream limited to 128 MiB. base_revision=0 creates a UUID. Revision CAS and durable request_id receipt prevent duplicate retries. 409 current is the current DiaryAsset. Paths are safe relative Unicode names; traversal and symlinks are rejected. deleted=true requires an empty body. Every committed version retains immutable bytes for crash recovery.",
+        "description": "Desktop only. Raw stream limited to 128 MiB. base_revision=0 creates a UUID. Revision CAS and durable request_id receipt prevent duplicate retries. For 409 PATH_CONFLICT, current is present only when the conflicting DiaryAsset is known. Paths are safe relative Unicode names; traversal and symlinks are rejected. deleted=true requires an empty body. Existing bytes are preserved on path conflicts; renames check the base revision and old blobs are retained.",
         "security": [
           {
             "deviceKey": []
@@ -2609,6 +2609,23 @@
         ]
       },
       "SyncConflict": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/SyncConflictFull" },
+          { "$ref": "#/components/schemas/SyncConflictDependent" }
+        ]
+      },
+      "SyncConflictDependent": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["project", "task", "order", "template"] },
+          "id": { "type": "string", "maxLength": 80 },
+          "base_revision": { "type": "integer", "format": "int64", "minimum": 0, "maximum": 9223372036854775807 },
+          "reason": { "type": "string", "enum": ["dependent_records"] }
+        },
+        "required": ["kind", "id", "base_revision", "reason"],
+        "additionalProperties": false
+      },
+      "SyncConflictFull": {
         "type": "object",
         "properties": {
           "kind": {
@@ -2654,6 +2671,7 @@
         ]
       },
       "SyncResult": {
+        "description": "A dependent_records graph conflict rolls back the whole proposal and returns a durable HTTP 200 receipt with compact conflict hints. Invalid first binding returns an error without binding the database.",
         "allOf": [
           {
             "$ref": "#/components/schemas/Snapshot"
@@ -3048,6 +3066,11 @@
       "DiaryAssetList": {
         "type": "object",
         "properties": {
+          "projection_conflicts": {
+            "type": "array",
+            "description": "Sorted UUIDs of records whose path projection is deferred without choosing a winner.",
+            "items": { "type": "string", "format": "uuid" }
+          },
           "files": {
             "type": "array",
             "items": {

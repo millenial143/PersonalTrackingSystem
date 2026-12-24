@@ -9,7 +9,7 @@ use axum::{
     routing::{get, post, put},
 };
 use futures_util::StreamExt;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -367,12 +367,10 @@ async fn diary_list(State(s): State<Shared>) -> Result<Json<Value>> {
 }
 async fn diary_get(State(s): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>> {
     uuid(&id)?;
-    let value = store::diary_file(&*s.lock()?, &id)?.ok_or_else(not_found)?;
+    let db = s.lock()?;
+    let value = store::diary_file(&db, &id)?.ok_or_else(not_found)?;
     if let Some(text) = value["text"].as_str() {
-        let path = s.root.join("diary").join(format!("{id}.md"));
-        if store::safe_read(&path, TEXT_LIMIT).ok().as_deref() != Some(text.as_bytes()) {
-            store::atomic_file(&path, text.as_bytes())?
-        }
+        crate::diary::mirror_legacy_alias(&s, &db, &id, text)?;
     }
     Ok(Json(value))
 }
@@ -418,6 +416,7 @@ async fn diary_put(
         drop(tx);
         drop(db);
         crate::diary::reconcile(&s)?;
+        mirror_current_diary_alias(&s, &id)?;
         return Ok(Json(v));
     }
     let old = store::diary_file(&tx, &id)?.ok_or_else(not_found)?;
@@ -425,6 +424,9 @@ async fn diary_put(
         let mut e = Error::conflict("FILE_CONFLICT", "File changed on server");
         e.current = Some(old);
         return Err(e);
+    }
+    if !input.deleted {
+        crate::diary::check_asset_path(&s, &tx, &id, &input.name, false)?;
     }
     let collision: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM diary_files WHERE name=?1 AND id<>?2 AND deleted=0)",
@@ -448,10 +450,6 @@ async fn diary_put(
         .checked_add(1)
         .filter(|n| *n <= i64::MAX as u64)
         .ok_or_else(|| Error::bad("Invalid revision"))?;
-    store::atomic_file(
-        &s.root.join("diary").join(format!("{id}.md")),
-        text.as_bytes(),
-    )?;
     tx.execute(
         "UPDATE diary_files SET name=?1,revision=?2,text=?3,deleted=?4,updated_at=?5 WHERE id=?6",
         params![input.name, rev as i64, text, input.deleted, now(), id],
@@ -466,7 +464,18 @@ async fn diary_put(
     tx.commit()?;
     drop(db);
     crate::diary::reconcile(&s)?;
+    mirror_current_diary_alias(&s, &id)?;
     Ok(Json(response))
+}
+
+fn mirror_current_diary_alias(s: &Shared, id: &str) -> Result<()> {
+    let db = s.lock()?;
+    if let Some(text) =
+        store::diary_file(&db, id)?.and_then(|v| v["text"].as_str().map(str::to_owned))
+    {
+        crate::diary::mirror_legacy_alias(s, &db, id, &text)?;
+    }
+    Ok(())
 }
 
 async fn processing_config(State(s): State<Shared>) -> Result<Json<Value>> {
@@ -500,16 +509,14 @@ async fn diary_types(State(s): State<Shared>) -> Result<Json<Value>> {
     ))
 }
 async fn assets_list(State(s): State<Shared>) -> Result<Json<Value>> {
-    let value = {
+    {
         let mut db = s.lock()?;
         let tx = db.transaction()?;
         crate::diary::ensure_legacy(&s, &tx)?;
-        let value = crate::diary::list(&tx)?;
         tx.commit()?;
-        value
-    };
+    }
     crate::diary::reconcile(&s)?;
-    Ok(Json(value))
+    Ok(Json(crate::diary::list(&s, &*s.lock()?)?))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -575,7 +582,9 @@ async fn asset_put(
     body: Body,
 ) -> Result<Json<Value>> {
     uuid(&id)?;
-    crate::diary::safe_path(&s.root.join("diary"), &q.path)?;
+    if !q.deleted {
+        crate::diary::safe_path(&s.root.join("diary"), &q.path)?;
+    }
     let temp = s
         .root
         .join("uploads")
@@ -588,10 +597,9 @@ async fn asset_put(
         let response={let mut db=s.lock()?;let tx=db.transaction()?;
         if let Some(old)=store::receipt(&tx,&d.id,"diary_assets",&q.request_id,&payload)?{drop(tx);drop(db);crate::diary::reconcile(&s)?;return Ok(Json(old))}
         let old=crate::diary::asset(&tx,&id)?;if old.as_ref().map(|m|m["revision"].as_u64().unwrap()).unwrap_or(0)!=q.base_revision {let mut e=Error::conflict("ASSET_CONFLICT","Asset changed");e.current=old;return Err(e)}
-        let occupied:Option<String>=tx.query_row("SELECT id FROM diary_assets WHERE path=?1 AND id!=?2",params![q.path,id],|r|r.get(0)).optional()?;if let Some(occupied)=occupied{let mut e=Error::conflict("PATH_CONFLICT","Path belongs to another asset");e.current=crate::diary::asset(&tx,&occupied)?;return Err(e)}
         let blob=s.root.join("asset_blobs").join(&sha);if !blob.exists(){fs::rename(&temp,&blob)?;fs::File::open(blob.parent().unwrap())?.sync_all()?;}else if hash(&store::safe_read(&blob,AUDIO_LIMIT)?)!=sha{return Err(Error::bad("Asset integrity failure"))}
         let kind=old.as_ref().and_then(|v|v["kind"].as_str()).unwrap_or_else(||if q.path.ends_with(".md"){"note"}else if q.path.ends_with(".mp3"){"audio"}else{"text"});let recording=old.as_ref().and_then(|v|v["recording_id"].as_str());
-        let meta=crate::diary::put_asset(&tx,&id,&q.path,&sha,size,kind,recording,q.deleted)?;crate::diary::asset_to_legacy(&s,&tx,&meta)?;let response=json!({"file":meta});store::save_receipt(&tx,&d.id,"diary_assets",&q.request_id,&payload,&response)?;tx.commit()?;
+        let meta=crate::diary::put_asset(&s,&tx,&id,&q.path,&sha,size,kind,recording,q.deleted)?;crate::diary::asset_to_legacy(&s,&tx,&meta)?;let response=json!({"file":meta});store::save_receipt(&tx,&d.id,"diary_assets",&q.request_id,&payload,&response)?;tx.commit()?;
         response};
         crate::diary::reconcile(&s)?;Ok(Json(response))
     }.await;

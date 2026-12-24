@@ -12,6 +12,8 @@ use std::{
 use uuid::Uuid;
 mod recurrence;
 
+const DEPENDENT_RECORDS: &str = "dependent_records";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
@@ -345,8 +347,7 @@ fn validate_change(c: &Change) -> Result<()> {
     }
     Ok(())
 }
-fn validate_graph(conn: &Connection, personal: &str) -> Result<()> {
-    let all = records(conn)?;
+fn validate_graph(all: &[Record], personal: &str) -> Result<()> {
     let active: HashMap<_, _> = all
         .iter()
         .filter(|v| !v.deleted)
@@ -391,8 +392,14 @@ fn validate_graph(conn: &Connection, personal: &str) -> Result<()> {
             if !active.contains_key(&("project", r.id.as_str())) {
                 return Err(Error::bad("Order project missing"));
             }
-            for id in r.value["ids"].as_array().unwrap() {
-                let key = format!("{}/{}", r.id, id.as_str().unwrap());
+            let ids = r.value["ids"]
+                .as_array()
+                .ok_or_else(|| Error::bad("Invalid task order"))?;
+            for id in ids {
+                let id = id
+                    .as_str()
+                    .ok_or_else(|| Error::bad("Invalid task order"))?;
+                let key = format!("{}/{id}", r.id);
                 if !active.contains_key(&("task", key.as_str())) {
                     return Err(Error::bad("Order task missing"));
                 }
@@ -407,6 +414,19 @@ fn validate_graph(conn: &Connection, personal: &str) -> Result<()> {
     }
     Ok(())
 }
+fn refused_change(change: &Change, current: Option<&Record>) -> Value {
+    json!({
+        "kind":change.kind,"id":change.id,"base_revision":change.base_revision,
+        "incoming":change.value,"current":current
+    })
+}
+fn dependency_conflict(change: &Change) -> Value {
+    json!({
+        "kind":change.kind,"id":change.id,"base_revision":change.base_revision,
+        "reason":DEPENDENT_RECORDS
+    })
+}
+
 pub fn sync(
     conn: &mut Connection,
     device: &str,
@@ -421,7 +441,7 @@ pub fn sync(
         ));
     }
     let payload = serde_json::to_value(&input)?;
-    let tx = conn.transaction()?;
+    let mut tx = conn.transaction()?;
     if let Some(v) = receipt(&tx, device, "sync", &input.request_id, &payload)? {
         return Ok(v);
     }
@@ -453,8 +473,18 @@ pub fn sync(
         }
     }
     let stored = records(&tx)?;
-    let (rejected, recurrence_conflicts, mut conflicts) =
-        recurrence::Families::new(&stored).rejected(&input.changes, &input.recurrence_bases);
+    if needs_binding {
+        if !stored.is_empty() || meta(&tx, "personal_project_id")?.is_some() {
+            return Err(Error::bad(
+                "Unbound database contains records or a personal project",
+            ));
+        }
+    } else {
+        validate_graph(&stored, &personal_id)?;
+    }
+    let families = recurrence::Families::new(&stored);
+    let (mut rejected, mut recurrence_conflicts, mut family_hints) =
+        families.rejected(&input.changes, &input.recurrence_bases, false);
     if !recurrence_conflicts.is_empty() && !accepts_recurrence && input.recurrence_bases.is_empty()
     {
         return Err(Error::conflict(
@@ -468,26 +498,66 @@ pub fn sync(
             params![database_id, personal_id],
         )?;
     }
-    let mut applied = Vec::new();
+    let by_key: HashMap<_, _> = stored
+        .iter()
+        .map(|r| ((r.kind.as_str(), r.id.as_str()), r))
+        .collect();
+    let mut applied = BTreeMap::new();
+    let mut conflicts = Vec::new();
+    let mut effective = Vec::new();
     for (index, c) in input.changes.iter().enumerate() {
         if rejected.contains(&index) {
             continue;
         }
-        let old = record(&tx, &c.kind, &c.id)?;
-        let rev = old.as_ref().map(|r| r.revision).unwrap_or(0);
-        if old.as_ref().is_some_and(|r| r.value == c.value) {
-            applied.push(json!({"kind":c.kind,"id":c.id,"revision":rev}));
+        let old = by_key.get(&(c.kind.as_str(), c.id.as_str())).copied();
+        let rev = old.map_or(0, |r| r.revision);
+        if old.is_some_and(|r| r.value == c.value) {
+            applied.insert(index, rev);
         } else if rev != c.base_revision {
-            conflicts.push(json!({"kind":c.kind,"id":c.id,"base_revision":c.base_revision,"incoming":c.value,"current":old}));
+            conflicts.push(refused_change(c, old));
         } else {
-            let rev = put(&tx, &c.kind, &c.id, &c.value)?;
-            applied.push(json!({"kind":c.kind,"id":c.id,"revision":rev}));
+            effective.push(index);
         }
     }
-    validate_graph(&tx, &personal_id)?;
+    if needs_binding || !effective.is_empty() {
+        let mut proposal = tx.savepoint()?;
+        let mut writes = BTreeMap::new();
+        for &index in &effective {
+            let c = &input.changes[index];
+            writes.insert(index, put(&proposal, &c.kind, &c.id, &c.value)?);
+        }
+        match validate_graph(&records(&proposal)?, &personal_id) {
+            Ok(()) => {
+                proposal.commit()?;
+                applied.extend(writes);
+            }
+            Err(error) if needs_binding => return Err(error),
+            Err(_) => {
+                proposal.rollback()?;
+                proposal.commit()?;
+                (rejected, recurrence_conflicts, family_hints) =
+                    families.rejected(&input.changes, &input.recurrence_bases, true);
+                applied.retain(|index, _| !rejected.contains(index));
+                for index in effective {
+                    if !rejected.contains(&index) {
+                        conflicts.push(dependency_conflict(&input.changes[index]));
+                    }
+                }
+            }
+        }
+    }
+    family_hints.append(&mut conflicts);
     let mut response = snapshot(&tx)?;
-    response["applied"] = json!(applied);
-    response["conflicts"] = json!(conflicts);
+    response["applied"] = json!(
+        applied
+            .into_iter()
+            .map(|(index, revision)| {
+                let c = &input.changes[index];
+                json!({"kind":c.kind,"id":c.id,"revision":revision})
+            })
+            .collect::<Vec<_>>()
+    );
+    response["conflicts"] = json!(family_hints);
     if !recurrence_conflicts.is_empty() {
         response["recurrence_conflicts"] = json!(recurrence_conflicts);
     }
@@ -633,14 +703,10 @@ pub fn diary_list(conn: &Connection) -> Result<Value> {
 }
 pub fn reconcile_diary(state: &State) -> Result<()> {
     let conn = state.lock()?;
-    let mut stmt = conn.prepare("SELECT id,text FROM diary_files")?;
+    let mut stmt = conn.prepare("SELECT id,text FROM diary_files WHERE deleted=0")?;
     for item in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (id, text) = item?;
-        uuid(&id)?;
-        let path = state.root.join("diary").join(format!("{id}.md"));
-        if safe_read(&path, TEXT_LIMIT).ok().as_deref() != Some(text.as_bytes()) {
-            atomic_file(&path, text.as_bytes())?
-        }
+        crate::diary::mirror_legacy_alias(state, &conn, &id, &text)?;
     }
     Ok(())
 }

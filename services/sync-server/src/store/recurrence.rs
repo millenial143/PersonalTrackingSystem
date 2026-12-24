@@ -1,4 +1,4 @@
-use super::{Change, Record};
+use super::{Change, DEPENDENT_RECORDS, Record, dependency_conflict, refused_change};
 use chrono::NaiveDate;
 use pts_domain::{RECURRENCE_KEY, RECURRENCE_OCCURRENCE_KEY, Recurrence};
 use serde_json::{Value, json};
@@ -90,6 +90,7 @@ impl<'a> Families<'a> {
         &self,
         changes: &[Change],
         fences: &BTreeMap<String, u64>,
+        reject_dependencies: bool,
     ) -> (HashSet<usize>, Vec<Value>, Vec<Value>) {
         let mut groups = BTreeMap::<String, Vec<usize>>::new();
         let incoming_series: HashSet<_> = changes
@@ -120,14 +121,27 @@ impl<'a> Families<'a> {
         let mut legacy = Vec::new();
         for (id, members) in groups {
             let proposal = members.iter().map(|i| &changes[*i]).collect::<Vec<_>>();
-            if let Some(reason) = self.refusal(&id, &proposal, fences.get(&id).copied()) {
+            let reason = self
+                .refusal(&id, &proposal, fences.get(&id).copied())
+                .or_else(|| {
+                    (reject_dependencies
+                        && proposal.iter().any(|change| {
+                            self.tasks
+                                .get(change.id.as_str())
+                                .is_none_or(|record| record.value != change.value)
+                        }))
+                    .then_some(DEPENDENT_RECORDS)
+                });
+            if let Some(reason) = reason {
                 let master = proposal.iter().find(|c| c.id == id);
                 grouped.push(json!({"id":id,"reason":reason,"revision":self.fence(&id)}));
                 if let Some(change) = master {
-                    legacy.push(
-                        json!({"kind":"task","id":id,"base_revision":change.base_revision,
-                        "incoming":change.value,"current":self.tasks.get(id.as_str())}),
-                    );
+                    let hint = if reason == DEPENDENT_RECORDS {
+                        dependency_conflict(change)
+                    } else {
+                        refused_change(change, self.tasks.get(id.as_str()).copied())
+                    };
+                    legacy.push(hint);
                 }
                 rejected.extend(members);
             }

@@ -570,28 +570,46 @@ fn validate_graph(records: &BTreeMap<String, Value>, personal: Uuid) -> Result<(
     }
     Ok(())
 }
-fn apply_record(conn: &Connection, record: &Record) -> Result<()> {
-    validate_record(record)?;
-    match record.kind.as_str() {
-        "project" if record.deleted => {
-            conn.execute(
-                "DELETE FROM sync_project_parents WHERE project_id=?1",
-                [&record.id],
-            )
-            .map_err(sql)?;
-            conn.execute(
-                "DELETE FROM pending_imports WHERE project_id=?1",
-                [&record.id],
-            )
-            .map_err(sql)?;
-            conn.execute(
-                "DELETE FROM instruction_files WHERE project_id=?1",
-                [&record.id],
-            )
-            .map_err(sql)?;
-            conn.execute("DELETE FROM projects WHERE id=?1", [&record.id])
+fn remove_record(conn: &Connection, kind: &str, id: &str) -> Result<()> {
+    match kind {
+        "project" => {
+            conn.execute("DELETE FROM sync_project_parents WHERE project_id=?1", [id])
+                .map_err(sql)?;
+            conn.execute("DELETE FROM pending_imports WHERE project_id=?1", [id])
+                .map_err(sql)?;
+            conn.execute("DELETE FROM instruction_files WHERE project_id=?1", [id])
+                .map_err(sql)?;
+            conn.execute("DELETE FROM projects WHERE id=?1", [id])
                 .map_err(sql)?;
         }
+        "task" => {
+            let (project, id) = id
+                .split_once('/')
+                .ok_or_else(|| bad("Некорректный ID задачи"))?;
+            conn.execute(
+                "DELETE FROM tasks WHERE project_id=?1 AND id=?2",
+                params![project, id],
+            )
+            .map_err(sql)?;
+        }
+        "order" => {
+            conn.execute("DELETE FROM orders WHERE project_id=?1", [id])
+                .map_err(sql)?;
+        }
+        "template" => {
+            conn.execute("DELETE FROM instruction_templates WHERE scope=?1", [id])
+                .map_err(sql)?;
+        }
+        _ => return Err(bad("Неизвестный тип записи")),
+    }
+    Ok(())
+}
+fn apply_record(conn: &Connection, record: &Record) -> Result<()> {
+    validate_record(record)?;
+    if record.deleted {
+        return remove_record(conn, &record.kind, &record.id);
+    }
+    match record.kind.as_str() {
         "project" => {
             let p: Project = decode(record.value["project"].clone())?;
             conn.execute("INSERT INTO projects(id,json,path,connected_at) VALUES(?1,?2,'',?3) ON CONFLICT(id) DO UPDATE SET json=excluded.json",params![record.id,encode(&record.value["project"])?,p.created_at]).map_err(sql)?;
@@ -599,35 +617,14 @@ fn apply_record(conn: &Connection, record: &Record) -> Result<()> {
         }
         "task" => {
             let (project, id) = record.id.split_once('/').unwrap();
-            if record.deleted {
-                conn.execute(
-                    "DELETE FROM tasks WHERE project_id=?1 AND id=?2",
-                    params![project, id],
-                )
-                .map_err(sql)?;
-            } else {
-                let raw = encode(&record.value)?;
-                conn.execute("INSERT INTO tasks(project_id,id,json,etag) VALUES(?1,?2,?3,?4) ON CONFLICT(project_id,id) DO UPDATE SET json=excluded.json,etag=excluded.etag",params![project,id,raw,hash(raw.as_bytes())]).map_err(sql)?;
-            }
+            let raw = encode(&record.value)?;
+            conn.execute("INSERT INTO tasks(project_id,id,json,etag) VALUES(?1,?2,?3,?4) ON CONFLICT(project_id,id) DO UPDATE SET json=excluded.json,etag=excluded.etag",params![project,id,raw,hash(raw.as_bytes())]).map_err(sql)?;
         }
         "order" => {
-            if record.deleted {
-                conn.execute("DELETE FROM orders WHERE project_id=?1", [&record.id])
-                    .map_err(sql)?;
-            } else {
-                conn.execute("INSERT INTO orders(project_id,ids) VALUES(?1,?2) ON CONFLICT(project_id) DO UPDATE SET ids=excluded.ids",params![record.id,encode(&record.value["ids"])?]).map_err(sql)?;
-            }
+            conn.execute("INSERT INTO orders(project_id,ids) VALUES(?1,?2) ON CONFLICT(project_id) DO UPDATE SET ids=excluded.ids",params![record.id,encode(&record.value["ids"])?]).map_err(sql)?;
         }
         "template" => {
-            if record.deleted {
-                conn.execute(
-                    "DELETE FROM instruction_templates WHERE scope=?1",
-                    [&record.id],
-                )
-                .map_err(sql)?;
-            } else {
-                conn.execute("INSERT INTO instruction_templates(scope,text) VALUES(?1,?2) ON CONFLICT(scope) DO UPDATE SET text=excluded.text",params![record.id,record.value["text"].as_str().unwrap()]).map_err(sql)?;
-            }
+            conn.execute("INSERT INTO instruction_templates(scope,text) VALUES(?1,?2) ON CONFLICT(scope) DO UPDATE SET text=excluded.text",params![record.id,record.value["text"].as_str().unwrap()]).map_err(sql)?;
         }
         _ => unreachable!(),
     }
@@ -637,17 +634,59 @@ fn base(conn: &Connection, sid: &str, record: &Record) -> Result<()> {
     conn.execute("INSERT INTO sync_baselines(server,kind,id,revision,value) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(server,kind,id) DO UPDATE SET revision=excluded.revision,value=excluded.value",params![sid,record.kind,record.id,record.revision as i64,serde_json::to_string(&record.value).unwrap()]).map_err(sql)?;
     Ok(())
 }
-fn archive(conn: &Connection, sid: &str, record: &Record, local: Value) -> Result<()> {
-    let value = json!({"kind":record.kind,"id":record.id,"local":local,"remote":record,"detected_at":now()});
-    let raw = serde_json::to_string(&value).unwrap();
+fn clear_record_conflict(conn: &Connection, sid: &str, kind: &str, id: &str) -> Result<()> {
     conn.execute(
-        "INSERT INTO sync_conflict_history(id,json) VALUES(?1,?2)",
-        params![Uuid::new_v4().to_string(), raw],
+        "DELETE FROM sync_conflicts WHERE server=?1 AND kind=?2 AND id=?3",
+        params![sid, kind, id],
     )
     .map_err(sql)?;
-    conn.execute("INSERT INTO sync_conflicts(server,kind,id,json) VALUES(?1,?2,?3,?4) ON CONFLICT(server,kind,id) DO UPDATE SET json=excluded.json",params![sid,record.kind,record.id,raw]).map_err(sql)?;
     Ok(())
 }
+fn record_baseline(
+    conn: &Connection,
+    sid: &str,
+    kind: &str,
+    id: &str,
+    remote: Option<&Record>,
+) -> Result<()> {
+    if let Some(record) = remote {
+        return base(conn, sid, record);
+    }
+    conn.execute(
+        "DELETE FROM sync_baselines WHERE server=?1 AND kind=?2 AND id=?3",
+        params![sid, kind, id],
+    )
+    .map_err(sql)?;
+    Ok(())
+}
+fn save_record_conflict(conn: &Connection, sid: &str, value: &Value) -> Result<()> {
+    retain_conflict(conn, value)?;
+    conn.execute("INSERT INTO sync_conflicts(server,kind,id,json) VALUES(?1,?2,?3,?4) ON CONFLICT(server,kind,id) DO UPDATE SET json=excluded.json",
+        params![sid,value["kind"].as_str(),value["id"].as_str(),encode(value)?]).map_err(sql)?;
+    Ok(())
+}
+fn retain_conflict(conn: &Connection, value: &Value) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sync_conflict_history(id,json) VALUES(?1,?2)",
+        params![Uuid::new_v4().to_string(), encode(value)?],
+    )
+    .map_err(sql)?;
+    Ok(())
+}
+fn record_conflict(
+    key: &str,
+    remote: Option<&Record>,
+    local: Option<&Value>,
+    captured: Option<&Value>,
+    reason: Option<&str>,
+) -> Value {
+    let (kind, id) = key.split_once(':').unwrap();
+    json!({
+        "kind":kind,"id":id,"local":local,"remote":remote,
+        "captured":captured,"reason":reason,"detected_at":now()
+    })
+}
+
 pub fn finish(
     root: &Path,
     expected: &str,
@@ -691,10 +730,13 @@ pub fn finish(
     );
     let family_keys: BTreeSet<_> = families.0.values().flatten().collect();
     let remote_records: BTreeMap<_, _> = snapshot.records.iter().map(|r| (r.key(), r)).collect();
-    let refused_records: BTreeSet<_> = snapshot
+    let refused_records: BTreeMap<_, _> = snapshot
         .conflicts
         .iter()
-        .filter_map(|c| Some(format!("{}:{}", c["kind"].as_str()?, c["id"].as_str()?)))
+        .filter_map(|c| {
+            let key = format!("{}:{}", c["kind"].as_str()?, c["id"].as_str()?);
+            Some((key, c["reason"].as_str()))
+        })
         .collect();
     let remote_issues = recurrence_statuses(&snapshot.recurrence_issues);
     let refused_families = recurrence_statuses(&snapshot.recurrence_conflicts);
@@ -711,7 +753,7 @@ pub fn finish(
         let refused = refused_families.get(id.as_str()).copied();
         let legacy = keys
             .iter()
-            .any(|key| refused_records.contains(key) || previous.contains_key(key));
+            .any(|key| refused_records.contains_key(key) || previous.contains_key(key));
         let competing_edit = live != sent && sent != remote;
         if issue.is_some()
             || live != remote && (refused.is_some() || prior.is_some() || legacy || competing_edit)
@@ -739,6 +781,18 @@ pub fn finish(
                 }
             }
         } else {
+            if refused.is_some() && sent != remote {
+                let mut conflict = recurrence::conflict(
+                    id,
+                    &live,
+                    recurrence::remote_family(keys, &remote_records),
+                    &sent,
+                    &recurrence::projection(keys, &base_values),
+                );
+                conflict["reason"] = refused.map(|row| row["reason"].clone()).unwrap_or_default();
+                conflict["detected_at"] = json!(now());
+                retain_conflict(&tx, &conflict)?;
+            }
             if prior.is_some() || legacy {
                 recurrence::clear(&tx, &sid, id, keys)?;
             }
@@ -761,32 +815,57 @@ pub fn finish(
         }
     }
     for record in &snapshot.records {
-        let key = record.key();
         base(&tx, &sid, record)?;
-        if family_keys.contains(&key) {
+    }
+    let ordinary_keys: BTreeSet<_> = remote_records
+        .keys()
+        .chain(refused_records.keys())
+        .chain(previous.keys())
+        .filter(|key| !family_keys.contains(key) && !key.starts_with("recurrence:"))
+        .collect();
+    for key in ordinary_keys {
+        let (kind, id) = key.split_once(':').unwrap();
+        let refusal = refused_records.get(key);
+        let prior = previous.get(key);
+        let record = remote_records.get(key).copied();
+        let local = current.get(key);
+        let sent = captured.get(key);
+        let remote = remote_values.get(key);
+        let reason = refusal
+            .copied()
+            .flatten()
+            .or_else(|| prior.and_then(|row| row["reason"].as_str()));
+        if record.is_none() {
+            record_baseline(&tx, &sid, kind, id, None)?;
+        }
+        if local != remote && (refusal.is_some() || prior.is_some() || local != sent) {
+            let archived_sent = if refusal.is_some() {
+                sent
+            } else {
+                prior.and_then(|row| row.get("captured")).or(sent)
+            };
+            let conflict = record_conflict(key, record, local, archived_sent, reason);
+            if prior.is_none_or(|row| {
+                ["local", "remote", "captured", "reason"]
+                    .iter()
+                    .any(|field| row[*field] != conflict[*field])
+            }) {
+                save_record_conflict(&tx, &sid, &conflict)?;
+            }
             continue;
         }
-        let local = current.get(&key).cloned().unwrap_or(Value::Null);
-        let sent = captured.get(&key).cloned().unwrap_or(Value::Null);
-        if (refused_records.contains(&key) || previous.contains_key(&key) || local != sent)
-            && local != record.value
-        {
-            archive(&tx, &sid, record, local)?;
-        } else {
-            if local != record.value {
-                actions.push(record.clone());
-                if record.deleted {
-                    merged.remove(&key);
-                } else {
-                    merged.insert(key, record.value.clone());
-                }
-            }
-            tx.execute(
-                "DELETE FROM sync_conflicts WHERE server=?1 AND kind=?2 AND id=?3",
-                params![sid, record.kind, record.id],
-            )
-            .map_err(sql)?;
+        if refusal.is_some() && sent != remote {
+            retain_conflict(&tx, &record_conflict(key, record, local, sent, reason))?;
         }
+        if let Some(record) = record.filter(|_| local != remote) {
+            actions.push(record.clone());
+            if record.deleted {
+                merged.remove(key);
+            } else {
+                merged.insert(key.clone(), record.value.clone());
+            }
+        }
+        clear_record_conflict(&tx, &sid, kind, id)?;
     }
     let personal = identity(&tx, "personal_project_id")?;
     let mut valid = validate_graph(&merged, personal).is_ok();
@@ -819,12 +898,15 @@ pub fn finish(
     }
     if !valid {
         for record in &actions {
-            archive(
-                &tx,
-                &sid,
-                record,
-                current.get(&record.key()).cloned().unwrap_or(Value::Null),
-            )?;
+            let key = record.key();
+            let conflict = record_conflict(
+                &key,
+                Some(record),
+                current.get(&key),
+                captured.get(&key),
+                Some("dependent_records"),
+            );
+            save_record_conflict(&tx, &sid, &conflict)?;
         }
         for (mut conflict, _) in group_actions {
             conflict["reason"] = json!("dependent_records");
@@ -887,15 +969,22 @@ pub fn conflict_archive(root: &Path, expected: &str) -> Result<Vec<Value>> {
     context(root, expected)?;
     let (conn, _) = database::selected(root)?;
     schema(&conn)?;
-    recurrence::archived(&conn)
+    let mut stmt = conn
+        .prepare("SELECT id,json FROM sync_conflict_history ORDER BY rowid DESC")
+        .map_err(sql)?;
+    stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(sql)?
+        .map(|row| {
+            let (id, raw) = row.map_err(sql)?;
+            let mut value: Value = parse(&raw)?;
+            value["archive_id"] = json!(id);
+            Ok(value)
+        })
+        .collect()
 }
 
 pub fn conflict_hash(conflict: &Value) -> String {
-    let data = if conflict["kind"] == recurrence::KIND {
-        json!({"local":conflict["local"],"remote":conflict["remote"],"blocked":conflict["blocked"]})
-    } else {
-        conflict["local"].clone()
-    };
+    let data = json!({"local":conflict["local"],"remote":conflict["remote"],"blocked":conflict["blocked"]});
     hash(serde_json::to_string(&data).unwrap().as_bytes())
 }
 
@@ -934,7 +1023,7 @@ fn check_pending_resolution(conn: &Connection, sid: &str) -> Result<()> {
         .map_err(sql)?;
     if pending {
         return Err(bad(
-            "Завершите ожидающую синхронизацию перед выбором версии повтора",
+            "Завершите ожидающую синхронизацию перед выбором версии",
         ));
     }
     Ok(())
@@ -960,6 +1049,7 @@ pub fn refresh_conflict(
         return Err(bad("Сервер содержит другую базу"));
     }
     let sid = snapshot.server_id.to_string();
+    check_pending_resolution(&tx, &sid)?;
     let raw: String = tx
         .query_row(
             "SELECT json FROM sync_conflicts WHERE server=?1 AND kind=?2 AND id=?3",
@@ -972,7 +1062,6 @@ pub fn refresh_conflict(
         if !snapshot.supports_recurrence() {
             return Err(recurrence_upgrade());
         }
-        check_pending_resolution(&tx, &sid)?;
         let current = export(&tx)?;
         let mut keys = saved_family_keys(id, &current, &saved)?;
         let records = snapshot.records.iter().map(|r| (r.key(), r)).collect();
@@ -1005,17 +1094,16 @@ pub fn refresh_conflict(
     let fresh = snapshot
         .records
         .iter()
-        .find(|r| r.kind == kind && r.id == id)
-        .ok_or_else(|| bad("Сервер не вернул конфликтную запись"))?;
-    if saved["remote"] == serde_json::to_value(fresh).unwrap() {
+        .find(|r| r.kind == kind && r.id == id);
+    if saved["remote"] == json!(fresh) {
         return Ok(false);
     }
-    let local = export(&tx)?
-        .get(&format!("{kind}:{id}"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    archive(&tx, &sid, fresh, local)?;
-    base(&tx, &sid, fresh)?;
+    let live = export(&tx)?;
+    saved["local"] = json!(live.get(&format!("{kind}:{id}")));
+    saved["remote"] = json!(fresh);
+    saved["detected_at"] = json!(now());
+    save_record_conflict(&tx, &sid, &saved)?;
+    record_baseline(&tx, &sid, kind, id, fresh)?;
     tx.commit().map_err(sql)?;
     Ok(true)
 }
@@ -1035,17 +1123,17 @@ pub fn resolve(
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(sql)?;
     schema(&tx)?;
+    let sid = server.to_string();
+    check_pending_resolution(&tx, &sid)?;
     let raw: String = tx
         .query_row(
             "SELECT json FROM sync_conflicts WHERE server=?1 AND kind=?2 AND id=?3",
-            params![server.to_string(), kind, id],
+            params![sid, kind, id],
             |r| r.get(0),
         )
         .map_err(sql)?;
     let mut value: Value = parse(&raw)?;
     if kind == recurrence::KIND {
-        let sid = server.to_string();
-        check_pending_resolution(&tx, &sid)?;
         if value["blocked"] == true {
             return Err(bad(
                 "Серверная история повтора требует проверки перед разрешением конфликта",
@@ -1067,7 +1155,7 @@ pub fn resolve(
         };
         value["resolution"] = json!(choice);
         value["detected_at"] = json!(now());
-        recurrence::retain(&tx, &value)?;
+        retain_conflict(&tx, &value)?;
         for record in recurrence::actions(&keys, &local, &chosen) {
             apply_record(&tx, &record)?;
         }
@@ -1078,26 +1166,37 @@ pub fn resolve(
         recurrence::clear(&tx, &sid, id, &keys)?;
         return tx.commit().map_err(sql);
     }
-    let remote: Record = decode(value["remote"].clone())?;
-    let local = export(&tx)?
-        .get(&format!("{kind}:{id}"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    if hash(serde_json::to_string(&local).unwrap().as_bytes()) != expected_local {
-        return Err(bad("Локальная запись изменилась. Обновите конфликт"));
+    let remote: Option<Record> = decode(value["remote"].clone())?;
+    let key = format!("{kind}:{id}");
+    let mut current = export(&tx)?;
+    value["local"] = json!(current.get(&key));
+    if conflict_hash(&value) != expected_local {
+        return Err(bad("Версии записи изменились. Обновите конфликт"));
     }
+    let personal = identity(&tx, "personal_project_id")?;
     match choice {
-        "server" => apply_record(&tx, &remote)?,
+        "server" => {
+            if let Some(record) = remote.as_ref().filter(|r| !r.deleted) {
+                current.insert(key, record.value.clone());
+            } else {
+                current.remove(&key);
+            }
+            validate_graph(&current, personal)?;
+            if let Some(record) = &remote {
+                apply_record(&tx, record)?;
+            } else {
+                remove_record(&tx, kind, id)?;
+            }
+        }
         "local" => {}
         _ => return Err(bad("Выберите локальную или серверную версию")),
     }
-    validate_graph(&export(&tx)?, identity(&tx, "personal_project_id")?)?;
-    base(&tx, &server.to_string(), &remote)?;
-    tx.execute(
-        "DELETE FROM sync_conflicts WHERE server=?1 AND kind=?2 AND id=?3",
-        params![server.to_string(), kind, id],
-    )
-    .map_err(sql)?;
+    validate_graph(&export(&tx)?, personal)?;
+    value["resolution"] = json!(choice);
+    value["detected_at"] = json!(now());
+    retain_conflict(&tx, &value)?;
+    record_baseline(&tx, &sid, kind, id, remote.as_ref())?;
+    clear_record_conflict(&tx, &sid, kind, id)?;
     tx.commit().map_err(sql)
 }
 
@@ -1288,6 +1387,168 @@ mod tests {
 
     fn daily_series(f: &Fixture) -> TaskView {
         f.series(json!({"pts.recurrence":{"kind":"interval","every_days":1,"start_on":"2024-01-01","timezone":"UTC"}}))
+    }
+
+    #[test]
+    fn refused_inserts_retain_live_drafts_and_only_remove_validated_dependencies() {
+        let f = Fixture::new();
+        let remote = f.baseline();
+        let parent = f.task(f.personal, "Draft parent");
+        let child = f.task(f.personal, "Draft child");
+        f.update(&child, json!({"parent_task_id":parent.task.id}));
+        let keep = f.task(f.personal, "Submitted draft");
+        let pending = prepare(f.dir.path(), &f.context, &remote).unwrap();
+        f.update(&keep, json!({"title":"Edited during POST"}));
+        let mut receipt = remote.clone();
+        receipt.conflicts = pending.request["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|change| {
+                json!({
+                    "kind":change["kind"],"id":change["id"],"incoming":change["value"],
+                    "base_revision":change["base_revision"],"current":null,"reason":"dependent_records"
+                })
+            })
+            .collect();
+        let path = f.dir.path();
+        let context = &f.context;
+        assert_eq!(
+            prepare(path, context, &remote).unwrap().request,
+            pending.request
+        );
+        assert_eq!(
+            finish(path, context, &pending, &receipt).unwrap()["conflicts"],
+            3
+        );
+
+        let id = |task: &TaskView| format!("{}/{}", f.personal, task.task.id);
+        let rows = conflicts(path, context, f.server).unwrap();
+        let row = |task: &TaskView| rows.iter().find(|row| row["id"] == id(task)).unwrap();
+        assert!(rows.iter().all(|row| row["remote"].is_null()));
+        assert_eq!(row(&keep)["captured"]["title"], "Submitted draft");
+        assert_eq!(row(&keep)["local"]["title"], "Edited during POST");
+        let (conn, _) = database::selected(path).unwrap();
+        assert_eq!(
+            read_baselines(&conn, &f.server.to_string()).unwrap().len(),
+            remote.records.len()
+        );
+        drop(conn);
+
+        let waiting = prepare(path, context, &remote).unwrap();
+        assert_ne!(waiting.request["request_id"], pending.request["request_id"]);
+        assert_eq!(waiting.request["changes"], json!([]));
+        assert!(refresh_conflict(path, context, &remote, "task", &id(&keep)).is_err());
+        finish(path, context, &waiting, &remote).unwrap();
+        assert_eq!(conflict_archive(path, context).unwrap().len(), 3);
+
+        let choose = |task: &TaskView, choice| {
+            resolve(
+                path,
+                context,
+                f.server,
+                "task",
+                &id(task),
+                &conflict_hash(row(task)),
+                choice,
+            )
+        };
+        assert!(choose(&parent, "server").is_err());
+        assert_eq!(conflicts(path, context, f.server).unwrap().len(), 3);
+        choose(&child, "server").unwrap();
+        choose(&parent, "server").unwrap();
+        choose(&keep, "local").unwrap();
+        assert!(conflicts(path, context, f.server).unwrap().is_empty());
+        let next = prepare(path, context, &remote).unwrap();
+        let changes = next.request["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0]["id"], id(&keep));
+        assert_eq!(changes[0]["base_revision"], 0);
+        assert_eq!(changes[0]["value"]["title"], "Edited during POST");
+    }
+
+    #[test]
+    fn refused_capture_is_archived_when_new_local_version_matches_remote() {
+        let f = Fixture::new();
+        let task = f.task(f.personal, "Initial");
+        let remote = f.baseline();
+        let submitted = f.update(&task, json!({"title":"Submitted"}));
+        let pending = prepare(f.dir.path(), &f.context, &remote).unwrap();
+        f.update(&submitted, json!({"title":"Latest"}));
+        let mut receipt = f.snapshot();
+        let record = receipt
+            .records
+            .iter()
+            .find(|row| row.kind == "task")
+            .unwrap();
+        receipt.conflicts.push(json!({
+            "kind":record.kind, "id":record.id, "reason":"dependent_records"
+        }));
+        let result = finish(f.dir.path(), &f.context, &pending, &receipt).unwrap();
+        assert_eq!(result["conflicts"], 0);
+        let archive = conflict_archive(f.dir.path(), &f.context).unwrap();
+        assert_eq!(archive.len(), 1);
+        assert_eq!(archive[0]["captured"]["title"], "Submitted");
+        assert_eq!(archive[0]["local"]["title"], "Latest");
+        assert_eq!(archive[0]["remote"]["value"]["title"], "Latest");
+        let next = prepare(f.dir.path(), &f.context, &receipt).unwrap();
+        assert_ne!(next.request["request_id"], pending.request["request_id"]);
+        assert_eq!(next.request["changes"], json!([]));
+    }
+
+    #[test]
+    fn remote_creation_refreshes_an_absent_conflict_and_invalidates_the_old_choice() {
+        let f = Fixture::new();
+        let mut remote = f.baseline();
+        let task = f.task(f.personal, "Local draft");
+        let path = f.dir.path();
+        let context = &f.context;
+        let pending = prepare(path, context, &remote).unwrap();
+        let id = format!("{}/{}", f.personal, task.task.id);
+        remote
+            .conflicts
+            .push(json!({"kind":"task","id":id,"reason":"dependent_records"}));
+        finish(path, context, &pending, &remote).unwrap();
+        let absent = conflicts(path, context, f.server).unwrap().pop().unwrap();
+        assert!(absent["remote"].is_null());
+        assert!(!refresh_conflict(path, context, &remote, "task", &id).unwrap());
+
+        remote.revision += 1;
+        let mut value = pending.captured[&format!("task:{id}")].clone();
+        value["title"] = json!("Created remotely");
+        remote.records.push(Record {
+            kind: "task".into(),
+            id: id.clone(),
+            revision: remote.revision,
+            value,
+            deleted: false,
+        });
+        assert!(refresh_conflict(path, context, &remote, "task", &id).unwrap());
+        assert!(
+            resolve(
+                path,
+                context,
+                f.server,
+                "task",
+                &id,
+                &conflict_hash(&absent),
+                "server"
+            )
+            .is_err()
+        );
+        let fresh = conflicts(path, context, f.server).unwrap().pop().unwrap();
+        assert_eq!(fresh["remote"]["value"]["title"], "Created remotely");
+        assert_eq!(fresh["captured"]["title"], "Local draft");
+        resolve(
+            path,
+            context,
+            f.server,
+            "task",
+            &id,
+            &conflict_hash(&fresh),
+            "server",
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1500,7 +1761,7 @@ mod tests {
         let rows = conflicts(f.dir.path(), &f.context, f.server).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["local"]["title"], "Local while HTTP");
-        let local_hash = hash(serde_json::to_string(&rows[0]["local"]).unwrap().as_bytes());
+        let local_hash = conflict_hash(&rows[0]);
         remote.revision += 1;
         let record = remote
             .records
@@ -1517,13 +1778,25 @@ mod tests {
             archived[0]["remote"]["value"]["title"],
             "Latest remote title"
         );
+        assert!(
+            resolve(
+                f.dir.path(),
+                &f.context,
+                f.server,
+                "task",
+                &id,
+                &local_hash,
+                "server",
+            )
+            .is_err()
+        );
         resolve(
             f.dir.path(),
             &f.context,
             f.server,
             "task",
-            &format!("{}/{}", f.personal, task.task.id),
-            &local_hash,
+            &id,
+            &conflict_hash(&archived[0]),
             "server",
         )
         .unwrap();
@@ -1604,14 +1877,13 @@ mod tests {
                 .into_iter()
                 .find(|r| r["id"] == format!("{}/{}", f.personal, id))
                 .unwrap();
-            let h = hash(serde_json::to_string(&row["local"]).unwrap().as_bytes());
             resolve(
                 f.dir.path(),
                 &f.context,
                 f.server,
                 "task",
                 &format!("{}/{}", f.personal, id),
-                &h,
+                &conflict_hash(&row),
                 "server",
             )
             .unwrap();

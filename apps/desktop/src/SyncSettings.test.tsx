@@ -192,6 +192,29 @@ describe('device synchronization settings', () => {
     await user.click(within(archive).getByText('Проверять отчёт'));
     expect(within(archive).getByText(/Локальный итог/)).toBeVisible();
   });
+  it('shows absent server records and lets the user review a removed draft in the archive', async () => {
+    const user = userEvent.setup(); mount();
+    const implementation = api.syncRequest.getMockImplementation()!;
+    const draft = { kind: 'task', id: 'project/draft', local_hash: 'draft-hash', local: { title: 'Черновик' }, remote: null, reason: 'dependent_records' };
+    let resolved = false;
+    api.syncRequest.mockImplementation(async (method: string, ...args: unknown[]) => {
+      if (method === 'resolve') { resolved = true; return { resolved }; }
+      if (method === 'conflicts') return {
+        records: resolved ? [] : [draft], files: [],
+        archive: resolved ? [{ ...draft, archive_id: 'draft-archive', captured: { title: 'Отправленный черновик' } }] : [],
+      };
+      return implementation(method, ...args);
+    });
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    const conflict = within(await screen.findByRole('article'));
+    await user.click(conflict.getByText('Сравнить версии'));
+    expect(conflict.getByText('Записи на сервере нет')).toBeVisible();
+    await user.click(conflict.getByRole('button', { name: 'Удалить локальную запись' }));
+    expect(api.syncRequest).toHaveBeenCalledWith('resolve', { kind: 'task', id: 'project/draft', local_hash: 'draft-hash', choice: 'server' });
+    const archive = within(await screen.findByRole('region', { name: 'Архив конфликтов записей' }));
+    await user.click(archive.getByText('Черновик'));
+    expect(archive.getByText(/Отправленный черновик/)).toBeVisible();
+  });
   it('refreshes the server binding when database sync first connects to a server', async () => {
     const user = userEvent.setup(); mount(); api.syncRequest.mockResolvedValueOnce({ ...settings, server_id: null });
     await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));

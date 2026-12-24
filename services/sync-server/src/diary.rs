@@ -3,11 +3,10 @@
 use crate::*;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    path::{Component, Path},
-};
+use std::{fs, path::Path};
 use uuid::Uuid;
+
+mod paths;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,17 +97,17 @@ pub fn init(state: &State) -> Result<()> {
         .collect::<std::result::Result<_, _>>()?;
     for (id, text) in rows {
         let path = state.root.join("audio").join(format!("{id}.mp3"));
-        if path.exists() {
-            source(
+        if metadata(&path)?.is_some() {
+            defer_path_conflict(source(
                 state,
                 &id,
                 "Recordings",
                 "mp3",
                 &store::safe_read(&path, AUDIO_LIMIT)?,
-            )?;
+            ))?;
         }
         if let Some(text) = text {
-            source(state, &id, "Texts", "txt", text.as_bytes())?;
+            defer_path_conflict(source(state, &id, "Texts", "txt", text.as_bytes()))?;
         }
     }
     reconcile(state)
@@ -298,31 +297,23 @@ pub fn mirror_config(state: &State) -> Result<()> {
     Ok(())
 }
 pub fn safe_path(root: &Path, path: &str) -> Result<std::path::PathBuf> {
-    if path.is_empty()
-        || path.len() > 1024
-        || path.contains(['\\', '\0'])
-        || path.chars().any(|c| c.is_control())
-    {
-        return Err(Error::bad("Invalid diary path"));
-    }
-    let p = Path::new(path);
-    if p.is_absolute()
-        || p.components().any(|c| !matches!(c, Component::Normal(_)))
-        || path.split('/').any(|s| {
-            s.is_empty()
-                || s == "."
-                || s == ".."
-                || s.len() > 255
-                || s.starts_with(".pts-")
-                || s.starts_with(".ltt-")
-        })
-    {
-        return Err(Error::bad("Unsafe diary path"));
-    }
+    let p = paths::relative(path)?;
     let mut target = root.to_path_buf();
     for c in p.components() {
         target.push(c);
-        if let Ok(m) = fs::symlink_metadata(&target) {
+        let m = match fs::symlink_metadata(&target) {
+            Ok(m) => Some(m),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                None
+            }
+            Err(err) => return Err(err.into()),
+        };
+        if let Some(m) = m {
             if m.file_type().is_symlink() {
                 return Err(Error::bad("Symlink forbidden"));
             }
@@ -330,17 +321,207 @@ pub fn safe_path(root: &Path, path: &str) -> Result<std::path::PathBuf> {
     }
     Ok(target)
 }
+
+pub fn mirror_legacy_alias(state: &State, db: &Connection, id: &str, text: &str) -> Result<()> {
+    uuid(id)?;
+    let alias = format!("{id}.md");
+    let can_mirror: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM diary_assets WHERE id=?1 AND deleted=0)
+         AND NOT EXISTS(SELECT 1 FROM diary_assets WHERE deleted=0 AND
+         (path=?2 OR (path>=?3 AND path<?4)))",
+        params![id, alias, format!("{alias}/"), format!("{alias}0")],
+        |r| r.get(0),
+    )?;
+    if !can_mirror {
+        return Ok(());
+    }
+    let path = state.root.join("diary").join(alias);
+    if let Some(meta) = metadata(&path)? {
+        if !is_legacy_alias_file(&meta) {
+            return Ok(());
+        }
+        let old = store::safe_read(&path, TEXT_LIMIT)?;
+        if old == text.as_bytes() {
+            return Ok(());
+        }
+        if !recorded_mirror(db, id, &old)? {
+            return Ok(());
+        }
+    }
+    store::atomic_file(&path, text.as_bytes())
+}
 pub fn asset(db: &Connection, id: &str) -> Result<Option<Value>> {
     Ok(db.query_row("SELECT path,revision,sha256,size,kind,recording_id,deleted,updated_at FROM diary_assets WHERE id=?1",[id],|r|Ok(json!({"id":id,"path":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)? as u64,"sha256":r.get::<_,String>(2)?,"size":r.get::<_,i64>(3)? as u64,"kind":r.get::<_,String>(4)?,"recording_id":r.get::<_,Option<String>>(5)?,"deleted":r.get::<_,bool>(6)?,"updated_at":r.get::<_,String>(7)?}))).optional()?)
 }
-pub fn list(db: &Connection) -> Result<Value> {
+pub fn list(state: &State, db: &Connection) -> Result<Value> {
     let ids: Vec<String> = db
         .prepare("SELECT id FROM diary_assets ORDER BY path")?
         .query_map([], |r| r.get(0))?
         .collect::<std::result::Result<_, _>>()?;
-    Ok(
-        json!({"files":ids.into_iter().map(|id|asset(db,&id).map(|v|v.unwrap())).collect::<Result<Vec<_>>>()?}),
-    )
+    let files = ids
+        .into_iter()
+        .map(|id| asset(db, &id).map(|v| v.unwrap()))
+        .collect::<Result<Vec<_>>>()?;
+    let paths = paths::ActivePaths::read(db)?;
+    Ok(json!({"files":files,"projection_conflicts":blocked_projections(state, db, &paths)?}))
+}
+
+fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn is_legacy_alias_file(meta: &fs::Metadata) -> bool {
+    is_owned_file(meta, TEXT_LIMIT)
+}
+
+fn is_owned_file(meta: &fs::Metadata, limit: usize) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.is_file()
+        && meta.nlink() == 1
+        && meta.len() <= limit as u64
+        && meta.uid() == unsafe { libc::getuid() }
+}
+
+fn recorded_mirror(db: &Connection, id: &str, bytes: &[u8]) -> Result<bool> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Ok(false);
+    };
+    if !store::file_identity(text, id) {
+        return Ok(false);
+    }
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM diary_files WHERE id=?1 AND text=?2)
+            OR EXISTS(SELECT 1 FROM diary_versions WHERE file_id=?1 AND text=?2)",
+        params![id, text],
+        |r| r.get(0),
+    )?)
+}
+
+fn recorded_projection(db: &Connection, path: &str, sha: &str, id: Option<&str>) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM diary_asset_versions WHERE (?3 IS NULL OR id=?3)
+         AND json_extract(metadata,'$.path')=?1 AND json_extract(metadata,'$.sha256')=?2)",
+        params![path, sha, id],
+        |r| r.get(0),
+    )?)
+}
+
+fn alias_obstacle(
+    state: &State,
+    db: &Connection,
+    id: &str,
+    path: &str,
+    allow_mirror_cleanup: bool,
+) -> Result<Option<String>> {
+    let leaf = path.split('/').next().unwrap();
+    let Some(legacy) = leaf
+        .strip_suffix(".md")
+        .filter(|v| Uuid::parse_str(v).is_ok())
+    else {
+        return Ok(None);
+    };
+    let has_alias: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM diary_files WHERE id=?1)",
+        [legacy],
+        |r| r.get(0),
+    )?;
+    if !has_alias {
+        return Ok(None);
+    }
+    let target = state.root.join("diary").join(leaf);
+    let Some(meta) = metadata(&target)? else {
+        return Ok(None);
+    };
+    let exact = path == leaf;
+    let blocked = if meta.is_dir() {
+        false
+    } else if is_owned_file(&meta, AUDIO_LIMIT) && (exact || allow_mirror_cleanup) {
+        let bytes = store::safe_read(&target, AUDIO_LIMIT)?;
+        let mirror = is_legacy_alias_file(&meta) && recorded_mirror(db, legacy, &bytes)?;
+        !mirror && (!exact || !recorded_projection(db, path, &hash(&bytes), Some(id))?)
+    } else {
+        true
+    };
+    Ok(blocked.then(|| legacy.to_owned()))
+}
+
+fn blocked_projections<'a>(
+    state: &State,
+    db: &Connection,
+    paths: &'a paths::ActivePaths,
+) -> Result<std::collections::BTreeSet<&'a str>> {
+    let mut blocked = paths.blocked();
+    for (path, id) in paths.iter() {
+        if !blocked.contains(id) && alias_obstacle(state, db, id, path, false)?.is_some() {
+            blocked.insert(id);
+        }
+    }
+    Ok(blocked)
+}
+
+fn remove_unused_legacy_aliases(state: &State, db: &Connection) -> Result<()> {
+    let root = state.root.join("diary");
+    let mut candidates = db.prepare(
+        "SELECT f.id FROM diary_files f
+         LEFT JOIN diary_assets a ON a.id=f.id AND a.deleted=0
+         LEFT JOIN diary_assets owner ON owner.path=f.id||'.md' AND owner.deleted=0
+         WHERE (f.deleted=1 OR a.id IS NULL) AND owner.id IS NULL",
+    )?;
+    for id in candidates.query_map([], |r| r.get::<_, String>(0))? {
+        let id = id?;
+        uuid(&id)?;
+        let path = root.join(format!("{id}.md"));
+        if !metadata(&path)?.is_some_and(|meta| is_legacy_alias_file(&meta)) {
+            continue;
+        }
+        let bytes = store::safe_read(&path, TEXT_LIMIT)?;
+        if recorded_mirror(db, &id, &bytes)? {
+            fs::remove_file(path)?;
+            fs::File::open(&root)?.sync_all()?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_projection(state: &State, db: &Connection, path: &str) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let relative = paths::relative(path)?;
+    let root = state.root.join("diary");
+    let target = root.join(relative);
+    let mut parent = root.clone();
+    for component in relative.parent().unwrap().components() {
+        parent.push(component);
+        if !metadata(&parent)?.is_some_and(|meta| meta.is_dir()) {
+            return Ok(());
+        }
+    }
+    let Some(meta) = metadata(&target)? else {
+        return Ok(());
+    };
+    if !meta.is_file() || meta.nlink() != 1 || meta.len() > AUDIO_LIMIT as u64 {
+        return Ok(());
+    }
+    let sha = hash(&store::safe_read(&target, AUDIO_LIMIT)?);
+    if !recorded_projection(db, path, &sha, None)? {
+        return Ok(());
+    }
+    fs::remove_file(&target)?;
+    fs::File::open(&parent)?.sync_all()?;
+    while parent != root {
+        match fs::remove_dir(&parent) {
+            Ok(()) => {
+                parent.pop();
+                fs::File::open(&parent)?.sync_all()?;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::DirectoryNotEmpty => break,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
 }
 fn materialize(state: &State, meta: &Value) -> Result<()> {
     let root = state.root.join("diary");
@@ -350,12 +531,6 @@ fn materialize(state: &State, meta: &Value) -> Result<()> {
             .as_str()
             .ok_or_else(|| Error::bad("Invalid path"))?,
     )?;
-    if meta["deleted"] == true {
-        if target.exists() {
-            fs::remove_file(target)?;
-        }
-        return Ok(());
-    }
     let rel = target.strip_prefix(&root).unwrap();
     let mut parent = root;
     for c in rel.parent().unwrap().components() {
@@ -372,44 +547,82 @@ fn materialize(state: &State, meta: &Value) -> Result<()> {
     if hash(&data) != meta["sha256"] || data.len() as u64 != meta["size"].as_u64().unwrap() {
         return Err(Error::bad("Asset integrity failure"));
     }
+    if metadata(&target)?.is_some_and(|meta| meta.is_dir()) {
+        fs::remove_dir(&target)?;
+    }
     store::atomic_file(&target, &data)
 }
 pub fn reconcile(state: &State) -> Result<()> {
     let db = state.lock()?;
+    remove_unused_legacy_aliases(state, &db)?;
+    let paths = paths::ActivePaths::read(&db)?;
+    let blocked = blocked_projections(state, &db, &paths)?;
     let removals: Vec<String> = db
         .prepare("SELECT path FROM diary_asset_removals")?
         .query_map([], |r| r.get(0))?
         .collect::<std::result::Result<_, _>>()?;
     for path in removals {
-        let reused: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM diary_assets WHERE path=?1 AND deleted=0)",
-            [&path],
-            |r| r.get(0),
-        )?;
-        if !reused {
-            let target = safe_path(&state.root.join("diary"), &path)?;
-            if target.exists() {
-                fs::remove_file(&target)?;
-                fs::File::open(target.parent().unwrap())?.sync_all()?;
-            }
+        if paths.touches_blocked(&path, &blocked) {
+            continue;
+        }
+        if paths.owner(&path).is_none() {
+            remove_projection(state, &db, &path)?;
         }
         db.execute("DELETE FROM diary_asset_removals WHERE path=?1", [&path])?;
     }
     let ids: Vec<String> = db
-        .prepare("SELECT id FROM diary_asset_projection")?
+        .prepare(
+            "SELECT p.id FROM diary_asset_projection p LEFT JOIN diary_assets a ON a.id=p.id
+             ORDER BY a.deleted DESC, p.id",
+        )?
         .query_map([], |r| r.get(0))?
         .collect::<std::result::Result<_, _>>()?;
     for id in ids {
         if let Some(meta) = asset(&db, &id)? {
-            materialize(state, &meta)?;
+            let path = meta["path"].as_str().unwrap();
+            if paths.touches_blocked(path, &blocked) {
+                continue;
+            }
+            if meta["deleted"] == true {
+                if paths.owner(path).is_none() {
+                    remove_projection(state, &db, path)?;
+                }
+            } else {
+                materialize(state, &meta)?;
+            }
         }
         db.execute("DELETE FROM diary_asset_projection WHERE id=?1", [&id])?;
+    }
+    Ok(())
+}
+pub(crate) fn check_asset_path(
+    state: &State,
+    tx: &Connection,
+    id: &str,
+    path: &str,
+    deleted: bool,
+) -> Result<()> {
+    if let Some(owner) = paths::blocker(tx, id, path, deleted)? {
+        let mut err = Error::conflict("PATH_CONFLICT", "Path conflicts with another diary asset");
+        err.current = asset(tx, &owner)?;
+        return Err(err);
+    }
+    if !deleted {
+        if let Some(owner) = alias_obstacle(state, tx, id, path, true)? {
+            let mut err = Error::conflict(
+                "PATH_CONFLICT",
+                "Path is obstructed by a legacy diary alias",
+            );
+            err.current = asset(tx, &owner)?;
+            return Err(err);
+        }
     }
     Ok(())
 }
 /// Caller streams into an immutable blob before committing metadata. Orphan blobs
 /// after rollback are harmless and preserve the previous authoritative version.
 pub fn put_asset(
+    state: &State,
     tx: &Connection,
     id: &str,
     path: &str,
@@ -419,6 +632,10 @@ pub fn put_asset(
     recording: Option<&str>,
     deleted: bool,
 ) -> Result<Value> {
+    check_asset_path(state, tx, id, path, deleted)?;
+    if !deleted {
+        safe_path(&state.root.join("diary"), path)?;
+    }
     let old = asset(tx, id)?;
     if let Some(old) = &old {
         if old["path"] != path {
@@ -468,29 +685,37 @@ pub fn source_in_tx(
     data: &[u8],
 ) -> Result<()> {
     let path = format!("{folder}/{id}.{extension}");
-    let sha = store_blob(state, data)?;
+    let kind = if folder == "Recordings" {
+        "audio"
+    } else {
+        "text"
+    };
     let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM diary_assets WHERE path=?1)",
-        [&path],
+        "SELECT EXISTS(SELECT 1 FROM diary_assets WHERE path=?1 AND recording_id=?2 AND kind=?3)",
+        params![path, id, kind],
         |r| r.get(0),
     )?;
     if !exists {
+        let sha = store_blob(state, data)?;
         put_asset(
+            state,
             tx,
             &Uuid::new_v4().to_string(),
             &path,
             &sha,
             data.len() as u64,
-            if folder == "Recordings" {
-                "audio"
-            } else {
-                "text"
-            },
+            kind,
             Some(id),
             false,
         )?;
     }
     Ok(())
+}
+fn defer_path_conflict(result: Result<()>) -> Result<()> {
+    match result {
+        Err(err) if err.code == "PATH_CONFLICT" => Ok(()),
+        result => result,
+    }
 }
 pub fn source(state: &State, id: &str, folder: &str, extension: &str, data: &[u8]) -> Result<()> {
     {
@@ -530,7 +755,6 @@ pub fn legacy_to_asset(state: &State, tx: &Connection, id: &str) -> Result<()> {
             }
         }
     }
-    safe_path(&state.root.join("diary"), &path)?;
     let revision = file["revision"].as_u64().unwrap();
     let old = asset(tx, id)?;
     if old.as_ref().is_some_and(|v| {
@@ -545,19 +769,8 @@ pub fn legacy_to_asset(state: &State, tx: &Connection, id: &str) -> Result<()> {
         r.get(0)
     })?;
     let sha = store_blob(state, text.as_bytes())?;
-    let occupied: Option<String> = tx
-        .query_row(
-            "SELECT id FROM diary_assets WHERE path=?1 AND id!=?2",
-            params![path, id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(occupied) = occupied {
-        let mut e = Error::conflict("PATH_CONFLICT", "Legacy filename belongs to another asset");
-        e.current = asset(tx, &occupied)?;
-        return Err(e);
-    }
     let meta = put_asset(
+        state,
         tx,
         id,
         &path,
@@ -590,7 +803,7 @@ pub fn ensure_legacy(state: &State, tx: &Connection) -> Result<()> {
         .query_map([], |r| r.get(0))?
         .collect::<std::result::Result<_, _>>()?;
     for id in ids {
-        legacy_to_asset(state, tx, &id)?;
+        defer_path_conflict(legacy_to_asset(state, tx, &id))?;
     }
     Ok(())
 }
@@ -701,6 +914,7 @@ fn remove_backlinks(state: &State, tx: &Connection, old_path: &str) -> Result<()
         if updated != text {
             let sha = store_blob(state, updated.as_bytes())?;
             put_asset(
+                state,
                 tx,
                 &id,
                 &path,
@@ -875,6 +1089,7 @@ pub fn publish(state: &State, id: &str, result: &Value) -> Result<()> {
         );
         safe_path(&state.root.join("diary"), &archive)?;
         put_asset(
+            state,
             &tx,
             &Uuid::new_v4().to_string(),
             &archive,
@@ -901,6 +1116,7 @@ pub fn publish(state: &State, id: &str, result: &Value) -> Result<()> {
         // retain their old identity as a tombstone while the new page is modern.
         if old["kind"] == "legacy_processed" {
             let dead = put_asset(
+                state,
                 &tx,
                 old_id,
                 old_path,
@@ -921,6 +1137,7 @@ pub fn publish(state: &State, id: &str, result: &Value) -> Result<()> {
         .map(str::to_owned)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
     put_asset(
+        state,
         &tx,
         &note_id,
         &format!("Notes/{name}.md"),
@@ -969,6 +1186,7 @@ pub fn publish(state: &State, id: &str, result: &Value) -> Result<()> {
         }
         let sha = store_blob(state, text.as_bytes())?;
         put_asset(
+            state,
             &tx,
             &asset_id,
             &path,

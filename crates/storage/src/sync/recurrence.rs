@@ -118,15 +118,6 @@ pub(super) fn clear(conn: &Connection, sid: &str, id: &str, keys: &BTreeSet<Stri
     Ok(())
 }
 
-pub(super) fn retain(conn: &Connection, value: &Value) -> Result<()> {
-    conn.execute(
-        "INSERT INTO sync_conflict_history(id,json) VALUES(?1,?2)",
-        params![Uuid::new_v4().to_string(), encode(value)?],
-    )
-    .map_err(sql)?;
-    Ok(())
-}
-
 pub(super) fn save(
     conn: &Connection,
     sid: &str,
@@ -142,7 +133,7 @@ pub(super) fn save(
     }
     value["detected_at"] = json!(now());
     value["server_id"] = json!(sid);
-    retain(conn, &value)?;
+    retain_conflict(conn, &value)?;
     conn.execute(
         "INSERT INTO sync_conflicts(server,kind,id,json) VALUES(?1,?2,?3,?4)
          ON CONFLICT(server,kind,id) DO UPDATE SET json=excluded.json",
@@ -160,23 +151,6 @@ pub(super) fn conflict(
     base: &Values,
 ) -> Value {
     json!({"kind":KIND,"id":id,"local":local,"remote":remote,"captured":captured,"base":base})
-}
-
-pub(super) fn archived(conn: &Connection) -> Result<Vec<Value>> {
-    let mut stmt = conn.prepare(
-        "SELECT id,json FROM sync_conflict_history WHERE json_extract(json,'$.kind')=?1 ORDER BY rowid DESC",
-    ).map_err(sql)?;
-    stmt.query_map([KIND], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })
-    .map_err(sql)?
-    .map(|row| {
-        let (id, raw) = row.map_err(sql)?;
-        let mut value: Value = parse(&raw)?;
-        value["archive_id"] = json!(id);
-        Ok(value)
-    })
-    .collect()
 }
 
 pub(super) fn actions(keys: &BTreeSet<String>, live: &Values, chosen: &Values) -> Vec<Record> {

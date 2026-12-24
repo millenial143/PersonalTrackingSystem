@@ -1407,7 +1407,7 @@ async fn diary_pipeline_preserves_sources_renders_backlinks_and_never_duplicates
     assert!(worker::run_once(h.state.clone()).await.unwrap());
     assert!(!worker::run_once(h.state.clone()).await.unwrap());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let files = pts_sync_server::diary::list(&h.state.lock().unwrap()).unwrap();
+    let files = pts_sync_server::diary::list(&h.state, &h.state.lock().unwrap()).unwrap();
     assert_eq!(files["files"].as_array().unwrap().len(), 5);
     let note = files["files"]
         .as_array()
@@ -1433,7 +1433,7 @@ async fn diary_pipeline_preserves_sources_renders_backlinks_and_never_duplicates
     let result = json!({"title":"ignored retry","text":"ignored retry","themes":["ignored"],"model":"fixture","prompt_version":"same"});
     pts_sync_server::diary::publish(&h.state, &id.to_string(), &result).unwrap();
     assert_eq!(
-        pts_sync_server::diary::list(&h.state.lock().unwrap()).unwrap(),
+        pts_sync_server::diary::list(&h.state, &h.state.lock().unwrap()).unwrap(),
         files
     );
     let retry = upload(&h, id, "diary", b"fake audio fixture").await;
@@ -1603,6 +1603,7 @@ async fn encoded_theme_labels_roundtrip_and_existing_user_links_are_preserved() 
         )
         .unwrap();
         pts_sync_server::diary::put_asset(
+            &h.state,
             &tx,
             &custom_id,
             &format!("Links/{custom}.md"),
@@ -1627,7 +1628,7 @@ async fn encoded_theme_labels_roundtrip_and_existing_user_links_are_preserved() 
             vec!["C#", "План / чай", custom]
         );
     }
-    let files = pts_sync_server::diary::list(&h.state.lock().unwrap()).unwrap();
+    let files = pts_sync_server::diary::list(&h.state, &h.state.lock().unwrap()).unwrap();
     let rows = files["files"].as_array().unwrap();
     assert_eq!(
         rows.iter()
@@ -1743,7 +1744,7 @@ async fn legacy_markdown_bridges_both_apis_with_friendly_identity_and_survives_r
     assert_eq!(oldget["text"], second);
     assert_eq!(oldget["file"]["revision"], 3);
     let reopened = State::open(h.state.root.clone(), None).unwrap();
-    let manifest = pts_sync_server::diary::list(&reopened.lock().unwrap()).unwrap();
+    let manifest = pts_sync_server::diary::list(&reopened, &reopened.lock().unwrap()).unwrap();
     assert_eq!(manifest["files"].as_array().unwrap().len(), 1);
     assert_eq!(manifest["files"][0]["path"], friendly);
     assert_eq!(manifest["files"][0]["revision"], 3);
@@ -1854,7 +1855,7 @@ fn legacy_deleted_and_live_duplicate_names_migrate_without_changing_old_identity
     drop(state);
     let reopened = State::open(dir.path().into(), None).unwrap();
     let db = reopened.lock().unwrap();
-    let list = pts_sync_server::diary::list(&db).unwrap();
+    let list = pts_sync_server::diary::list(&reopened, &db).unwrap();
     assert_eq!(list["files"].as_array().unwrap().len(), 2);
     let live = list["files"]
         .as_array()
@@ -1884,7 +1885,7 @@ fn legacy_deleted_and_live_duplicate_names_migrate_without_changing_old_identity
     drop(reopened);
     let again = State::open(dir.path().into(), None).unwrap();
     assert_eq!(
-        pts_sync_server::diary::list(&again.lock().unwrap()).unwrap(),
+        pts_sync_server::diary::list(&again, &again.lock().unwrap()).unwrap(),
         list
     );
     assert!(
@@ -1918,7 +1919,7 @@ fn diary_reserved_sync_components_are_rejected_and_generated_stems_are_safe() {
         let result = json!({"title":title,"text":"Текст без потери данных.","themes":[".pts-тема",".ltt-тема"],"model":"fixture","prompt_version":"both"});
         pts_sync_server::diary::publish(&state, &id, &result).unwrap();
     }
-    let files = pts_sync_server::diary::list(&state.lock().unwrap()).unwrap();
+    let files = pts_sync_server::diary::list(&state, &state.lock().unwrap()).unwrap();
     assert_eq!(files["files"].as_array().unwrap().len(), 4);
     for meta in files["files"].as_array().unwrap() {
         let path = meta["path"].as_str().unwrap();
@@ -1962,7 +1963,7 @@ async fn diary_reprocess_archives_exact_edited_file_after_success_and_survives_r
     h.state.lock().unwrap().execute("INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript) VALUES(?1,'diary','2026-12-10T00:00:00Z','hash',1,'transcribed','llm','Retained original transcript.')",[&id]).unwrap();
     let old = json!({"title":"Original title","text":"Old model text.","themes":["Old theme"],"model":"fixture","prompt_version":"old"});
     pts_sync_server::diary::publish(&h.state, &id, &old).unwrap();
-    let files = pts_sync_server::diary::list(&h.state.lock().unwrap()).unwrap();
+    let files = pts_sync_server::diary::list(&h.state, &h.state.lock().unwrap()).unwrap();
     let note = files["files"]
         .as_array()
         .unwrap()
@@ -2058,7 +2059,7 @@ async fn diary_reprocess_archives_exact_edited_file_after_success_and_survives_r
         .unwrap();
     let reopened = State::open(h.state.root.clone(), Some(models)).unwrap();
     assert!(worker::run_once(reopened.clone()).await.unwrap());
-    let files = pts_sync_server::diary::list(&reopened.lock().unwrap()).unwrap();
+    let files = pts_sync_server::diary::list(&reopened, &reopened.lock().unwrap()).unwrap();
     let archive: Vec<_> = files["files"]
         .as_array()
         .unwrap()
@@ -2124,7 +2125,7 @@ async fn diary_reprocess_archives_exact_edited_file_after_success_and_survives_r
         .unwrap();
     assert_eq!(replay, response);
     assert_eq!(
-        pts_sync_server::diary::list(&reopened.lock().unwrap()).unwrap(),
+        pts_sync_server::diary::list(&reopened, &reopened.lock().unwrap()).unwrap(),
         files
     );
     model_task.abort();

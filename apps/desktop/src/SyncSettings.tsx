@@ -9,9 +9,9 @@ import styles from './App.module.css';
 import syncStyles from './SyncSettings.module.css';
 
 type Settings = { origin: string; has_token: boolean; ca_pem: string; server_id: string | null; diary_folder: string; allow_loopback_http: boolean };
-type RecordConflict = { kind: string; id: string; local: unknown; local_hash: string; remote: { value: unknown }; blocked?: boolean };
+type RecordConflict = { kind: string; id: string; local: unknown; local_hash: string; remote: { value: unknown } | null; blocked?: boolean; reason?: string | null };
 type FileConflict = { id: string; name: string; local_text: string | null; current: { text: string | null }; copy_name: string; asset?: boolean; path_conflict?: boolean };
-type ArchivedConflict = { archive_id: string; id: string; local: unknown; remote: RecordConflict['remote']; detected_at?: string };
+type ArchivedConflict = Pick<RecordConflict, 'kind' | 'id' | 'local' | 'remote'> & { archive_id: string; detected_at?: string };
 type ConflictList = { records: RecordConflict[]; files: FileConflict[]; archive?: ArchivedConflict[] };
 type ConflictChoice = 'local' | 'server';
 type DiaryResult = { sent: number; received: number; conflicts: number; deletions: { id: string; name: string }[] };
@@ -19,12 +19,22 @@ type DiaryResult = { sent: number; received: number; conflicts: number; deletion
 const conflictLabels: Record<string, string> = { task: 'задача', project: 'проект', order: 'порядок задач', recurrence: 'повторяющаяся задача' };
 
 function seriesTitle({ id, local, remote }: Pick<RecordConflict, 'id' | 'local' | 'remote'>): string {
-  for (const value of [local, remote.value]) {
+  for (const value of [local, remote?.value]) {
     const records = value as Record<string, { title?: unknown } | null> | null;
     const title = records?.[`task:${id}`]?.title;
     if (typeof title === 'string' && title) return title;
   }
   return id;
+}
+
+function archiveTitle(item: ArchivedConflict): string {
+  if (item.kind === 'recurrence') return seriesTitle(item);
+  for (const value of [item.local, item.remote?.value]) {
+    const record = value as { title?: string; project?: { name?: string } } | null;
+    const title = record?.title ?? record?.project?.name;
+    if (typeof title === 'string' && title) return title;
+  }
+  return `${conflictLabels[item.kind] ?? 'шаблон'} · ${item.id}`;
 }
 
 function display(value: unknown): string {
@@ -68,8 +78,10 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
       setNotice(choice === 'local'
         ? 'Выбор сохранён. Локальные изменения серии будут отправлены при следующей синхронизации.'
         : 'Серверная версия серии принята. Локальные варианты доступны в архиве конфликтов.');
-    } else {
+    } else if (choice === 'local') {
       setNotice('Выбор сохранён. Нажмите «Синхронизировать базу», чтобы отправить локальную версию.');
+    } else {
+      setNotice(item.remote ? 'Серверная версия принята.' : 'Локальная запись удалена. Её версия доступна в архиве конфликтов.');
     }
   }
   async function synchronizeDatabase() {
@@ -131,29 +143,33 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
         return <article key={`${item.kind}:${item.id}`}>
           <h4>Конфликт: {conflictLabels[item.kind] ?? 'шаблон'}</h4>
           {recurrence && <p>{seriesTitle(item)}</p>}
+          {item.reason === 'dependent_records' && <p>Изменения затрагивают связанные записи. Если выбор нарушает связи, сначала исправьте их или разрешите связанные конфликты.</p>}
           <details>
             <summary>Сравнить версии</summary>
             <p>Локальная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{display(item.local)}</pre>
-            <p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{display(item.remote.value)}</pre>
+            <p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.remote ? display(item.remote.value) : 'Записи на сервере нет'}</pre>
           </details>
           {item.blocked ? <p>В серверной истории есть ошибка. Выбор версии недоступен.</p> : <>
             {recurrence && <p>Опубликованные выполнения сохраняются. Если одно повторение выполнено на двух устройствах, локальный вариант останется в архиве. При выборе серверной версии все ещё не отправленные выполнения этой серии останутся только в архиве.</p>}
             <div className={styles.databaseActions}>
               <button type="button" disabled={locked} onClick={() => void run(() => resolveRecord(item, 'local'))}>{recurrence ? 'Оставить локальную версию серии' : 'Оставить локальную'}</button>
-              <button type="button" disabled={locked} onClick={() => void run(() => resolveRecord(item, 'server'))}>{recurrence ? 'Принять серверную версию серии' : 'Принять серверную'}</button>
+              <button type="button" disabled={locked} onClick={() => void run(() => resolveRecord(item, 'server'))}>{recurrence ? 'Принять серверную версию серии' : item.remote ? 'Принять серверную' : 'Удалить локальную запись'}</button>
             </div>
           </>}
         </article>;
       })}
       {conflicts.files.map(item => <article key={item.id}><h4>Конфликт дневника: {item.name}</h4><p>Серверная копия сохранена: {item.copy_name}</p>{item.path_conflict && <p>Путь занят другим файлом сервера. Локальная версия будет сохранена с новым именем; серверная останется отдельным файлом.</p>}{item.asset ? <p>Локальный файл и серверная копия сохранены для сравнения в папке дневника.</p> : <details><summary>Сравнить версии</summary><p>Локальная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.local_text ?? 'Удалено'}</pre><p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.current.text ?? 'Удалено'}</pre></details>}<div className={styles.databaseActions}>{(['local', 'server'] as const).map(choice => <button key={choice} disabled={locked} onClick={() => void run(async () => { await syncRequest(item.asset ? 'assets.resolve' : 'diary.resolve', { id: item.id, choice }); await refreshConflicts(); setNotice('Конфликт дневника разрешён.'); })}>{choice === 'local' ? (item.path_conflict ? 'Сохранить локальную с новым именем' : 'Оставить локальную') : 'Принять серверную'}</button>)}</div></article>)}
-      {Boolean(conflicts.archive?.length) && <section aria-label="Архив конфликтов повторений">
-        <h4>Архив конфликтов повторений</h4>
-        <p>Снимки версий хранятся в этой базе и доступны для просмотра.</p>
-        {conflicts.archive?.map(item => <details key={item.archive_id}>
-          <summary>{seriesTitle(item)}{item.detected_at && <> · <time dateTime={item.detected_at}>{new Date(item.detected_at).toLocaleString('ru-RU')}</time></>}</summary>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{display(item)}</pre>
-        </details>)}
-      </section>}
+      {([
+        ['Архив конфликтов записей', conflicts.archive?.filter(item => item.kind !== 'recurrence')],
+        ['Архив конфликтов повторений', conflicts.archive?.filter(item => item.kind === 'recurrence')],
+      ] as const).map(([label, entries]) => entries && entries.length > 0 &&
+        <section key={label} aria-label={label}>
+          <h4>{label}</h4>
+          {entries.map(item => <details key={item.archive_id}>
+            <summary>{archiveTitle(item)}{item.detected_at && <> · <time dateTime={item.detected_at}>{new Date(item.detected_at).toLocaleString('ru-RU')}</time></>}</summary>
+            <pre style={{ whiteSpace: 'pre-wrap' }}>{display(item)}</pre>
+          </details>)}
+        </section>)}
       {settings.server_id && <DiaryReprocess key={`reprocess-${settings.server_id}`} serverId={settings.server_id} disabled={locked || dirty || processingDirty || !settings.has_token || !settings.diary_folder} onBusyChange={next => { setProcessingBusy(next); onBusyChange(busy || next); }} />}
       {settings.server_id && <ProcessingSettings key={settings.server_id} serverId={settings.server_id} disabled={locked || dirty} onDirtyChange={next => { setProcessingDirty(next); onDirtyChange(dirty || next); }} onBusyChange={next => { setProcessingBusy(next); onBusyChange(busy || next); }} />}
     </>}

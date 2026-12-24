@@ -238,13 +238,16 @@ fn unsupported(error: &std::io::Error) -> bool {
     )
 }
 fn rename(dir: &File, from: &str, to: &str, flags: u32) -> Result<()> {
+    rename_between(dir, from, dir, to, flags)
+}
+fn rename_between(from_dir: &File, from: &str, to_dir: &File, to: &str, flags: u32) -> Result<()> {
     let a = cstr(from)?;
     let b = cstr(to)?;
     if unsafe {
         libc::renameat2(
-            dir.as_raw_fd(),
+            from_dir.as_raw_fd(),
             a.as_ptr(),
-            dir.as_raw_fd(),
+            to_dir.as_raw_fd(),
             b.as_ptr(),
             flags,
         )
@@ -260,11 +263,17 @@ fn rename(dir: &File, from: &str, to: &str, flags: u32) -> Result<()> {
         if to.starts_with(".pts-previous-") && !from.starts_with(".pts-") {
             // Capture the exact user inode into an unpredictable private archive
             // name. No user-visible destination is replaced in this fallback.
-            if open_at(dir, to, libc::O_RDONLY).is_ok() {
+            if open_at(to_dir, to, libc::O_RDONLY).is_ok() {
                 return Err(conflict("Имя архива занято"));
             }
-            if unsafe { libc::renameat(dir.as_raw_fd(), a.as_ptr(), dir.as_raw_fd(), b.as_ptr()) }
-                != 0
+            if unsafe {
+                libc::renameat(
+                    from_dir.as_raw_fd(),
+                    a.as_ptr(),
+                    to_dir.as_raw_fd(),
+                    b.as_ptr(),
+                )
+            } != 0
             {
                 return Err(error(
                     "Не удалось архивировать файл; выберите папку на файловой системе с поддержкой rename",
@@ -273,31 +282,78 @@ fn rename(dir: &File, from: &str, to: &str, flags: u32) -> Result<()> {
         } else {
             // linkat is exclusive: an external editor winning the destination
             // path keeps its inode. Only our private temporary name is unlinked.
-            if unsafe { libc::linkat(dir.as_raw_fd(), a.as_ptr(), dir.as_raw_fd(), b.as_ptr(), 0) }
-                != 0
+            if unsafe {
+                libc::linkat(
+                    from_dir.as_raw_fd(),
+                    a.as_ptr(),
+                    to_dir.as_raw_fd(),
+                    b.as_ptr(),
+                    0,
+                )
+            } != 0
             {
                 return Err(conflict(
                     "Имя занято или файловая система не поддерживает безопасное создание; копия сохранена в .pts-write",
                 ));
             }
-            if unsafe { libc::unlinkat(dir.as_raw_fd(), a.as_ptr(), 0) } != 0 {
+            if unsafe { libc::unlinkat(from_dir.as_raw_fd(), a.as_ptr(), 0) } != 0 {
                 return Err(error("Файл создан; временное имя осталось в .pts-write"));
             }
         }
     }
-    dir.sync_all().map_err(io_error)
+    if from_dir.as_raw_fd() != to_dir.as_raw_fd() {
+        to_dir.sync_all().map_err(io_error)?;
+    }
+    from_dir.sync_all().map_err(io_error)
 }
 fn archive(base: &File, path: &str, expected: &str) -> Result<()> {
+    archive_to(base, path, expected, false)
+}
+
+fn archive_to(base: &File, path: &str, expected: &str, at_root: bool) -> Result<()> {
     if read_local(base, path)?.0 != expected {
         return Err(conflict("Локальный файл изменился перед перемещением"));
     }
     let (dir, name) = parent(base, path, false)?;
+    let destination = if at_root { base } else { &dir };
     let backup = format!(".pts-previous-{}", Uuid::new_v4());
-    rename(&dir, &name, &backup, libc::RENAME_NOREPLACE)?;
-    if hash_reader(open_at(&dir, &backup, libc::O_RDONLY)?)?.0 != expected {
+    rename_between(&dir, &name, destination, &backup, libc::RENAME_NOREPLACE)?;
+    if hash_reader(open_at(destination, &backup, libc::O_RDONLY)?)?.0 != expected {
         return Err(conflict("Параллельная правка сохранена в .pts-previous"));
     }
+    if at_root {
+        for dir_path in Path::new(path)
+            .ancestors()
+            .skip(1)
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            let (parent, name) = parent(base, dir_path.to_str().unwrap(), false)?;
+            if !remove_empty_dir(&parent, &name)? {
+                break;
+            }
+        }
+    }
     Ok(())
+}
+
+fn remove_empty_dir(dir: &File, name: &str) -> Result<bool> {
+    let leaf = cstr(name)?;
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), leaf.as_ptr(), libc::AT_REMOVEDIR) } == 0 {
+        dir.sync_all().map_err(io_error)?;
+        return Ok(true);
+    }
+    let err = std::io::Error::last_os_error();
+    if matches!(
+        err.raw_os_error(),
+        Some(libc::ENOENT | libc::ENOTDIR | libc::ENOTEMPTY | libc::EEXIST)
+    ) {
+        return Ok(false);
+    }
+    Err(io_error(err))
+}
+
+fn path_prefix_collision(a: &str, b: &str) -> bool {
+    a != b && (Path::new(a).starts_with(b) || Path::new(b).starts_with(a))
 }
 fn publish(base: &File, path: &str, spool: &Path, expected: Option<&str>) -> Result<()> {
     let (dir, name) = parent(base, path, true)?;
@@ -335,6 +391,7 @@ fn publish(base: &File, path: &str, spool: &Path, expected: Option<&str>) -> Res
             ));
         }
     } else {
+        remove_empty_dir(&dir, &name)?;
         rename(&dir, &tmp, &name, libc::RENAME_NOREPLACE)?;
     }
     Ok(())
@@ -497,7 +554,7 @@ fn install(
     }
     if meta.deleted {
         if let Some((path, hash)) = actual {
-            archive(base, &path, &hash)?;
+            archive_to(base, &path, &hash, true)?;
         }
     } else {
         let expected = actual
@@ -520,11 +577,18 @@ fn install(
             }
         }
         let spool = download(root, remote, &meta)?;
+        let moving_across_prefix = actual
+            .as_ref()
+            .is_some_and(|(path, _)| path_prefix_collision(path, &meta.path));
+        if moving_across_prefix {
+            let (path, hash) = actual.as_ref().unwrap();
+            archive_to(base, path, hash, true)?;
+        }
         publish(base, &meta.path, &root.join(&spool), expected)?;
         discard_spool(root, &spool);
         if let Some((path, hash)) = actual {
-            if path != meta.path {
-                archive(base, &path, &hash)?;
+            if path != meta.path && !moving_across_prefix {
+                archive_to(base, &path, &hash, true)?;
             }
         }
     }
@@ -679,6 +743,21 @@ fn prepare(
     );
     save(root, s, m)
 }
+fn read_listing(remote: &Remote) -> Result<(Vec<Meta>, HashSet<Uuid>)> {
+    let listing = remote.request(Method::GET, "/v1/diary/assets", None)?;
+    let metas = serde_json::from_value(listing["files"].clone())
+        .map_err(|_| error("Некорректный список файлов дневника"))?;
+    let blocked = listing
+        .get("projection_conflicts")
+        .map(|ids| {
+            serde_json::from_value(ids.clone())
+                .map_err(|_| error("Некорректный список конфликтов путей дневника"))
+        })
+        .transpose()?
+        .unwrap_or_default();
+    Ok((metas, blocked))
+}
+
 pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) -> Result<Value> {
     let base = folder(s)?;
     let mut m = load(root, s)?;
@@ -697,12 +776,25 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
             }
         }
     }
-    for id in m.pending.keys().copied().collect::<Vec<_>>() {
-        send_pending(root, s, remote, &base, &mut m, id)?;
+    let (mut metas, mut blocked) = read_listing(remote)?;
+    let pending = m
+        .pending
+        .iter()
+        .filter_map(|(id, p)| {
+            (!blocked.contains(id)
+                && !metas.iter().any(|meta| {
+                    blocked.contains(&meta.id)
+                        && (p.path == meta.path || path_prefix_collision(&p.path, &meta.path))
+                }))
+            .then_some(*id)
+        })
+        .collect::<Vec<_>>();
+    if !pending.is_empty() {
+        for id in pending {
+            send_pending(root, s, remote, &base, &mut m, id)?;
+        }
+        (metas, blocked) = read_listing(remote)?;
     }
-    let listing = remote.request(Method::GET, "/v1/diary/assets", None)?;
-    let metas: Vec<Meta> = serde_json::from_value(listing["files"].clone())
-        .map_err(|_| error("Некорректный список файлов дневника"))?;
     if metas.len() > 50000 {
         return Err(error("Слишком много файлов дневника"));
     }
@@ -714,8 +806,16 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
             return Err(error("Повторяющийся ID или путь сервера"));
         }
     }
-    if upgrading {
+    let mut unbridged_paths = HashSet::new();
+    if upgrading || super::diary::has_manifest(root, s)? {
         for (id, mut path, hash, remote_path, revision) in super::diary::asset_baselines(root, s)? {
+            if !ids.contains(&id) {
+                unbridged_paths.insert(path);
+                continue;
+            }
+            if !upgrading {
+                continue;
+            }
             if let Some(meta) = metas.iter().find(|f| f.id == id) {
                 let mut baseline = meta.clone();
                 // A deleted legacy UUID can share its old filename with a live
@@ -740,8 +840,32 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
                 );
             }
         }
-        save(root, s, &m)?;
+        if upgrading {
+            save(root, s, &m)?;
+        }
     }
+    let blocked_paths: Vec<String> = metas
+        .iter()
+        .filter(|meta| blocked.contains(&meta.id))
+        .map(|meta| meta.path.clone())
+        .chain(
+            m.entries
+                .iter()
+                .filter(|(id, _)| blocked.contains(id))
+                .map(|(_, e)| e.path.clone()),
+        )
+        .collect();
+    let blocked_hashes: HashSet<_> = m
+        .entries
+        .iter()
+        .filter(|(id, _)| blocked.contains(id))
+        .filter_map(|(_, entry)| entry.hash.clone())
+        .collect();
+    let path_blocked = |path: &str| {
+        blocked_paths
+            .iter()
+            .any(|blocked| blocked == path || path_prefix_collision(blocked, path))
+    };
     let mut local = scan(&base)?;
     let mut sent = 0;
     let mut received = 0;
@@ -755,6 +879,9 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
     .map_err(|_| error("Некорректное подтверждение удаления"))?;
     for meta in metas {
         let id = meta.id;
+        if blocked.contains(&id) || path_blocked(&meta.path) {
+            continue;
+        }
         if let Some(c) = m
             .conflicts
             .values()
@@ -789,6 +916,9 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
             continue;
         }
         let old = m.entries.get(&id).cloned();
+        if old.as_ref().is_some_and(|entry| path_blocked(&entry.path)) {
+            continue;
+        }
         let mut path = old
             .as_ref()
             .map(|e| e.path.clone())
@@ -797,7 +927,7 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
             if entry.hash.is_some() && !local.contains_key(&path) {
                 let candidates = local
                     .iter()
-                    .filter(|(_, v)| Some(&v.0) == entry.hash.as_ref())
+                    .filter(|(path, v)| !path_blocked(path) && Some(&v.0) == entry.hash.as_ref())
                     .map(|(p, _)| p.clone())
                     .collect::<Vec<_>>();
                 if candidates.len() == 1 {
@@ -831,6 +961,47 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
                 continue;
             }
         }
+        if !meta.deleted {
+            let blocker = local
+                .iter()
+                .find(|(other, _)| path_prefix_collision(other, &meta.path))
+                .map(|(path, actual)| (path.clone(), actual.clone()));
+            if let Some((other, bytes)) = blocker {
+                if path_blocked(&other)
+                    || unbridged_paths.contains(&other)
+                    || m.entries.values().any(|e| e.path == other)
+                    || m.conflicts.values().any(|c| c.name == other)
+                {
+                    continue;
+                }
+                let local_id = Uuid::new_v4();
+                prepare(
+                    root,
+                    s,
+                    &base,
+                    &mut m,
+                    local_id,
+                    0,
+                    other.clone(),
+                    Some(bytes.clone()),
+                )?;
+                preserve_for(
+                    root,
+                    s,
+                    remote,
+                    &base,
+                    &mut m,
+                    meta,
+                    other.clone(),
+                    Some(bytes.0),
+                    local_id,
+                )?;
+                m.conflicts.get_mut(&local_id).unwrap().pending = m.pending.remove(&local_id);
+                save(root, s, &m)?;
+                local.remove(&other);
+                continue;
+            }
+        }
         install(
             root,
             s,
@@ -848,9 +1019,14 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
         .values()
         .map(|e| e.path.clone())
         .chain(m.conflicts.values().map(|c| c.name.clone()))
+        .chain(m.pending.values().map(|p| p.path.clone()))
         .collect();
     for (path, actual) in local {
-        if managed.contains(&path) {
+        if managed.contains(&path)
+            || unbridged_paths.contains(&path)
+            || path_blocked(&path)
+            || blocked_hashes.contains(&actual.0)
+        {
             continue;
         }
         let id = Uuid::new_v4();
@@ -858,8 +1034,10 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
         send_pending(root, s, remote, &base, &mut m, id)?;
         sent += 1;
     }
+    let mut blocked: Vec<_> = blocked.into_iter().collect();
+    blocked.sort_unstable();
     Ok(
-        json!({"sent":sent,"received":received,"conflicts":m.conflicts.len(),"deletions":deletions,"assets":true}),
+        json!({"sent":sent,"received":received,"conflicts":m.conflicts.len(),"deletions":deletions,"assets":true,"projection_conflicts":blocked}),
     )
 }
 pub(super) fn conflicts(root: &Path, s: &Settings) -> Result<Vec<Value>> {
@@ -887,9 +1065,12 @@ pub(super) fn resolve(root: &Path, s: &Settings, remote: &Remote, params: &Value
     if actual.as_ref().map(|v| &v.0) != c.local_hash.as_ref() {
         return Err(conflict("Файл изменился; повторите синхронизацию"));
     }
-    let listing = remote.request(Method::GET, "/v1/diary/assets", None)?;
-    let metas: Vec<Meta> = serde_json::from_value(listing["files"].clone())
-        .map_err(|_| error("Некорректный список файлов"))?;
+    let (metas, blocked) = read_listing(remote)?;
+    if blocked.contains(&id) || blocked.contains(&c.current.id) {
+        return Err(conflict(
+            "Конфликт путей на сервере требует переименования или удаления файла",
+        ));
+    }
     let own_remote = metas.iter().find(|f| f.id == id).cloned();
     let fresh = metas
         .into_iter()
@@ -923,14 +1104,10 @@ pub(super) fn resolve(root: &Path, s: &Settings, remote: &Remote, params: &Value
                 let suffix = Path::new(&c.name)
                     .extension()
                     .and_then(|v| v.to_str())
+                    .filter(|ext| ext.len() < 200)
                     .map(|v| format!(".{v}"))
                     .unwrap_or_default();
-                let leaf = format!("local-{}{}", Uuid::new_v4(), suffix);
-                let new_path = Path::new(&c.name)
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .map(|p| format!("{}/{}", p.to_string_lossy(), leaf))
-                    .unwrap_or(leaf);
+                let new_path = format!("local-{}{}", Uuid::new_v4(), suffix);
                 prepare(
                     root,
                     s,
@@ -946,14 +1123,23 @@ pub(super) fn resolve(root: &Path, s: &Settings, remote: &Remote, params: &Value
                 m.pending.insert(id, attempt.clone());
                 save(root, s, &m)?;
                 publish(&base, &new_path, &root.join(&attempt.spool), None)?;
-                archive(&base, &c.name, &actual.0)?;
+                archive_to(&base, &c.name, &actual.0, true)?;
                 m.conflicts.remove(&id);
                 save(root, s, &m)?;
                 send_pending(root, s, remote, &base, &mut m, id)?;
             }
             Some("server") => {
+                if !fresh.deleted
+                    && local
+                        .keys()
+                        .any(|path| path != &c.name && path_prefix_collision(path, &fresh.path))
+                {
+                    return Err(conflict(
+                        "Другой локальный файл занимает путь серверной версии",
+                    ));
+                }
                 if let Some((hash, _)) = &actual {
-                    archive(&base, &c.name, hash)?;
+                    archive_to(&base, &c.name, hash, true)?;
                 }
                 if let Some(own) = own_remote.filter(|meta| meta.id != fresh.id) {
                     install(root, s, remote, &base, &mut m, own, None)?;
@@ -1235,6 +1421,226 @@ pub(super) mod http_tests {
         }
     }
     #[test]
+    fn downloads_that_meet_a_local_prefix_conflict_preserve_both_files() {
+        for (local_path, remote_path, choice) in [
+            ("sample/note.md", "sample", "server"),
+            ("sample", "sample/note.md", "local"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = Settings {
+                server_id: Some(Uuid::new_v4()),
+                diary_folder: dir.path().to_str().unwrap().into(),
+                token: "test-key".into(),
+                allow_loopback_http: true,
+                ..Default::default()
+            };
+            let local = dir.path().join(local_path);
+            fs::create_dir_all(local.parent().unwrap()).unwrap();
+            fs::write(&local, b"local").unwrap();
+            let remote_meta = meta(Uuid::new_v4(), remote_path, 1, b"remote");
+            let listing = (
+                "GET",
+                "/v1/diary/assets",
+                200,
+                json_bytes(json!({"files":[remote_meta]})),
+            );
+            let download = ("GET", "/v1/diary/assets/", 200, b"remote".to_vec());
+            let (origin, handle) = peer(vec![listing.clone(), download.clone()]);
+            s.origin = origin;
+            let remote = Remote::new(s.clone()).unwrap();
+            let result = run(root.path(), &s, &remote, &json!({})).unwrap();
+            handle.join().unwrap();
+            assert_eq!(result["conflicts"], 1);
+            let conflict = load(root.path(), &s)
+                .unwrap()
+                .conflicts
+                .into_values()
+                .next()
+                .unwrap();
+            assert_eq!(conflict.name, local_path);
+            assert_eq!(fs::read(&local).unwrap(), b"local");
+            assert_eq!(
+                fs::read(dir.path().join(&conflict.copy_name)).unwrap(),
+                b"remote"
+            );
+
+            let id = conflict.id;
+            let write_or_read = if choice == "local" {
+                (
+                    "PUT",
+                    "/v1/diary/assets/",
+                    200,
+                    json_bytes(json!({"file":meta(id,"",1,b"local"),"reflect_path":true})),
+                )
+            } else {
+                download
+            };
+            let (origin, handle) = peer(vec![listing, write_or_read]);
+            s.origin = origin;
+            let remote = Remote::new(s.clone()).unwrap();
+            resolve(
+                root.path(),
+                &s,
+                &remote,
+                &json!({ "id": id, "choice": choice }),
+            )
+            .unwrap();
+            handle.join().unwrap();
+            let manifest = load(root.path(), &s).unwrap();
+            assert!(manifest.conflicts.is_empty());
+            if choice == "local" {
+                let path = &manifest.entries[&id].path;
+                assert!(!path.contains('/'));
+                assert_eq!(fs::read(dir.path().join(path)).unwrap(), b"local");
+            } else {
+                assert_eq!(fs::read(dir.path().join(remote_path)).unwrap(), b"remote");
+            }
+            assert!(fs::read_dir(dir.path()).unwrap().any(|entry| {
+                let entry = entry.unwrap();
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".pts-previous-")
+                    && fs::read(entry.path()).unwrap() == b"local"
+            }));
+        }
+    }
+
+    #[test]
+    fn blocked_projections_do_not_send_or_infer_local_deletions() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Settings {
+            server_id: Some(Uuid::new_v4()),
+            diary_folder: dir.path().to_str().unwrap().into(),
+            token: "test-key".into(),
+            allow_loopback_http: true,
+            ..Default::default()
+        };
+        let parent = meta(Uuid::new_v4(), "sample", 1, b"parent");
+        let child = meta(Uuid::new_v4(), "sample/note.md", 1, b"child");
+        let mut m = Manifest::default();
+        for remote in [&parent, &child] {
+            m.entries.insert(
+                remote.id,
+                Entry {
+                    remote: remote.clone(),
+                    path: remote.path.clone(),
+                    hash: Some(remote.sha256.clone()),
+                },
+            );
+        }
+        prepare(
+            root.path(),
+            &s,
+            &folder(&s).unwrap(),
+            &mut m,
+            parent.id,
+            1,
+            parent.path.clone(),
+            None,
+        )
+        .unwrap();
+        let request_id = m.pending[&parent.id].request_id;
+        fs::create_dir(dir.path().join("sample")).unwrap();
+        fs::write(dir.path().join("sample/local.md"), b"local").unwrap();
+        let (origin, handle) = peer(vec![(
+            "GET",
+            "/v1/diary/assets",
+            200,
+            json_bytes(json!({"files":[parent,child],"projection_conflicts":[parent.id,child.id]})),
+        )]);
+        s.origin = origin;
+        let remote = Remote::new(s.clone()).unwrap();
+        let result = run(
+            root.path(),
+            &s,
+            &remote,
+            &json!({"confirm_deletions":[child.id]}),
+        )
+        .unwrap();
+        assert_eq!(handle.join().unwrap().len(), 1);
+        assert_eq!(result["sent"], 0);
+        assert_eq!(result["received"], 0);
+        assert_eq!(result["deletions"], json!([]));
+        assert_eq!(result["projection_conflicts"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            load(root.path(), &s).unwrap().pending[&parent.id].request_id,
+            request_id
+        );
+        assert_eq!(
+            fs::read(dir.path().join("sample/local.md")).unwrap(),
+            b"local"
+        );
+    }
+
+    #[test]
+    fn remote_move_and_delete_leave_room_for_a_replacement_file() {
+        for deleted in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = Settings {
+                server_id: Some(Uuid::new_v4()),
+                diary_folder: dir.path().to_str().unwrap().into(),
+                token: "test-key".into(),
+                allow_loopback_http: true,
+                ..Default::default()
+            };
+            fs::create_dir(dir.path().join("sample")).unwrap();
+            fs::write(dir.path().join("sample/old.md"), b"old bytes").unwrap();
+            let original = meta(Uuid::new_v4(), "sample/old.md", 1, b"old bytes");
+            let mut manifest = Manifest::default();
+            manifest.entries.insert(
+                original.id,
+                Entry {
+                    path: original.path.clone(),
+                    hash: Some(original.sha256.clone()),
+                    remote: original.clone(),
+                },
+            );
+            save(root.path(), &s, &manifest).unwrap();
+            let replacement = meta(Uuid::new_v4(), "sample", 1, b"replacement");
+            let mut changed = meta(
+                original.id,
+                if deleted { &original.path } else { "z.md" },
+                2,
+                b"old bytes",
+            );
+            changed.deleted = deleted;
+            let listing = (
+                "GET",
+                "/v1/diary/assets",
+                200,
+                json_bytes(json!({"files":[replacement,changed]})),
+            );
+            let mut script = vec![listing.clone()];
+            if !deleted {
+                script.push(("GET", "/v1/diary/assets/", 200, b"old bytes".to_vec()));
+            }
+            script.extend([
+                listing,
+                ("GET", "/v1/diary/assets/", 200, b"replacement".to_vec()),
+            ]);
+            let (origin, handle) = peer(script);
+            s.origin = origin;
+            let remote = Remote::new(s.clone()).unwrap();
+            run(root.path(), &s, &remote, &json!({})).unwrap();
+            run(root.path(), &s, &remote, &json!({})).unwrap();
+            handle.join().unwrap();
+            assert_eq!(fs::read(dir.path().join("sample")).unwrap(), b"replacement");
+            assert!(fs::read_dir(dir.path()).unwrap().any(|entry| {
+                let entry = entry.unwrap();
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".pts-previous-")
+                    && fs::read(entry.path()).unwrap() == b"old bytes"
+            }));
+        }
+    }
+
+    #[test]
     fn occupied_path_conflict_keeps_both_ids_and_resolves_by_safe_rename_or_server_copy() {
         for choice in ["local", "server"] {
             let root = tempfile::tempdir().unwrap();
@@ -1450,6 +1856,12 @@ pub(super) mod http_tests {
         let first = meta(id, "Recordings/аудио.mp3", 1, &original);
         let (origin, handle) = peer(vec![
             (
+                "GET",
+                "/v1/diary/assets",
+                200,
+                json_bytes(json!({"files":[first]})),
+            ),
+            (
                 "PUT",
                 "/v1/diary/assets/",
                 200,
@@ -1466,8 +1878,8 @@ pub(super) mod http_tests {
         let remote = Remote::new(s.clone()).unwrap();
         run(root.path(), &s, &remote, &json!({})).unwrap();
         let retry = handle.join().unwrap();
-        assert_eq!(lost[1], retry[0]);
-        assert_eq!(retry[0].1, original);
+        assert_eq!(lost[1], retry[1]);
+        assert_eq!(retry[1].1, original);
         assert!(load(root.path(), &s).unwrap().pending.is_empty());
         let edited = [255, 0, 9, 8];
         let server = [128, 1, 2, 3, 4];
