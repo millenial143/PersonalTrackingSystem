@@ -68,6 +68,97 @@ fn automatic_retry_reuses_durable_pending_after_a_lost_acknowledgement() {
 }
 
 #[test]
+fn periodic_sync_downloads_diary_and_leaves_local_deletion_unconfirmed() {
+    let mut f = Fixture::new();
+    let server = f.settings.server_id.unwrap();
+    let result = snapshot(server, &f.prepare(server));
+    let info = json!({"capabilities":{}});
+    let old_id = "00000000-0000-4000-8000-000000000001";
+    let new_id = "00000000-0000-4000-8000-000000000002";
+    let document = |id, name| {
+        let body = format!("---\npts_file_id: {id}\n---\n\nSynthetic note\n");
+        json!({
+            "file": {
+                "id": id, "recording_id": id, "kind": "diary", "name": name,
+                "revision": 1, "sha256": pts_storage::hash(body.as_bytes()),
+                "deleted": false, "updated_at": "2026-01-01T00:00:00Z"
+            },
+            "text": body
+        })
+    };
+    let old = document(old_id, "old.md");
+    let new = document(new_id, "new.md");
+    let (origin, handle) = peer_with_timeout(
+        vec![
+            ("GET /v1/snapshot", json!(f.empty(server))),
+            ("POST /v1/sync", json!(result)),
+            ("GET /v1/info", info.clone()),
+            ("GET /v1/snapshot", json!(result)),
+            ("GET /v1/info", info.clone()),
+            ("GET /v1/diary/files", json!({"files":[old["file"]]})),
+            (
+                "GET /v1/diary/files/00000000-0000-4000-8000-000000000001",
+                old.clone(),
+            ),
+            ("GET /v1/snapshot", json!(result)),
+            ("POST /v1/sync", json!(result)),
+            ("GET /v1/info", info.clone()),
+            ("GET /v1/snapshot", json!(result)),
+            ("GET /v1/info", info),
+            (
+                "GET /v1/diary/files",
+                json!({"files":[old["file"],new["file"]]}),
+            ),
+            (
+                "GET /v1/diary/files/00000000-0000-4000-8000-000000000002",
+                new.clone(),
+            ),
+        ],
+        Duration::from_secs(45),
+    );
+    f.connect(origin);
+    let folder = f.dir.path().canonicalize().unwrap().join("diary");
+    fs::create_dir(&folder).unwrap();
+    f.settings.diary_folder = folder.to_str().unwrap().into();
+    write_json(&f.dir.path().join("sync-settings.json"), &f.settings).unwrap();
+    let manifest = f.dir.path().join(format!(
+        "sync-diary-{}.json",
+        pts_storage::hash(format!("{server}:{}", folder.display()).as_bytes())
+    ));
+
+    let scheduler = automatic::Scheduler::start(f.dir.path().to_owned());
+    let wait_for_entry = |id: &str, budget: Duration| {
+        let deadline = Instant::now() + budget;
+        loop {
+            if let Ok(contents) = read_json::<Value>(&manifest)
+                && contents["entries"].get(id).is_some()
+            {
+                return contents;
+            }
+            assert!(Instant::now() < deadline, "Missing diary entry {id}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait_for_entry(old_id, Duration::from_secs(5));
+    assert_eq!(
+        fs::read_to_string(folder.join("old.md")).unwrap(),
+        old["text"].as_str().unwrap()
+    );
+    fs::remove_file(folder.join("old.md")).unwrap();
+    let manifest = wait_for_entry(new_id, Duration::from_secs(45));
+    drop(scheduler);
+
+    assert_eq!(
+        fs::read_to_string(folder.join("new.md")).unwrap(),
+        new["text"].as_str().unwrap()
+    );
+    assert!(!folder.join("old.md").exists());
+    assert_eq!(manifest["entries"][old_id]["remote"]["deleted"], false);
+    assert_eq!(manifest["pending"], json!({}));
+    assert_eq!(handle.join().unwrap().len(), 2);
+}
+
+#[test]
 fn daemon_syncs_startup_and_debounced_owner_and_mcp_writes_without_blocking_rpc() {
     use std::os::unix::fs::PermissionsExt;
     use std::{
@@ -318,13 +409,20 @@ fn snapshot(server_id: Uuid, pending: &storage::Pending) -> Snapshot {
 
 // Scripted loopback peer: no real server, user database, token, or live transfer.
 fn peer(script: Vec<(&'static str, Value)>) -> (String, thread::JoinHandle<Vec<Value>>) {
+    peer_with_timeout(script, Duration::from_secs(5))
+}
+
+fn peer_with_timeout(
+    script: Vec<(&'static str, Value)>,
+    timeout: Duration,
+) -> (String, thread::JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let handle = thread::spawn(move || {
         let mut payloads = vec![];
         for (expected, response) in script {
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + timeout;
             let mut socket = loop {
                 match listener.accept() {
                     Ok((socket, _)) => break socket,

@@ -2,7 +2,7 @@
 use super::*;
 use std::{sync::mpsc, thread, time::Instant};
 
-const PERIOD: Duration = Duration::from_secs(60);
+const PERIOD: Duration = Duration::from_secs(30);
 const DEBOUNCE: Duration = Duration::from_secs(2);
 
 enum Signal {
@@ -174,8 +174,8 @@ mod tests {
         let mut d = Deadline::new(start);
         assert!(d.due(start));
         d.finished(start);
-        assert!(!d.due(start + Duration::from_secs(59)));
-        assert!(d.due(start + PERIOD));
+        assert!(!d.due(start + Duration::from_secs(29)));
+        assert!(d.due(start + Duration::from_secs(30)));
         d.changed(start + Duration::from_secs(1));
         d.changed(start + Duration::from_secs(2));
         assert!(!d.due(start + Duration::from_secs(3)));
@@ -186,7 +186,7 @@ mod tests {
             d.wait(start + Duration::from_secs(3)),
             Duration::from_secs(1)
         );
-        d.changed(start + Duration::from_secs(59));
+        d.changed(start + Duration::from_secs(29));
         assert!(d.due(start + PERIOD));
     }
     #[test]
