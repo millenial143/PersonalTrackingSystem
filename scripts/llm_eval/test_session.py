@@ -81,7 +81,9 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(self.supervisor.run(), 0)
         self.assert_restored("STOP")
         self.assertNotIn("LLAMA_ARG_CACHE_RAM", session.subprocess.Popen.call_args.kwargs["env"])
+        self.assertNotIn("LLAMA_ARG_FIT_TARGET", session.subprocess.Popen.call_args.kwargs["env"])
         self.assertNotIn("prompt_cache_mib", self.read_state())
+        self.assertNotIn("backend_fit_target_mib", self.read_state())
         self.assertEqual(self.read_state()["server_pid"], 999)
         self.assertEqual(self.read_state()["version"], "test-version")
         self.assertEqual(self.http.call_args_list, [
@@ -162,12 +164,14 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.read_state()["server_pid"], 1234)
         self.assertEqual(self.read_state()["unit"], unit)
         self.assertEqual(self.read_state()["prompt_cache_mib"], 0)
+        self.assertEqual(self.read_state()["backend_fit_target_mib"], 3072)
         launch = service.call_args_list[1].args
         self.assertIn(f"--unit={unit}", launch)
         self.assertIn("--property=RuntimeMaxSec=600s", launch)
         self.assertEqual(launch[-3:], ("--", "/usr/bin/ollama", "serve"))
         self.assertIn("--setenv=OLLAMA_GPU_OVERHEAD=3221225472", launch)
         self.assertIn("--setenv=LLAMA_ARG_CACHE_RAM=0", launch)
+        self.assertIn("--setenv=LLAMA_ARG_FIT_TARGET=3072", launch)
         self.assertIn("--setenv=OLLAMA_NOPRUNE=1", launch)
         for limit in ("CPUQuota=200%", "Nice=10", "IOSchedulingClass=idle", "MemoryHigh=7G",
                       "MemoryMax=9G", "MemorySwapMax=512M", "OOMPolicy=kill"):

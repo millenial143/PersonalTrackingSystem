@@ -34,6 +34,7 @@ BROWSER_LIMITS = (
     "MemoryMax=9G", "MemorySwapMax=512M", "OOMPolicy=kill",
     "KillMode=control-group", "TimeoutStopSec=8s",
 )
+BROWSER_BACKEND_FIT_TARGET_MIB = 3072
 CGROUP_PROBE = """
 import os
 from pathlib import Path
@@ -168,7 +169,10 @@ class Session:
         if browser_friendly:
             fingerprint = sha256(os.fsencode(out.resolve())).hexdigest()[:10]
             self.unit = f"pts-llm-eval-{fingerprint}-{os.getpid()}-{uuid4().hex[:8]}.service"
-            self.state.update(unit=self.unit, browser_friendly=True, prompt_cache_mib=0)
+            self.state.update(
+                unit=self.unit, browser_friendly=True, prompt_cache_mib=0,
+                backend_fit_target_mib=BROWSER_BACKEND_FIT_TARGET_MIB,
+            )
 
     def stop_reason(self, monitor=False):
         if self.stop_requested:
@@ -221,6 +225,7 @@ class Session:
         if self.unit:
             env["OLLAMA_GPU_OVERHEAD"] = "3221225472"
             env["LLAMA_ARG_CACHE_RAM"] = "0"
+            env["LLAMA_ARG_FIT_TARGET"] = str(BROWSER_BACKEND_FIT_TARGET_MIB)
             log = self.out.resolve() / "ollama.log"
             runtime = max(1, int((self.deadline - now()).total_seconds()))
             self.unit_started = True
