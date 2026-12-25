@@ -8,7 +8,6 @@ use axum::{
 use pts_sync_server::{State, hash, store};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     fs::{self, File},
     net::TcpListener,
     path::PathBuf,
@@ -194,28 +193,51 @@ impl Harness {
 fn assert_pairs(events: &[Value], prefix: &str) -> Vec<Value> {
     let started_name = format!("{prefix}_started");
     let finished_name = format!("{prefix}_finished");
-    let starts: HashMap<_, _> = events
-        .iter()
-        .filter(|e| e["event"] == started_name)
-        .map(|e| (e["request_id"].as_str().unwrap(), e))
-        .collect();
-    let finished: Vec<_> = events
-        .iter()
-        .filter(|e| e["event"] == finished_name)
-        .cloned()
-        .collect();
-    assert!(!finished.is_empty());
-    for event in &finished {
-        let id = event["request_id"].as_str().unwrap();
-        Uuid::parse_str(id).unwrap();
-        let start = starts
-            .get(id)
-            .expect("Completion has no matching start event");
-        assert_eq!(event["route"], start["route"]);
-        assert_eq!(event["method"], start["method"]);
-        assert!(event["duration_ms"].is_u64());
-        chrono::DateTime::parse_from_rfc3339(event["timestamp"].as_str().unwrap()).unwrap();
+    let mut starts = Vec::new();
+    let mut finished = Vec::new();
+    for event in events {
+        assert_eq!(event["service"], "sync");
+        assert!(
+            event["message"]
+                .as_str()
+                .is_some_and(|text| !text.is_empty())
+        );
+        assert!(
+            !event
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|key| key.ends_with("request_id"))
+        );
+        let timestamp = event["timestamp"].as_str().unwrap();
+        assert!(timestamp.ends_with('Z'));
+        chrono::DateTime::parse_from_rfc3339(timestamp).unwrap();
+        if event["event"] == started_name {
+            starts.push(event);
+        }
+        if event["event"] == finished_name {
+            let position = starts
+                .iter()
+                .position(|start| {
+                    ["route", "method", "recording_id", "stage", "attempt"]
+                        .iter()
+                        .all(|field| start[*field] == event[*field])
+                })
+                .expect("Completion has no matching start event");
+            starts.remove(position);
+            assert!(event["duration_ms"].is_u64());
+            assert_eq!(
+                event["level"],
+                match event["outcome"].as_str().unwrap() {
+                    "success" => "info",
+                    "cancelled" => "warning",
+                    _ => "error",
+                }
+            );
+            finished.push(event.clone());
+        }
     }
+    assert!(!finished.is_empty());
     finished
 }
 
@@ -381,7 +403,7 @@ async fn request_logs_pair_successful_whisper_and_llm_requests_without_payloads(
         ("llm", "processor", "/v2/process"),
     ] {
         let event = finished.iter().find(|e| e["stage"] == stage).unwrap();
-        assert_eq!(event["service"], service);
+        assert_eq!(event["target_service"], service);
         assert_eq!(event["direction"], "outgoing");
         assert_eq!(event["method"], "POST");
         assert_eq!(event["route"], route);
@@ -393,11 +415,9 @@ async fn request_logs_pair_successful_whisper_and_llm_requests_without_payloads(
     }
     let headers = asr_headers.lock().unwrap();
     assert_eq!(headers.len(), 1);
-    let asr = finished.iter().find(|e| e["stage"] == "asr").unwrap();
-    assert_eq!(
-        headers[0]["x-request-id"].to_str().unwrap(),
-        asr["request_id"].as_str().unwrap()
-    );
+    let request_id = headers[0]["x-request-id"].to_str().unwrap();
+    Uuid::parse_str(request_id).unwrap();
+    assert!(!fs::read_to_string(&h.log).unwrap().contains(request_id));
     assert_eq!(
         headers[0]["x-recording-id"].to_str().unwrap(),
         id.to_string()

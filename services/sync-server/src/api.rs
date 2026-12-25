@@ -356,9 +356,8 @@ async fn reprocess(
         &response,
     )?;
     tx.commit()?;
-    eprintln!(
-        "{}",
-        json!({"timestamp":now(),"event":"diary_reprocess_queued","recording_id":id,"request_id":input.request_id,"queue_position":"tail"})
+    crate::logging::write(
+        json!({"timestamp":now(),"event":"diary_reprocess_queued","recording_id":id,"queue_position":"tail"}),
     );
     Ok(Json(response))
 }

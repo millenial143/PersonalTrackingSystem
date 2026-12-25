@@ -61,7 +61,9 @@ def test_rejected_output_is_correlated_and_one_json_event(raw, expected, kind, r
     assert event["model_output"] == expected
     assert event["model_output_bytes"] == len(expected.encode())
     assert event["output_kind"] == kind and event["reason"] == reason
-    assert event["request_id"] == payload.request_id and event["recording_id"] == recording_id
+    assert event["recording_id"] == recording_id and "request_id" not in event
+    assert event["timestamp"].endswith("Z") and event["level"] == "error"
+    assert payload.request_id not in json.dumps(logs)
     assert event["output_available"] is True and event["model_output_truncated"] is False
     assert "PRIVATE_INPUT" not in json.dumps(logs) and "PRIVATE_API_KEY" not in json.dumps(logs)
 

@@ -144,12 +144,14 @@ docker compose logs -f sync
 Пример одной строки события (ID и время условные):
 
 ```json
-{"timestamp":"2026-12-11T07:00:00Z","event":"processing_attempt_failed","recording_id":"f635a86e-07a6-41f0-a6de-86805b740649","stage":"asr","attempt":8,"error_code":"ASR_UNAVAILABLE","retryable":true,"retry_scheduled":true,"next_attempt":1796973300,"delay_seconds":900}
+{"timestamp":"2026-12-11T07:00:00Z","level":"error","service":"sync","event":"processing_attempt_failed","message":"processing attempt failed","recording_id":"f635a86e-07a6-41f0-a6de-86805b740649","stage":"asr","attempt":8,"error_code":"ASR_UNAVAILABLE","retryable":true,"retry_scheduled":true,"next_attempt":1796973300,"delay_seconds":900}
 ```
 
 `next_attempt` — Unix timestamp в секундах. `retry_scheduled` показывает, удалось ли сохранить автоматический повтор. Если запись расписания в БД не удалась, сервер всё равно логирует ошибку попытки, а также отдельное событие `processing_retry_persist_failed`; номер попытки при этом может быть `null`. Ошибки цикла очереди обозначены событием `worker_error`.
 
 Хранение и ротацию stdout/stderr определяет конфигурация Docker. Запись ошибки в БД не заменяет лог события.
+
+Общий формат и поиск по цепочке сервисов описаны в [руководстве по журналам](SERVICE_LOGS.md).
 
 ## Ограничения и настройки
 

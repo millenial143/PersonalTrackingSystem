@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -219,8 +220,9 @@ def test_automatic_startup_recovery_restarts_before_empty_ps_then_releases(tmp_p
         await state.close()
     asyncio.run(run())
     logs = capsys.readouterr().err
-    assert '"event": "gpu_auto_recovery_started"' in logs
-    assert '"event": "gpu_auto_recovery_completed"' in logs
+    events = [json.loads(line) for line in logs.splitlines()]
+    assert {event["event"] for event in events} >= {"gpu_auto_recovery_started", "gpu_auto_recovery_completed"}
+    assert all(not any(key.endswith("request_id") for key in event) for event in events)
     assert "private-control-key" not in logs
 
 

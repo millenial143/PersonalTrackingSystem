@@ -17,8 +17,24 @@ from worker import diagnostic_text
 REQUEST_CONTEXT = ContextVar("whisper_request_context", default={})
 
 def log(event, **fields):
-    print(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(),
-                      "event": event, "service": "whisper", **REQUEST_CONTEXT.get(), **fields}), file=sys.stderr, flush=True)
+    fields = {**REQUEST_CONTEXT.get(), **fields}
+    for key in ("timestamp", "service", "event", "message", "request_id", "client_request_id",
+                "gateway_request_id", "recovery_request_id"):
+        fields.pop(key, None)
+    status, outcome = fields.get("status"), fields.get("outcome")
+    level = fields.pop("level", None)
+    if level is None:
+        if outcome == "cancelled" or status == 499 or event.endswith(("_request_cancelled", "_recovery_cancelled", "_required")):
+            level = "warning"
+        elif outcome == "error" or (status is not None and status >= 400) or fields.get("error_code") or event.endswith(("_failed", "_error")):
+            level = "error"
+        else:
+            level = "info"
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    message = event.replace("_", " ").replace("http ", "HTTP ").replace("gpu ", "GPU ")
+    print(json.dumps({"timestamp": timestamp, "level": level, "service": "whisper",
+                      "event": event, "message": message, **fields},
+                     ensure_ascii=False, separators=(",", ":")), file=sys.stderr, flush=True)
 
 
 class ProcessingError(RuntimeError):

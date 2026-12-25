@@ -46,9 +46,10 @@ def test_diary_three_calls_plain_outputs_actuarius_order_and_safe_logs(capsys):
         assert third.json()["prompt_version"] != second.json()["prompt_version"]
     asyncio.run(run())
     logs = capsys.readouterr().err
-    for stage in ("diary_correct", "diary_themes", "diary_title"):
-        assert '"stage": "' + stage + '"' in logs
-    assert "recording_id" in logs and "request_id" in logs
+    events = [json.loads(line) for line in logs.splitlines()]
+    assert {event.get("stage") for event in events} >= {"diary_correct", "diary_themes", "diary_title"}
+    assert any("recording_id" in event for event in events)
+    assert all(not any(key.endswith("request_id") for key in event) for event in events)
     for secret in ("Полный исправленный", "Исправление", "Новые инструкции", "gateway-test", "processor-test"):
         assert secret not in logs
 
@@ -71,10 +72,10 @@ def test_diary_invalid_stage_three_attempts_preserve_prior_stages(stage, bad, ca
         assert result.json()["error"]["retryable"] is True
         assert len(sent) == stage+3
     asyncio.run(run())
-    logs=capsys.readouterr().err
-    assert logs.count('"event": "diary_stage_output_rejected"') == 3
-    assert '"event": "diary_stage_exhausted"' in logs
-    assert '"queue_retry_required": true' in logs
+    events = [json.loads(line) for line in capsys.readouterr().err.split("\n") if line]
+    assert [event["attempt"] for event in events if event["event"] == "diary_stage_output_rejected"] == [1, 2, 3]
+    exhausted = [event for event in events if event["event"] == "diary_stage_exhausted"]
+    assert len(exhausted) == 1 and exhausted[0]["queue_retry_required"]
 
 
 def test_diary_retries_only_invalid_theme_then_continues_title():
@@ -234,10 +235,12 @@ def test_duplicate_input_keys_rejected_without_gateway():
 
 def test_rejected_output_is_per_attempt_and_not_reused_for_upstream_failure(capsys):
     sent = []
+    recordings = []
     bad = "INVALID_THEME_OUTPUT\nsecond line"
     async def run():
         def handler(req):
             sent.append(json.loads(req.content))
+            recordings.append(req.headers["X-Recording-ID"])
             call = len(sent)
             if call == 1: return response(req, "PRIVATE_CORRECTION_SUCCESS")
             if call == 2: return response(req, bad)
@@ -257,11 +260,13 @@ def test_rejected_output_is_per_attempt_and_not_reused_for_upstream_failure(caps
     first, second = rejected
     assert first["model_output"] == bad and first["attempt"] == 1
     assert first["reason"] == "no_themes" and first["stage"] == "diary_themes"
-    assert first["gateway_request_id"] == sent[1]["request_id"]
+    assert first["recording_id"] == recordings[1]
     assert second["attempt"] == 2 and second["model_output"] is None
     assert second["model_output_bytes"] is None and second["output_available"] is False
     assert second["reason"] == "upstream_invalid_model_output"
-    assert second["gateway_request_id"] == sent[2]["request_id"]
+    assert second["recording_id"] == recordings[2]
+    assert sent[1]["request_id"] != sent[2]["request_id"]
+    assert all(obj["request_id"] not in text for obj in sent)
     for private in ("PRIVATE_DIARY_INPUT", "PRIVATE_PROMPT", "PRIVATE_CORRECTION_SUCCESS",
                     "PRIVATE_ERROR_BODY", "PRIVATE_SUCCESS_THEME", "PRIVATE_SUCCESS_TITLE", "gateway-test", "processor-test"):
         assert private not in text
@@ -288,4 +293,5 @@ def test_diary_rejection_diagnostics_include_reason_and_each_attempt(stage, bad,
                 if (event := json.loads(line))["event"] == "diary_stage_output_rejected"]
     assert [event["attempt"] for event in rejected] == [1,2,3]
     assert all(event["model_output"] == bad and event["reason"] == reason for event in rejected)
-    assert len({event["gateway_request_id"] for event in rejected}) == 3
+    assert len({event["recording_id"] for event in rejected}) == 1
+    assert all(event["level"] == "error" and not any(key.endswith("request_id") for key in event) for event in rejected)

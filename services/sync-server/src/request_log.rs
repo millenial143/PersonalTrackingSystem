@@ -6,14 +6,8 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
-use std::{io::Write, time::Instant};
+use std::time::Instant;
 use uuid::Uuid;
-
-fn emit(event: Value) {
-    // A closed logging destination must not turn a response or cancellation into
-    // a panic. The container runtime handles persistence/rotation of stderr.
-    let _ = writeln!(std::io::stderr().lock(), "{event}");
-}
 
 fn safe_method(method: &Method) -> &'static str {
     match method.as_str() {
@@ -31,7 +25,6 @@ fn safe_method(method: &Method) -> &'static str {
 }
 
 struct RequestLog {
-    id: Uuid,
     method: &'static str,
     route: String,
     recording_id: Option<Uuid>,
@@ -60,7 +53,12 @@ impl RequestLog {
         } else {
             None
         };
-        Self::with_sink(safe_method(request.method()), route, recording_id, emit)
+        Self::with_sink(
+            safe_method(request.method()),
+            route,
+            recording_id,
+            crate::logging::write,
+        )
     }
 
     fn with_sink(
@@ -70,7 +68,6 @@ impl RequestLog {
         sink: fn(Value),
     ) -> Self {
         let log = Self {
-            id: Uuid::new_v4(),
             method,
             route: route.to_owned(),
             recording_id,
@@ -87,7 +84,6 @@ impl RequestLog {
             "timestamp": crate::now(),
             "event": name,
             "direction": "incoming",
-            "request_id": self.id,
             "method": self.method,
             "route": self.route,
         });
@@ -163,8 +159,7 @@ mod tests {
             assert_eq!(events.len(), 2);
             assert_eq!(events[0]["event"], "http_request_started");
             assert_eq!(events[1]["event"], "http_request_finished");
-            assert_eq!(events[0]["request_id"], events[1]["request_id"]);
-            Uuid::parse_str(events[0]["request_id"].as_str().unwrap()).unwrap();
+            assert!(events.iter().all(|event| event.get("request_id").is_none()));
             chrono::DateTime::parse_from_rfc3339(events[0]["timestamp"].as_str().unwrap()).unwrap();
             assert_eq!(events[1]["status"], status.as_u16());
             assert_eq!(events[1]["outcome"], outcome);

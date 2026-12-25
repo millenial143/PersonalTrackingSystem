@@ -11,11 +11,14 @@ app = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(app)
 
 def test_recording_correlation_in_runtime_and_errors_is_cleared(monkeypatch, capsys):
+    from datetime import datetime
     import json
     from uuid import uuid4
     monkeypatch.setenv("PTS_ASR_KEY", "isolated-test-key")
+    seen = []
     class Runtime:
         async def transcribe(self, _source, _output):
+            seen.append(dict(app.REQUEST_CONTEXT.get()))
             app.log("test_runtime_processing")
             return {"text":"private transcript"}
     monkeypatch.setattr(app, "RUNTIME", Runtime())
@@ -28,15 +31,20 @@ def test_recording_correlation_in_runtime_and_errors_is_cleared(monkeypatch, cap
     assert asyncio.run(post(b"private audio", headers)).status_code == 200
     assert asyncio.run(post(b"", headers)).status_code == 422
     correlated = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    assert seen == [{"request_id": request_id, "recording_id": recording_id}]
     assert {e["event"] for e in correlated} >= {"test_runtime_processing", "asr_request_failed"}
     for event in correlated:
-        assert event["request_id"] == request_id and event["recording_id"] == recording_id
+        assert list(event)[:5] == ["timestamp", "level", "service", "event", "message"]
+        assert event["recording_id"] == recording_id and request_id not in json.dumps(event)
+        assert "request_id" not in event and event["service"] == "whisper"
+        assert event["timestamp"].endswith("Z") and datetime.fromisoformat(event["timestamp"]).utcoffset().total_seconds() == 0
+    assert {e["status"]: e["level"] for e in correlated if e["event"] == "http_request_finished"} == {200: "info", 422: "error"}
     headers.update({"X-Request-ID":"private invalid id", "X-Recording-ID":"private invalid id"})
     assert asyncio.run(post(b"", headers)).status_code == 422
     raw = capsys.readouterr().err
     assert "private invalid id" not in raw
     for event in map(json.loads, raw.splitlines()):
-        assert "recording_id" not in event and event["request_id"] != request_id
+        assert "recording_id" not in event and "request_id" not in event
     assert app.REQUEST_CONTEXT.get() == {}
     assert "private audio" not in str(correlated) and "private transcript" not in str(correlated)
 

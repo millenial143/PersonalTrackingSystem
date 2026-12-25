@@ -155,9 +155,8 @@ fn migrate_config(state: &State) -> Result<()> {
             [serde_json::to_string(&migrated)?],
         )?;
         tx.commit()?;
-        eprintln!(
-            "{}",
-            json!({"timestamp":now(),"event":"processing_config_migrated","from_version":1,"to_version":2,"diary_type_count":count,"backup_key":"processing_config_v1_backup"})
+        crate::logging::write(
+            json!({"timestamp":now(),"event":"processing_config_migrated","from_version":1,"to_version":2,"diary_type_count":count,"backup_key":"processing_config_v1_backup"}),
         );
     }
     Ok(())

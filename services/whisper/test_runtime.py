@@ -91,7 +91,8 @@ def test_load_failure_logs_bounded_correlated_diagnostic_and_frees_gpu(tmp_path,
     assert len(failures) == 1
     failure = failures[0]
     assert failure["error_code"] == ("CUDA_UNAVAILABLE" if cuda_failure else "MODEL_LOAD_FAILED")
-    assert failure["request_id"] == "load-request" and failure["recording_id"] == "load-recording"
+    assert failure["recording_id"] == "load-recording" and failure["level"] == "error"
+    assert "request_id" not in failure and "load-request" not in raw
     assert failure["engine"] == "openai" and failure["model"] == "medium"
     assert failure["exception_type"] == ("CudaUnavailable" if cuda_failure else "RuntimeError")
     assert failure["exception_message"].startswith("checkpoint checksum failed")

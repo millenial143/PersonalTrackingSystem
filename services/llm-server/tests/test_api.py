@@ -48,6 +48,7 @@ def test_oversized_generated_envelope_logs_bounded_output_not_input(capsys):
                 headers={"Authorization": "Bearer PRIVATE_TEST_KEY", "X-Recording-ID": recording_id})
             assert response.status_code == 502
             assert response.json()["error"]["code"] == "INVALID_MODEL_OUTPUT"
+            assert response.json()["request_id"] == ident
             assert "REJECTED_ENVELOPE" not in response.text
     asyncio.run(run())
     lines = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
@@ -59,7 +60,9 @@ def test_oversized_generated_envelope_logs_bounded_output_not_input(capsys):
     assert event["model_output_bytes"] == len(raw.encode())
     assert event["model_output_truncated"] is True
     assert event["reason"] == "response_too_large" and event["stage"] == "gateway_response"
-    assert event["request_id"] == ident and event["recording_id"] == recording_id
+    assert event["recording_id"] == recording_id and "request_id" not in event
+    assert event["level"] == "error" and event["service"] == "llm-gateway"
+    assert ident not in json.dumps(lines)
     assert "PRIVATE_INPUT_VALUE" not in json.dumps(lines) and "PRIVATE_TEST_KEY" not in json.dumps(lines)
 
 
@@ -228,14 +231,21 @@ def test_concurrent_requests_keep_recording_context_isolated(capsys):
                 rejected = await client.post("/v1/generate", json=second,
                     headers={"Authorization":"Bearer k", "X-Recording-ID":recordings[1]})
                 assert rejected.status_code == 503 and rejected.json()["error"]["code"] == "SERVICE_BUSY"
+                assert rejected.json()["request_id"] == second["request_id"]
             finally:
                 finish.set()
-            assert (await request).status_code == 200
+            response = await request
+            assert response.status_code == 200 and response.json()["request_id"] == first["request_id"]
             assert REQUEST_CONTEXT.get() == {}
         return {first["request_id"]: recordings[0], second["request_id"]: recordings[1]}
     expected = asyncio.run(run())
     events = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
     generation = [e for e in events if e["event"] in ("generation_started", "generation_finished", "test_runner_after_wait")]
     assert len(generation) == 5
-    for event in generation:
-        assert event["recording_id"] == expected[event["request_id"]]
+    first, second = expected.values()
+    assert [(e["event"], e["recording_id"]) for e in generation] == [
+        ("generation_started", first), ("generation_started", second),
+        ("generation_finished", second), ("test_runner_after_wait", first), ("generation_finished", first),
+    ]
+    assert not any(key in json.dumps(events) for key in expected)
+    assert all(not any(key.endswith("request_id") for key in event) for event in events)

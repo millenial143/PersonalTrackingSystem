@@ -1,10 +1,7 @@
 use crate::{store, *};
 use futures_util::StreamExt;
 use rusqlite::{OptionalExtension, params};
-use std::{
-    io::Write,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 struct Job {
     id: String,
@@ -58,7 +55,7 @@ fn claim_models(state: &State, models: &Models) -> Result<Option<Job>> {
                     [&round_id],
                 )?;
                 tx.execute(&format!("INSERT INTO processing_batch(recording_id,stage) SELECT id,stage FROM recordings WHERE {eligible} AND stage='asr'"),args)?;
-                emit_request_log(
+                logging::write(
                     json!({"timestamp":now(),"event":"processing_round_started","round_id":round_id,"phase":"asr"}),
                 );
             }
@@ -85,13 +82,13 @@ fn claim_models(state: &State, models: &Models) -> Result<Option<Job>> {
             if phase == "asr" {
                 tx.execute("UPDATE processing_round SET phase='llm' WHERE id=1", [])?;
                 tx.execute(&format!("INSERT OR IGNORE INTO processing_batch(recording_id,stage) SELECT id,stage FROM recordings WHERE {eligible} AND stage='llm'"),args)?;
-                emit_request_log(
+                logging::write(
                     json!({"timestamp":now(),"event":"processing_phase_changed","round_id":round_id,"phase":"llm"}),
                 );
             } else {
                 tx.execute("DELETE FROM processing_round", [])?;
                 tx.execute("DELETE FROM processing_batch", [])?;
-                emit_request_log(
+                logging::write(
                     json!({"timestamp":now(),"event":"processing_round_finished","round_id":round_id}),
                 );
                 tx.commit()?;
@@ -173,7 +170,7 @@ fn failed(state: &State, job: &Job, error: Error) -> Result<()> {
         tx.execute("UPDATE recordings SET state='transcribed',blocked_protocol=?1,error=?2 WHERE id=?3",params!["processor",json!({"code":error.code,"message":"Mode paused; processor support is required","retryable":false}).to_string(),job.id])?;
         close_participant(&tx, job)?;
         tx.commit()?;
-        emit_request_log(
+        logging::write(
             json!({"timestamp":now(),"event":"processing_mode_paused","recording_id":job.id,"error_code":error.code}),
         );
         return Ok(());
@@ -227,21 +224,20 @@ fn failed(state: &State, job: &Job, error: Error) -> Result<()> {
     })();
     // Log even when the database could not save the failure/retry schedule.
     // Never log error.message: it may originate from a future network adapter.
-    eprintln!(
-        "{}",
-        attempt_failure_event(job, &error, retryable, saved.as_ref().ok().copied())
-    );
+    logging::write(attempt_failure_event(
+        job,
+        &error,
+        retryable,
+        saved.as_ref().ok().copied(),
+    ));
     if let Err(persist_error) = &saved {
-        eprintln!(
-            "{}",
-            worker_error_event("processing_retry_persist_failed", persist_error, Some(job))
-        );
+        logging::write(worker_error_event(
+            "processing_retry_persist_failed",
+            persist_error,
+            Some(job),
+        ));
     }
     saved.map(|_| ())
-}
-fn emit_request_log(event: Value) {
-    // Logging must not panic during Drop/unwind if stderr has been closed.
-    let _ = writeln!(std::io::stderr().lock(), "{event}");
 }
 
 /// One trace per actual model request. The guard emits a terminal event even if
@@ -292,14 +288,14 @@ impl ModelRequestLog {
             status: None,
             finished: false,
         };
-        emit_request_log(log.event("model_request_started"));
+        logging::write(log.event("model_request_started"));
         log
     }
     fn event(&self, event: &'static str) -> Value {
         json!({
             "timestamp": now(), "level": "info", "event": event,
-            "direction": "outgoing", "request_id": self.request_id,
-            "service": self.service, "method": "POST", "route": self.route,
+            "direction": "outgoing",
+            "target_service": self.service, "method": "POST", "route": self.route,
             "recording_id": self.recording_id, "stage": self.stage,
             "attempt": self.attempt,
         })
@@ -330,7 +326,7 @@ impl ModelRequestLog {
         error_code: Option<&'static str>,
         failure_kind: Option<&'static str>,
     ) {
-        emit_request_log(self.finished_event(outcome, error_code, failure_kind));
+        logging::write(self.finished_event(outcome, error_code, failure_kind));
         self.finished = true;
     }
 }
@@ -701,7 +697,7 @@ async fn process(
     }
     close_participant(&tx, job)?;
     tx.commit()?;
-    emit_request_log(json!({
+    logging::write(json!({
         "timestamp": now(), "level": "info", "event": "recording_published",
         "recording_id": job.id, "task_id": job.task_id, "stage": "done",
         "outcome": "success",
@@ -787,7 +783,7 @@ pub async fn run(state: Shared) {
             Ok(true) => {}
             Ok(false) => tokio::time::sleep(Duration::from_secs(1)).await,
             Err(error) => {
-                eprintln!("{}", worker_error_event("worker_error", &error, None));
+                logging::write(worker_error_event("worker_error", &error, None));
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
         }
@@ -1117,10 +1113,10 @@ mod tests {
                 .unwrap();
             let mut trace = ModelRequestLog::new(&job);
             let start = trace.event("model_request_started");
-            uuid::Uuid::parse_str(start["request_id"].as_str().unwrap()).unwrap();
+            assert!(start.get("request_id").is_none());
             assert_eq!(start["recording_id"], id);
             assert_eq!(start["attempt"], 8);
-            assert_eq!(start["service"], service);
+            assert_eq!(start["target_service"], service);
             assert_eq!(start["route"], route);
             assert_eq!(start["stage"], stage);
             assert_eq!(start["direction"], "outgoing");
@@ -1128,7 +1124,7 @@ mod tests {
             chrono::DateTime::parse_from_rfc3339(start["timestamp"].as_str().unwrap()).unwrap();
             trace.status = Some(503);
             let failed = trace.finished_event("error", Some("MODEL_ERROR"), Some("http"));
-            assert_eq!(failed["request_id"], start["request_id"]);
+            assert!(failed.get("request_id").is_none());
             assert_eq!(failed["status"], 503);
             assert_eq!(failed["outcome"], "error");
             assert!(failed["duration_ms"].as_u64().is_some());
