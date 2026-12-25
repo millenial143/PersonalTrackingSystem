@@ -6,6 +6,7 @@ use tauri_plugin_dialog::DialogExt;
 
 mod appearance;
 mod external_launch;
+mod tray;
 
 struct TrackerState {
     data_dir: PathBuf,
@@ -44,10 +45,7 @@ fn watch_project_activation(app: tauri::AppHandle, root: PathBuf) {
                 last = id.into();
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
-                    if let Some(window) = handle.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
+                    if let Ok(window) = tray::show_main_window(&handle) {
                         let _ = window.emit("pts-project-activation", ());
                     }
                 });
@@ -410,10 +408,15 @@ fn main() {
                 data_dir: data_dir.clone(),
                 executable,
             });
+            tray::setup(app);
             watch_project_activation(app.handle().clone(), data_dir);
             Ok(())
         })
+        .on_window_event(tray::window_event)
         .invoke_handler(tauri::generate_handler![
+            tray::desktop_tray_available,
+            tray::set_tray_exit_ready,
+            tray::hide_main_to_tray,
             desktop_appearance,
             sync_request,
             tracker_bootstrap,

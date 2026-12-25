@@ -27,6 +27,9 @@ export function connectProject(path: string, requestId: string): Promise<Project
   return request('projects.connect', { path, request_id: requestId });
 }
 export function chooseProjectFolder(): Promise<string | null> { return invoke('choose_project_folder'); }
+export function desktopTrayAvailable(): Promise<boolean> { return invoke<boolean>('desktop_tray_available').catch(() => false); }
+export function setTrayExitReady(ready: boolean): Promise<void> { return invoke('set_tray_exit_ready', { ready }); }
+export function hideMainToTray(): Promise<void> { return invoke('hide_main_to_tray'); }
 export type ProjectActivation = { id: string; project_id: string; expires_in_ms: number };
 export function listenProjectActivation(handler: () => void): Promise<() => void> {
   return getCurrentWebview().listen('pts-project-activation', handler);

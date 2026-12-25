@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQueryClient } from '@tanstack/react-query';
-import { isDesktop, normalizeError, syncRequest } from './bridge';
+import { isDesktop, normalizeError, setTrayExitReady, syncRequest } from './bridge';
 import { NativeCloseManagedContext, useCardWindowClose } from './cardWindowClose';
 import styles from './App.module.css';
 import { SettingsLeaveContext, type SettingsLeaveGuard } from './settingsLeave';
@@ -61,6 +61,8 @@ export function SyncExitGuard({ children, requestLeave, pendingWrites = false }:
   const closeError = useCardWindowClose(action => {
     if (pendingWrites) setQueuedClose({ action });
     else prepareClose(action);
+  }, ready => {
+    void setTrayExitReady(ready).catch(() => {});
   });
   function cancel() {
     if (inFlight.current) return;

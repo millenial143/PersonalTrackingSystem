@@ -8,7 +8,7 @@ import { ApplicationSettingsDialog } from './DatabaseSettings';
 import userEvent from '@testing-library/user-event';
 
 const native = vi.hoisted(() => ({ isTauri: vi.fn(), onCloseRequested: vi.fn(), destroy: vi.fn(), stop: vi.fn() }));
-const api = vi.hoisted(() => ({ syncRequest: vi.fn(), getInstructions: vi.fn() }));
+const api = vi.hoisted(() => ({ syncRequest: vi.fn(), getInstructions: vi.fn(), setTrayExitReady: vi.fn() }));
 vi.mock('@tauri-apps/api/core', async original => ({ ...await original<typeof import('@tauri-apps/api/core')>(), isTauri: native.isTauri }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => native }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), isDesktop: true, ...api }));
@@ -17,6 +17,7 @@ beforeEach(() => {
   vi.resetAllMocks(); native.isTauri.mockReturnValue(true); native.destroy.mockResolvedValue(undefined);
   native.onCloseRequested.mockImplementation(async listener => { close = listener; return native.stop; });
   api.syncRequest.mockResolvedValue({ skipped: false });
+  api.setTrayExitReady.mockResolvedValue(undefined);
   api.getInstructions.mockResolvedValue({ project_id: null, text: '', effective_text: '', inherited: false, etag: 'instructions' });
 });
 function Card() { useCardWindowClose(action => action()); return <p>Карточка</p>; }
@@ -25,11 +26,24 @@ function mount(requestLeave: (action: () => void) => void = action => action(), 
   return render(<QueryClientProvider client={client}><SyncExitGuard requestLeave={requestLeave}>{children}</SyncExitGuard></QueryClientProvider>);
 }
 describe('sync before native window exit', () => {
+  it('marks tray exit ready only after the native close listener is installed', async () => {
+    let installed!: (stop: () => void) => void;
+    native.onCloseRequested.mockImplementationOnce(() => new Promise(resolve => { installed = resolve; }));
+    const ui = mount();
+    expect(native.onCloseRequested).toHaveBeenCalledOnce();
+    expect(api.setTrayExitReady).not.toHaveBeenCalled();
+    await act(async () => installed(native.stop));
+    expect(api.setTrayExitReady).toHaveBeenCalledExactlyOnceWith(true);
+    ui.unmount();
+    expect(api.setTrayExitReady.mock.calls).toEqual([[true], [false]]);
+    expect(native.stop).toHaveBeenCalledOnce();
+  });
   it('routes native close through the processing draft guard and keeps edits after cancelling discard and a background refresh', async () => {
     const user = userEvent.setup();
     const config = { schema_version: 2, task_prompt: 'Task prompt', diary_types: [{ id: 'diary', name: 'Дневник', enabled: true, append_date: true, correct_prompt: 'Correct', themes_prompt: 'Themes', title_prompt: 'Title' }] };
     api.syncRequest.mockImplementation(async (method: string) => {
       if (method === 'get') return { origin: 'https://example.test', has_token: true, ca_pem: '', server_id: 'server', diary_folder: '/tmp/diary', allow_loopback_http: false };
+      if (method === 'conflicts') return { records: [], files: [], archive: [] };
       if (method === 'processing.get') return { server_id: 'server', config, local_hash: 'hash', etag: 'one', pending: false, conflict: null };
       return { skipped: false };
     });

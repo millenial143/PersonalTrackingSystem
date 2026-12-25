@@ -9,7 +9,7 @@ import { descendantIds, projectParents } from './hierarchy';
 import { TaskList } from './TaskList';
 import { TaskDragProvider } from './TaskDrag';
 
-const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reorderTask: vi.fn(), patchTask: vi.fn(), moveTaskToProject: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), chooseProjectFolder: vi.fn(), claimProjectActivation: vi.fn(), listenProjectActivation: vi.fn(), validateProjectActivation: vi.fn(), finishProjectActivation: vi.fn() }));
+const api = vi.hoisted(() => ({ desktopTrayAvailable: vi.fn(), hideMainToTray: vi.fn(), bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reorderTask: vi.fn(), patchTask: vi.fn(), moveTaskToProject: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), chooseProjectFolder: vi.fn(), claimProjectActivation: vi.fn(), listenProjectActivation: vi.fn(), validateProjectActivation: vi.fn(), finishProjectActivation: vi.fn() }));
 vi.mock('./bridge', async importOriginal => ({ ...await importOriginal<typeof import('./bridge')>(), ...api, isDesktop: true }));
 
 const personalId = '25a206c4-df43-4901-943e-aeb909c1dc6e';
@@ -131,6 +131,48 @@ beforeEach(() => {
   });
   api.updateTask.mockImplementation(async (view: TaskView, done: boolean) => { const updated: TaskView = { ...view, etag: 'etag-two', task: { ...view.task, status: done ? 'done' : 'todo', completed_at: done ? timestamp : null, revision: 2 } }; taskViews = taskViews.map(item => item.task.id === view.task.id ? updated : item); return structuredClone(updated); });
   api.chooseProjectFolder.mockResolvedValue(null);
+  api.desktopTrayAvailable.mockResolvedValue(false);
+});
+
+describe('desktop tray', () => {
+  it('omits the hide action when the tray backend did not start', async () => {
+    mount();
+    await ready();
+    expect(api.desktopTrayAvailable).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Свернуть в трей' })).not.toBeInTheDocument();
+    expect(api.hideMainToTray).not.toHaveBeenCalled();
+  });
+
+  it('hides the same window and keeps the open card and its draft', async () => {
+    api.desktopTrayAvailable.mockResolvedValue(true);
+    let hidden!: () => void;
+    api.hideMainToTray.mockReturnValue(new Promise<void>(resolve => { hidden = resolve; }));
+    taskViews.push(task('Карточка в трее'));
+    mount();
+    await ready();
+    await userEvent.click(await screen.findByRole('button', { name: 'Карточка в трее' }));
+    const description = screen.getByRole('textbox', { name: 'Описание' });
+    fireEvent.change(description, { target: { value: 'Сохранённый в окне черновик' } });
+    const button = screen.getByRole('button', { name: 'Свернуть в трей' });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeDisabled());
+    await act(async () => hidden());
+    expect(api.hideMainToTray).toHaveBeenCalledOnce();
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toBe(description);
+    expect(description).toHaveValue('Сохранённый в окне черновик');
+    expect(api.patchTask).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows why hiding failed when the tray host is unavailable', async () => {
+    api.desktopTrayAvailable.mockResolvedValue(true);
+    api.hideMainToTray.mockRejectedValue('Системный трей сейчас недоступен. Окно осталось открытым.');
+    mount();
+    await ready();
+    await userEvent.click(await screen.findByRole('button', { name: 'Свернуть в трей' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Окно осталось открытым');
+    expect(screen.getByRole('heading', { name: 'Личное', level: 1 })).toBeVisible();
+  });
 });
 
 describe('moving tasks between projects', () => {

@@ -4,8 +4,8 @@ import type { FormEvent, Ref } from 'react';
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Collapsible from '@radix-ui/react-collapsible';
 import * as Dialog from '@radix-ui/react-dialog';
-import { CalendarDays, Check, ChevronDown, Folder, ListTodo, Plus, RefreshCw, Settings, Sun, X } from 'lucide-react';
-import { bootstrap, chooseProjectFolder, claimProjectActivation, connectProject, createTask, finishProjectActivation, isDesktop, listenProjectActivation, moveTaskToProject, normalizeError, openProjectFolder, openProjectTerminal, reorderTask, patchTask, listTasks, validateProjectActivation } from './bridge';
+import { CalendarDays, Check, ChevronDown, Folder, ListTodo, Minimize2, Plus, RefreshCw, Settings, Sun, X } from 'lucide-react';
+import { bootstrap, chooseProjectFolder, claimProjectActivation, connectProject, createTask, desktopTrayAvailable, finishProjectActivation, hideMainToTray, isDesktop, listenProjectActivation, moveTaskToProject, normalizeError, openProjectFolder, openProjectTerminal, reorderTask, patchTask, listTasks, validateProjectActivation } from './bridge';
 import type { ApiError, ProjectView, TaskView } from './bridge';
 import type { ProjectsListResult, ReorderTask } from '../../../packages/contracts';
 import styles from './App.module.css';
@@ -207,10 +207,12 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   });
   const openFolder = useMutation({ mutationFn: openProjectFolder });
   const openTerminal = useMutation({ mutationFn: openProjectTerminal });
+  const tray = useQuery({ queryKey: ['desktop-tray'], queryFn: desktopTrayAvailable, enabled: isDesktop, staleTime: Infinity });
+  const hideToTray = useMutation({ mutationFn: hideMainToTray });
   const operationsPending = create.isPending || changeOrder.isPending || changeCategory.isPending || activeListBusy || inactiveListBusy || ideaListBusy || completedListBusy || dropConnect.isPending || movePending;
   const databaseBlocked = Boolean(databaseSession?.observed || databaseSession?.error);
-  const writing = operationsPending || cardBusy || databaseBlocked;
-  const navigationDisabled = operationsPending || databaseBlocked;
+  const navigationDisabled = operationsPending || databaseBlocked || hideToTray.isPending;
+  const writing = navigationDisabled || cardBusy;
   function moveTask(view: TaskView, target: TaskView, placement: Placement, expectedOrderEtag: string) {
     if (writing || !canWrite || !orderEtag || recurrenceOccurrence(view.task) || recurrenceOccurrence(target.task) || view.task.project_id !== projectId || target.task.project_id !== projectId || view.task.id === target.task.id || taskCategory(view.task) === 'completed' || taskCategory(view.task) !== taskCategory(target.task)) return;
     const request = { project_id: projectId, task_id: view.task.id, target_task_id: target.task.id, placement, expected_order_etag: expectedOrderEtag };
@@ -414,6 +416,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       <ProjectDropButton disabled={navigationDisabled || projects.isPending} onClick={() => requestPageChange(() => { setOpenedTask(null); setConnectOpen(true); })} onDrop={droppedProject} onError={setProjectActionError} />
       <button type="button" className={styles.connectButton} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
       {databaseSession && <button type="button" className={styles.connectButton} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
+      {tray.data && <button type="button" className={styles.connectButton} disabled={writing} onClick={() => hideToTray.mutate()}><Minimize2 size={17} aria-hidden="true" />Свернуть в трей</button>}
       <div className={styles.sidebarFooter}><span className={styles.localDot} />На вашем устройстве</div>
     </aside>
     <main className={styles.main}>
@@ -421,6 +424,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       {Boolean(projectActionError) && <ErrorMessage error={projectActionError} context="project" />}
       {openFolder.error && <ErrorMessage error={openFolder.error} context="project" />}
       {openTerminal.error && <ErrorMessage error={openTerminal.error} context="project" />}
+      {hideToTray.error && <ErrorMessage error={hideToTray.error} />}
       {dropConnect.error && <ErrorMessage error={dropConnect.error} context="project" />}
       {dropConnect.isPending && <p role="status" className={styles.notice}>Подключаем папку проекта…</p>}
       {databaseBlocked && <div role="alert" className={styles.warning}>
