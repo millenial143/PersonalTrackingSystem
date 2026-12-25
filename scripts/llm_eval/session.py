@@ -223,7 +223,41 @@ class FirefoxWatch:
         return pressure
 
 
-def resource_sample(watch):
+def firefox_present():
+    uid, own_pid = os.getuid(), str(os.getpid())
+    own_pid_visible = False
+    for process in PROC_ROOT.iterdir():
+        if not process.name.isascii() or not process.name.isdecimal():
+            continue
+        try:
+            if process.stat().st_uid != uid:
+                continue
+            comm = (process / "comm").read_text(errors="surrogateescape")
+        except FileNotFoundError:
+            try:
+                process.stat()
+            except FileNotFoundError:
+                continue
+            raise
+        if not comm.strip() or not comm.endswith("\n"):
+            raise RuntimeError("incomplete process metadata while checking Firefox presence")
+        own_pid_visible |= process.name == own_pid
+        if "firefox" in comm.casefold():
+            return True
+    if not own_pid_visible:
+        raise RuntimeError("could not verify current-user process visibility")
+    units = systemd(
+        "systemctl", "--user", "--no-ask-password", "list-units", "--type=service,scope",
+        "--state=active,activating,reloading,deactivating", "--plain", "--no-legend", "--no-pager",
+        timeout=3,
+    )
+    rows = [line.split() for line in units.stdout.splitlines() if line.strip()]
+    if units.returncode or any(len(row) < 4 or not row[0].endswith((".service", ".scope")) for row in rows):
+        raise RuntimeError("Firefox user unit discovery is unavailable or invalid")
+    return any("firefox" in row[0].casefold() for row in rows)
+
+
+def resource_sample():
     available = next(
         int(line.split()[1]) for line in (PROC_ROOT / "meminfo").read_text().splitlines()
         if line.startswith("MemAvailable:")
@@ -235,13 +269,15 @@ def resource_sample(watch):
     )
     return {
         "mem_available_kib": available, "global_memory_full_avg10": global_pressure,
-        "browser_memory_full_avg10": watch.full_avg10(),
         "gpu_free_mib": min(map(int, gpu.stdout.splitlines())),
     }
 
 
 class Session:
-    def __init__(self, out, deadline, host, models_dir, browser_friendly=False, *, backend_fit_target_mib=None):
+    def __init__(self, out, deadline, host, models_dir, browser_friendly=False, *,
+                 backend_fit_target_mib=None, require_firefox_absent=False):
+        if require_firefox_absent and not browser_friendly:
+            raise ValueError("--require-firefox-absent requires --browser-friendly")
         if backend_fit_target_mib is not None and not browser_friendly:
             raise ValueError("--backend-fit-target-mib requires --browser-friendly")
         if backend_fit_target_mib is None:
@@ -249,6 +285,7 @@ class Session:
         if not isinstance(backend_fit_target_mib, int) or backend_fit_target_mib < GPU_FREE_FLOOR_MIB:
             raise ValueError(f"--backend-fit-target-mib must be an integer of at least {GPU_FREE_FLOOR_MIB}")
         self.backend_fit_target_mib = backend_fit_target_mib
+        self.require_firefox_absent = require_firefox_absent
         self.out = out
         self.deadline = deadline
         self.host = host
@@ -275,6 +312,20 @@ class Session:
                 backend_fit_target_mib=self.backend_fit_target_mib,
             )
 
+    def browser_stop_reason(self):
+        if not self.require_firefox_absent:
+            return None
+        try:
+            if not firefox_present():
+                return None
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            self.record_error("Firefox presence", error)
+            self.state.update(ready=False, browser_state="unknown", reason="resource_monitor_error")
+        else:
+            self.state.update(ready=False, browser_state="present", reason="browser_appeared")
+        save(self.path, self.state)
+        return self.state["reason"]
+
     def stop_reason(self, monitor=False):
         if self.stop_requested:
             return "signal"
@@ -285,12 +336,16 @@ class Session:
         if monitor and self.unit and (sample_at := time.monotonic()) >= self.next_resource_check:
             self.next_resource_check = sample_at + 5
             try:
-                sample = resource_sample(self.browser_watch)
+                sample = resource_sample()
+                pressure = None if self.require_firefox_absent else self.browser_watch.full_avg10()
             except (OSError, ValueError, RuntimeError, StopIteration, subprocess.SubprocessError) as error:
                 self.record_error("resource monitor", error)
                 return "resource_monitor_error"
+            if reason := self.browser_stop_reason():
+                return reason
+            sample["browser_memory_full_avg10"] = pressure
             sampled_at = now().isoformat()
-            if sample["browser_memory_full_avg10"] > 1:
+            if pressure is not None and pressure > 1:
                 if self.pressure_started is None:
                     self.pressure_started = sample_at
                     self.state["pressure_since"] = sampled_at
@@ -362,6 +417,15 @@ class Session:
             raise RuntimeError("systemd user resource preflight timed out") from None
         if result.returncode:
             raise RuntimeError("systemd user resource limits could not be verified")
+        if self.require_firefox_absent:
+            try:
+                present = firefox_present()
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                raise RuntimeError("Firefox absence could not be verified") from error
+            if present:
+                raise RuntimeError("--require-firefox-absent requires Firefox to be closed")
+            self.state.update(browser_state="absent", pressure_source=None)
+            return
         try:
             self.browser_watch = FirefoxWatch.discover()
         except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -487,12 +551,15 @@ class Session:
         self.state.update(original=originals, started_at=now().isoformat())
         save(self.path, self.state)
         try:
+            reason = None
             for name, original in originals.items():
                 if self.stop_reason():
                     break
                 if original["running"] and self.same_container(name, original)["running"]:
+                    if reason := self.browser_stop_reason():
+                        break
                     docker("stop", "--time", "60", original["id"], timeout=75)
-            reason = self.stop_reason(monitor=True)
+            reason = reason or self.stop_reason(monitor=True)
             if reason is None:
                 self.serve()
                 reason = self.supervise()
@@ -520,6 +587,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1:11435")
     parser.add_argument("--models-dir", type=Path, required=True)
     parser.add_argument("--browser-friendly", action="store_true", help="limit Ollama in a dedicated systemd user service")
+    parser.add_argument("--require-firefox-absent", action="store_true", help="start only while Firefox is closed")
     parser.add_argument(
         "--backend-fit-target-mib", type=int,
         help=f"backend VRAM margin for --browser-friendly (default {BROWSER_BACKEND_FIT_TARGET_MIB})",
@@ -535,7 +603,7 @@ def main():
     try:
         session = Session(
             args.out, args.deadline, args.host, args.models_dir.resolve(), args.browser_friendly,
-            backend_fit_target_mib=args.backend_fit_target_mib,
+            backend_fit_target_mib=args.backend_fit_target_mib, require_firefox_absent=args.require_firefox_absent,
         )
     except ValueError as error:
         parser.error(str(error))
