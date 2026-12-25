@@ -136,25 +136,31 @@ def invoke_original(module, text, category, known_themes, stages, stage_path):
     return {"text": corrected, "themes": themes, "title": result_title(title), "category": category}
 
 
-def override_backend_mmap(module, use_mmap):
+def override_backend_options(module, runtime_options):
+    if not isinstance(runtime_options, dict) or not runtime_options or runtime_options.keys() - {"use_mmap", "num_gpu"}:
+        raise ValueError("invalid Actuarius backend overrides")
+    num_gpu = runtime_options.get("num_gpu", 0)
+    if type(runtime_options.get("use_mmap", False)) is not bool or type(num_gpu) is not int or num_gpu < 0:
+        raise ValueError("invalid Actuarius backend override values")
+
     from ollama import Options
 
     client = getattr(getattr(module, "model", None), "_client", None)
     original_chat = getattr(client, "chat", None)
-    if type(use_mmap) is not bool or not callable(original_chat):
-        raise ValueError("incompatible Actuarius model client or mmap override")
+    if not callable(original_chat):
+        raise ValueError("incompatible Actuarius model client for backend overrides")
 
     def chat(*args, options=None, **kwargs):
         if isinstance(options, Options):
             options = options.model_dump(exclude_none=True)
         if options is not None and not isinstance(options, Mapping):
-            raise ValueError("incompatible Ollama chat options for mmap override")
-        return original_chat(*args, options={**(options or {}), "use_mmap": use_mmap}, **kwargs)
+            raise ValueError("incompatible Ollama chat options for backend overrides")
+        return original_chat(*args, options={**(options or {}), **runtime_options}, **kwargs)
 
     try:
         client.chat = chat
     except (AttributeError, TypeError) as error:
-        raise ValueError("incompatible Actuarius model client for mmap override") from error
+        raise ValueError("incompatible Actuarius model client for backend overrides") from error
 
 
 def worker(folder):
@@ -167,7 +173,7 @@ def worker(folder):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     if "runtime_options" in launch:
-        override_backend_mmap(module, launch["runtime_options"]["use_mmap"])
+        override_backend_options(module, launch["runtime_options"])
     result = invoke_original(module, text, config["category"], launch["themes"], [], folder / "stages.json")
     write_json(folder / "result.json", result)
 
@@ -273,8 +279,17 @@ def cli():
     parser.add_argument("--theme-modes", nargs="+", choices=("known", "none"), default=["known", "none"])
     parser.add_argument("--use-mmap", choices=("true", "false", "omit"), default="omit",
                         help="Ollama backend mmap override for original functions (default: omit)")
+    parser.add_argument("--num-gpu-layers", type=int,
+                        help="Ollama num_gpu override for original functions (default: omit)")
     parser.add_argument("--limit-jobs", type=int)
     args = parser.parse_args()
+    if args.num_gpu_layers is not None and args.num_gpu_layers < 0:
+        parser.error("--num-gpu-layers must be nonnegative")
+    runtime_options = {}
+    if args.use_mmap != "omit":
+        runtime_options["use_mmap"] = args.use_mmap == "true"
+    if args.num_gpu_layers is not None:
+        runtime_options["num_gpu"] = args.num_gpu_layers
     try:
         out = args.out.resolve()
         if not out.is_relative_to(PRIVATE_ROOT) or out == PRIVATE_ROOT:
@@ -296,10 +311,9 @@ def cli():
                 **agent_metadata(), "generation_options": "Actuarius ChatOllama defaults",
                 "skipped_steps": ["classification", "date", "original filesystem and database operations"],
             }
-            if args.use_mmap != "omit":
-                common.update(variant="actuarius-original-mmap-override",
-                              runtime_options={"use_mmap": args.use_mmap == "true"},
-                              generation_options="Actuarius original functions with backend mmap override")
+            if runtime_options:
+                common.update(variant="actuarius-original-backend-override", runtime_options=runtime_options,
+                              generation_options="Actuarius original functions with backend overrides")
             jobs = itertools.product(dict.fromkeys(args.theme_modes), manifest["inputs"])
             failures = 0
             for mode, source in itertools.islice(jobs, args.limit_jobs):

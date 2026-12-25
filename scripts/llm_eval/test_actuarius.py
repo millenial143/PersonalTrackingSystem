@@ -79,12 +79,13 @@ class OriginalFunctionsTest(unittest.TestCase):
             actuarius.write_json(folder / "job.json", {"config": config})
             actuarius.write_json(folder / "launch.json", {"themes": []})
             with patch.object(actuarius, "SOURCE_DIR", folder), patch.object(actuarius, "AGENT_FILE", fake):
-                with patch.object(actuarius, "override_backend_mmap") as override:
+                with patch.object(actuarius, "override_backend_options") as override:
                     actuarius.worker(folder)
                     override.assert_not_called()
-                    actuarius.write_json(folder / "launch.json", {"themes": [], "runtime_options": {"use_mmap": False}})
+                    runtime_options = {"use_mmap": False, "num_gpu": 32}
+                    actuarius.write_json(folder / "launch.json", {"themes": [], "runtime_options": runtime_options})
                     actuarius.worker(folder)
-                    self.assertIs(override.call_args.args[1], False)
+                    self.assertEqual(override.call_args.args[1], runtime_options)
                 self.assertEqual(actuarius.read_json(folder / "result.json")["title"], f"#### Type: #{category}")
                 source.write_text("changed", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "source SHA-256"):
@@ -161,8 +162,13 @@ class OriginalFunctionsTest(unittest.TestCase):
 
 
 class GuardsTest(unittest.TestCase):
+    def test_backend_overrides_reject_invalid_values(self):
+        for options in ({"num_gpu": -1}, {"num_gpu": True}, {"num_gpu": "32"}, {"use_mmap": 0}, {"model": "other"}):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "invalid Actuarius backend"):
+                actuarius.override_backend_options(SimpleNamespace(), options)
+
     @unittest.skipUnless(find_spec("ollama"), "requires the legacy Ollama client")
-    def test_mmap_override_preserves_phi4_and_serializes_merged_options(self):
+    def test_backend_overrides_preserve_phi4_and_serialize_merged_options(self):
         from ollama import Client, Options
 
         payloads = []
@@ -175,25 +181,28 @@ class GuardsTest(unittest.TestCase):
                 "done": True, "done_reason": "stop",
             })
 
-        client = Client(host="http://127.0.0.1:11435", transport=httpx.MockTransport(handle), trust_env=False)
-        module = SimpleNamespace(model=SimpleNamespace(_client=client))
-        actuarius.override_backend_mmap(module, False)
-        values = {"num_ctx": 200, "temperature": 0.3, "use_mmap": True}
+        values = {"num_ctx": 200, "temperature": 0.3, "use_mmap": True, "num_gpu": 10}
         messages = [{"role": "user", "content": "synthetic"}]
-        for options in (dict(values), Options(**values)):
-            client.chat(model="phi4", messages=messages, options=options, keep_alive="5m")
-            saved_options = options if isinstance(options, dict) else options.model_dump(exclude_none=True)
-            self.assertEqual(saved_options, values)
-            request = payloads[-1]
-            self.assertEqual(request["model"], "phi4")
-            self.assertEqual(request["messages"], messages)
-            self.assertEqual(request["keep_alive"], "5m")
-            self.assertEqual(request["options"], dict(values, use_mmap=False))
-            self.assertIs(request["options"]["use_mmap"], False)
+        for override in ({"num_gpu": 32, "use_mmap": False}, {"num_gpu": 0}):
+            with self.subTest(override=override):
+                client = Client(host="http://127.0.0.1:11435", transport=httpx.MockTransport(handle), trust_env=False)
+                module = SimpleNamespace(model=SimpleNamespace(_client=client))
+                actuarius.override_backend_options(module, override)
+                for options in (dict(values), Options(**values)):
+                    client.chat(model="phi4", messages=messages, options=options, keep_alive="5m")
+                    saved_options = options if isinstance(options, dict) else options.model_dump(exclude_none=True)
+                    self.assertEqual(saved_options, values)
+                    request = payloads[-1]
+                    self.assertEqual(request["model"], "phi4")
+                    self.assertEqual(request["messages"], messages)
+                    self.assertEqual(request["keep_alive"], "5m")
+                    self.assertEqual(request["options"], {**values, **override})
+                    self.assertIs(type(request["options"]["num_gpu"]), int)
+                    self.assertIs(request["options"]["use_mmap"], override.get("use_mmap", True))
         with self.assertRaisesRegex(ValueError, "incompatible Ollama chat options"):
             client.chat(model="phi4", messages=messages, options=[])
         with self.assertRaisesRegex(ValueError, "incompatible Actuarius model client"):
-            actuarius.override_backend_mmap(SimpleNamespace(), False)
+            actuarius.override_backend_options(SimpleNamespace(), {"use_mmap": False})
 
     def test_manifest_rejects_bad_category_filename_and_missing_hash(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -243,6 +243,8 @@ def generation_options(args):
     }
     if args.use_mmap != "omit":
         options["use_mmap"] = args.use_mmap == "true"
+    if args.num_gpu_layers is not None:
+        options["num_gpu"] = args.num_gpu_layers
     return options
 
 
@@ -629,10 +631,14 @@ def cli():
     parser.add_argument("--think", choices=["false", "true", "omit"], default="false")
     parser.add_argument("--use-mmap", choices=["true", "false", "omit"], default="omit",
                         help="Ollama use_mmap option (default: omit)")
+    parser.add_argument("--num-gpu-layers", type=int,
+                        help="Ollama num_gpu option, a nonnegative layer count (default: omit)")
     parser.add_argument("--gpu-sample", action="store_true")
     parser.add_argument("--plan", action="store_true")
     parser.add_argument("--limit-jobs", type=int)
     args = parser.parse_args()
+    if args.num_gpu_layers is not None and args.num_gpu_layers < 0:
+        parser.error("--num-gpu-layers must be nonnegative")
     args.out = args.out.resolve()
     try:
         manifest, sources, themes = load_inputs(args.manifest.resolve())
