@@ -82,7 +82,7 @@ class OriginalFunctionsTest(unittest.TestCase):
                 with patch.object(actuarius, "override_backend_options") as override:
                     actuarius.worker(folder)
                     override.assert_not_called()
-                    runtime_options = {"use_mmap": False, "num_gpu": 32}
+                    runtime_options = {"use_mmap": False, "num_gpu": 32, "num_ctx": 4096}
                     actuarius.write_json(folder / "launch.json", {"themes": [], "runtime_options": runtime_options})
                     actuarius.worker(folder)
                     self.assertEqual(override.call_args.args[1], runtime_options)
@@ -166,6 +166,18 @@ class GuardsTest(unittest.TestCase):
         for options in ({"num_gpu": -1}, {"num_gpu": True}, {"num_gpu": "32"}, {"use_mmap": 0}, {"model": "other"}):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, "invalid Actuarius backend"):
                 actuarius.override_backend_options(SimpleNamespace(), options)
+        for context in (0, -1, True, "4096"):
+            with self.subTest(context=context), self.assertRaisesRegex(ValueError, "num_ctx must be a positive integer"):
+                actuarius.override_backend_options(SimpleNamespace(), {"num_ctx": context})
+
+    def test_cli_rejects_nonpositive_context(self):
+        argv = ["actuarius.py", "--manifest", "unused.json", "--deadline", "2099-01-01T00:00:00Z", "--context"]
+        for context in ("0", "-1"):
+            with self.subTest(context=context), patch("sys.argv", argv + [context]), \
+                    patch("sys.stderr") as stderr, self.assertRaises(SystemExit) as error:
+                actuarius.cli()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("--context must be positive", stderr.write.call_args.args[0])
 
     @unittest.skipUnless(find_spec("ollama"), "requires the legacy Ollama client")
     def test_backend_overrides_preserve_phi4_and_serialize_merged_options(self):
@@ -183,7 +195,7 @@ class GuardsTest(unittest.TestCase):
 
         values = {"num_ctx": 200, "temperature": 0.3, "use_mmap": True, "num_gpu": 10}
         messages = [{"role": "user", "content": "synthetic"}]
-        for override in ({"num_gpu": 32, "use_mmap": False}, {"num_gpu": 0}):
+        for override in ({"num_gpu": 32, "use_mmap": False, "num_ctx": 4096}, {"num_gpu": 0}):
             with self.subTest(override=override):
                 client = Client(host="http://127.0.0.1:11435", transport=httpx.MockTransport(handle), trust_env=False)
                 module = SimpleNamespace(model=SimpleNamespace(_client=client))
@@ -198,6 +210,7 @@ class GuardsTest(unittest.TestCase):
                     self.assertEqual(request["keep_alive"], "5m")
                     self.assertEqual(request["options"], {**values, **override})
                     self.assertIs(type(request["options"]["num_gpu"]), int)
+                    self.assertIs(type(request["options"]["num_ctx"]), int)
                     self.assertIs(request["options"]["use_mmap"], override.get("use_mmap", True))
         with self.assertRaisesRegex(ValueError, "incompatible Ollama chat options"):
             client.chat(model="phi4", messages=messages, options=[])

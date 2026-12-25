@@ -137,11 +137,16 @@ def invoke_original(module, text, category, known_themes, stages, stage_path):
 
 
 def override_backend_options(module, runtime_options):
-    if not isinstance(runtime_options, dict) or not runtime_options or runtime_options.keys() - {"use_mmap", "num_gpu"}:
+    if not isinstance(runtime_options, dict) or not runtime_options or runtime_options.keys() - {
+        "use_mmap", "num_gpu", "num_ctx",
+    }:
         raise ValueError("invalid Actuarius backend overrides")
     num_gpu = runtime_options.get("num_gpu", 0)
     if type(runtime_options.get("use_mmap", False)) is not bool or type(num_gpu) is not int or num_gpu < 0:
         raise ValueError("invalid Actuarius backend override values")
+    num_ctx = runtime_options.get("num_ctx", 1)
+    if type(num_ctx) is not int or num_ctx < 1:
+        raise ValueError("Actuarius backend num_ctx must be a positive integer")
 
     from ollama import Options
 
@@ -281,15 +286,21 @@ def cli():
                         help="Ollama backend mmap override for original functions (default: omit)")
     parser.add_argument("--num-gpu-layers", type=int,
                         help="Ollama num_gpu override for original functions (default: omit)")
+    parser.add_argument("--context", type=int,
+                        help="Ollama num_ctx override for original functions (default: omit)")
     parser.add_argument("--limit-jobs", type=int)
     args = parser.parse_args()
     if args.num_gpu_layers is not None and args.num_gpu_layers < 0:
         parser.error("--num-gpu-layers must be nonnegative")
+    if args.context is not None and args.context < 1:
+        parser.error("--context must be positive")
     runtime_options = {}
     if args.use_mmap != "omit":
         runtime_options["use_mmap"] = args.use_mmap == "true"
     if args.num_gpu_layers is not None:
         runtime_options["num_gpu"] = args.num_gpu_layers
+    if args.context is not None:
+        runtime_options["num_ctx"] = args.context
     try:
         out = args.out.resolve()
         if not out.is_relative_to(PRIVATE_ROOT) or out == PRIVATE_ROOT:
