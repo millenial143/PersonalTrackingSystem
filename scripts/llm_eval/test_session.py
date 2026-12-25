@@ -163,8 +163,9 @@ class SessionTest(unittest.TestCase):
         self.assertIn("--property=RuntimeMaxSec=600s", launch)
         self.assertEqual(launch[-3:], ("--", "/usr/bin/ollama", "serve"))
         self.assertIn("--setenv=OLLAMA_GPU_OVERHEAD=3221225472", launch)
-        for limit in ("CPUQuota=200%", "Nice=10", "IOSchedulingClass=idle", "MemoryHigh=4G",
-                      "MemoryMax=6G", "MemorySwapMax=512M", "OOMPolicy=kill"):
+        self.assertIn("--setenv=OLLAMA_NOPRUNE=1", launch)
+        for limit in ("CPUQuota=200%", "Nice=10", "IOSchedulingClass=idle", "MemoryHigh=7G",
+                      "MemoryMax=9G", "MemorySwapMax=512M", "OOMPolicy=kill"):
             self.assertIn(f"--property={limit}", launch)
         self.assertEqual(service.call_args.args[-2:], ("stop", unit))
         session.subprocess.Popen.assert_not_called()
@@ -264,8 +265,8 @@ class InspectTest(unittest.TestCase):
         files = {
             "/proc/self/cgroup": "0::/eval.service\n",
             "cpu.max": "200000 100000",
-            "memory.high": str(4 * 1024**3),
-            "memory.max": str(6 * 1024**3),
+            "memory.high": str(7 * 1024**3),
+            "memory.max": str(9 * 1024**3),
             "memory.swap.max": str(512 * 1024**2),
         }
 

@@ -27,10 +27,11 @@ OLLAMA_ENV = {
     "OLLAMA_FLASH_ATTENTION": "1",
     "OLLAMA_KV_CACHE_TYPE": "q8_0",
     "OLLAMA_NO_CLOUD": "1",
+    "OLLAMA_NOPRUNE": "1",
 }
 BROWSER_LIMITS = (
-    "CPUQuota=200%", "Nice=10", "IOSchedulingClass=idle", "MemoryHigh=4G",
-    "MemoryMax=6G", "MemorySwapMax=512M", "OOMPolicy=kill",
+    "CPUQuota=200%", "Nice=10", "IOSchedulingClass=idle", "MemoryHigh=7G",
+    "MemoryMax=9G", "MemorySwapMax=512M", "OOMPolicy=kill",
     "KillMode=control-group", "TimeoutStopSec=8s",
 )
 CGROUP_PROBE = """
@@ -51,8 +52,8 @@ io_priority = subprocess.check_output(
 if not (
     quota == 2 * period and os.getpriority(os.PRIO_PROCESS, 0) == 10
     and io_priority == "idle"
-    and int(read("memory.high")[0]) == 4 * 1024**3
-    and int(read("memory.max")[0]) == 6 * 1024**3
+    and int(read("memory.high")[0]) == 7 * 1024**3
+    and int(read("memory.max")[0]) == 9 * 1024**3
     and int(read("memory.swap.max")[0]) == 512 * 1024**2
 ):
     raise SystemExit(1)
