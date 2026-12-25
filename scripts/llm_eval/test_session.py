@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 import signal
 import tempfile
@@ -153,6 +154,10 @@ class SessionTest(unittest.TestCase):
         })
         return self.supervisor.unit
 
+    def cli_args(self, *args):
+        return ["session.py", "--out", str(self.out / "cli"), "--models-dir", str(self.out),
+                "--deadline", self.supervisor.deadline.isoformat(), *args]
+
     def test_browser_mode_checks_limits_before_docker_and_stops_own_unit(self):
         unit = self.browser_mode()
         def commands(*args, **kwargs):
@@ -189,6 +194,37 @@ class SessionTest(unittest.TestCase):
         session.subprocess.Popen.assert_not_called()
         self.kill.assert_not_called()
         self.assertEqual(self.read_state()["resource_sampled_at"], self.clock.isoformat())
+
+    def test_browser_fit_target_cli_sets_requested_margin_and_keeps_gpu_floor(self):
+        self.browser_mode()
+        self.replace("sys.argv", new=self.cli_args("--browser-friendly", "--backend-fit-target-mib", "2176"))
+        self.out /= "cli"
+        self.replace("signal.signal")
+        self.replace("Session.request", new=self.http)
+        self.resources.return_value["gpu_free_mib"] = 2048
+        service = self.replace("systemd", return_value=Mock(returncode=0, stdout="1234"))
+
+        self.assertEqual(session.main(), 0)
+        self.assert_restored("STOP")
+        self.assertIn("--setenv=LLAMA_ARG_FIT_TARGET=2176", service.call_args_list[1].args)
+        self.assertEqual(self.read_state()["backend_fit_target_mib"], 2176)
+
+    def test_invalid_cli_fit_target_is_rejected_before_launch(self):
+        for args, error in (
+            (("--browser-friendly", "--backend-fit-target-mib", "2047"), "must be an integer of at least 2048"),
+            (("--backend-fit-target-mib", "3072"), "requires --browser-friendly"),
+        ):
+            with self.subTest(args=args):
+                with patch.object(session.sys, "argv", self.cli_args(*args)), patch.object(
+                    session.sys, "stderr", new_callable=StringIO,
+                ) as stderr:
+                    with self.assertRaises(SystemExit) as stopped:
+                        session.main()
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn(error, stderr.getvalue())
+        self.assertFalse((self.out / "cli").exists())
+        session.inspect.assert_not_called()
+        self.docker.assert_not_called()
 
     def test_browser_mode_fails_closed_before_docker_if_limits_unavailable(self):
         self.browser_mode()

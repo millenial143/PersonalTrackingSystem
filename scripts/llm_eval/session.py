@@ -38,6 +38,7 @@ BROWSER_LIMITS = (
     "KillMode=control-group", "TimeoutStopSec=8s",
 )
 BROWSER_BACKEND_FIT_TARGET_MIB = 3072
+GPU_FREE_FLOOR_MIB = 2048
 FIREFOX_SERVICE = re.compile(r"app-[A-Za-z0-9._@-]*firefox[A-Za-z0-9._@-]*\.service")
 FIREFOX_NAMES = {"firefox", "firefox-bin", "firefox-esr"}
 PROC_ROOT = Path("/proc")
@@ -240,7 +241,14 @@ def resource_sample(watch):
 
 
 class Session:
-    def __init__(self, out, deadline, host, models_dir, browser_friendly=False):
+    def __init__(self, out, deadline, host, models_dir, browser_friendly=False, *, backend_fit_target_mib=None):
+        if backend_fit_target_mib is not None and not browser_friendly:
+            raise ValueError("--backend-fit-target-mib requires --browser-friendly")
+        if backend_fit_target_mib is None:
+            backend_fit_target_mib = BROWSER_BACKEND_FIT_TARGET_MIB
+        if not isinstance(backend_fit_target_mib, int) or backend_fit_target_mib < GPU_FREE_FLOOR_MIB:
+            raise ValueError(f"--backend-fit-target-mib must be an integer of at least {GPU_FREE_FLOOR_MIB}")
+        self.backend_fit_target_mib = backend_fit_target_mib
         self.out = out
         self.deadline = deadline
         self.host = host
@@ -264,7 +272,7 @@ class Session:
             self.unit = f"pts-llm-eval-{fingerprint}-{os.getpid()}-{uuid4().hex[:8]}.service"
             self.state.update(
                 unit=self.unit, browser_friendly=True, prompt_cache_mib=0,
-                backend_fit_target_mib=BROWSER_BACKEND_FIT_TARGET_MIB,
+                backend_fit_target_mib=self.backend_fit_target_mib,
             )
 
     def stop_reason(self, monitor=False):
@@ -299,7 +307,7 @@ class Session:
             if (
                 sample["mem_available_kib"] < 3 * 1024**2
                 or pressure_seconds >= 30
-                or sample["gpu_free_mib"] < 2 * 1024
+                or sample["gpu_free_mib"] < GPU_FREE_FLOOR_MIB
             ):
                 return "resource_pressure"
         return None
@@ -318,7 +326,7 @@ class Session:
         if self.unit:
             env["OLLAMA_GPU_OVERHEAD"] = "3221225472"
             env["LLAMA_ARG_CACHE_RAM"] = "0"
-            env["LLAMA_ARG_FIT_TARGET"] = str(BROWSER_BACKEND_FIT_TARGET_MIB)
+            env["LLAMA_ARG_FIT_TARGET"] = str(self.backend_fit_target_mib)
             log = self.out.resolve() / "ollama.log"
             runtime = max(1, int((self.deadline - now()).total_seconds()))
             self.unit_started = True
@@ -512,6 +520,10 @@ def main():
     parser.add_argument("--host", default="127.0.0.1:11435")
     parser.add_argument("--models-dir", type=Path, required=True)
     parser.add_argument("--browser-friendly", action="store_true", help="limit Ollama in a dedicated systemd user service")
+    parser.add_argument(
+        "--backend-fit-target-mib", type=int,
+        help=f"backend VRAM margin for --browser-friendly (default {BROWSER_BACKEND_FIT_TARGET_MIB})",
+    )
     args = parser.parse_args()
     address, _, port = args.host.partition(":")
     if address != "127.0.0.1" or not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
@@ -520,8 +532,14 @@ def main():
         parser.error("--deadline must include a timezone")
     if not args.models_dir.is_dir():
         parser.error("--models-dir must be a directory")
+    try:
+        session = Session(
+            args.out, args.deadline, args.host, args.models_dir.resolve(), args.browser_friendly,
+            backend_fit_target_mib=args.backend_fit_target_mib,
+        )
+    except ValueError as error:
+        parser.error(str(error))
     args.out.mkdir(parents=True, exist_ok=True)
-    session = Session(args.out, args.deadline, args.host, args.models_dir.resolve(), args.browser_friendly)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: setattr(session, "stop_requested", True))
     try:
