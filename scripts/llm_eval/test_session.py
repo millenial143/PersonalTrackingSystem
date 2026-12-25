@@ -99,6 +99,7 @@ class SessionTest(unittest.TestCase):
 
     def test_serve_exit_restores_service(self):
         self.process.poll.return_value = 1
+        self.process.returncode = 1
         self.assertEqual(self.supervisor.run(), 1)
         self.assert_restored("error")
         self.assertEqual(self.read_state()["errors"], ["session: ollama serve exited 1"])
@@ -129,6 +130,119 @@ class SessionTest(unittest.TestCase):
         self.docker.assert_not_called()
         self.assertEqual(self.read_state(), {})
 
+    def browser_mode(self):
+        self.supervisor = session.Session(
+            self.out, self.clock + timedelta(minutes=10), "127.0.0.1:11435",
+            self.out, browser_friendly=True,
+        )
+        self.supervisor.request = self.http
+        self.replace("shutil.which", return_value="/usr/bin/ollama")
+        self.resources = self.replace("resource_sample", return_value={
+            "mem_available_kib": 4 * 1024**2, "memory_full_avg10": 0.1, "gpu_free_mib": 4096,
+        })
+        return self.supervisor.unit
+
+    def test_browser_mode_checks_limits_before_docker_and_stops_own_unit(self):
+        unit = self.browser_mode()
+        def commands(*args, **kwargs):
+            if "--wait" in args:
+                self.docker.assert_not_called()
+                self.assertIn(f"--unit={unit.removesuffix('.service')}-probe.service", args)
+                self.assertIn(session.CGROUP_PROBE, args)
+            if "--property=MainPID" in args:
+                return Mock(returncode=0, stdout="1234\n")
+            return Mock(returncode=0)
+
+        service = self.replace("systemd", side_effect=commands)
+        self.assertEqual(self.supervisor.run(), 0)
+        self.assert_restored("STOP")
+        self.assertEqual(self.read_state()["server_pid"], 1234)
+        self.assertEqual(self.read_state()["unit"], unit)
+        launch = service.call_args_list[1].args
+        self.assertIn(f"--unit={unit}", launch)
+        self.assertIn("--property=RuntimeMaxSec=600s", launch)
+        self.assertEqual(launch[-3:], ("--", "/usr/bin/ollama", "serve"))
+        self.assertIn("--setenv=OLLAMA_GPU_OVERHEAD=3221225472", launch)
+        for limit in ("CPUQuota=200%", "Nice=10", "IOSchedulingClass=idle", "MemoryHigh=4G",
+                      "MemoryMax=6G", "MemorySwapMax=512M", "OOMPolicy=kill"):
+            self.assertIn(f"--property={limit}", launch)
+        self.assertEqual(service.call_args.args[-2:], ("stop", unit))
+        session.subprocess.Popen.assert_not_called()
+        self.kill.assert_not_called()
+        self.assertEqual(self.read_state()["resource_sampled_at"], self.clock.isoformat())
+
+    def test_browser_mode_fails_closed_before_docker_if_limits_unavailable(self):
+        self.browser_mode()
+        self.replace("systemd", return_value=Mock(returncode=1))
+        with self.assertRaisesRegex(RuntimeError, "resource limits"):
+            self.supervisor.run()
+        self.docker.assert_not_called()
+        session.inspect.assert_not_called()
+        self.assertFalse((self.out / "session.json").exists())
+
+    def test_browser_mode_requires_ollama_before_touching_services(self):
+        self.browser_mode()
+        session.shutil.which.return_value = None
+        service = self.replace("systemd")
+        with self.assertRaisesRegex(RuntimeError, "executable is unavailable"):
+            self.supervisor.run()
+        service.assert_not_called()
+        self.docker.assert_not_called()
+
+    def test_browser_mode_restores_even_if_unit_leader_died(self):
+        unit = self.browser_mode()
+        service = self.replace("systemd", return_value=Mock(returncode=0, stdout="0"))
+        self.assertEqual(self.supervisor.run(), 1)
+        self.assert_restored("error")
+        self.assertEqual(service.call_args.args[-2:], ("stop", unit))
+        self.kill.assert_not_called()
+
+    def test_browser_mode_restores_at_resource_threshold(self):
+        for metric, value in (("mem_available_kib", 3 * 1024**2 - 1),
+                              ("gpu_free_mib", 2047)):
+            with self.subTest(metric=metric):
+                unit = self.browser_mode()
+                self.resources.return_value[metric] = value
+                service = self.replace("systemd", return_value=Mock(returncode=0))
+                self.assertEqual(self.supervisor.run(), 0)
+                self.assert_restored("resource_pressure")
+                self.assertEqual(self.read_state()["resource_sample"][metric], value)
+                self.assertEqual(service.call_args.args[-2:], ("stop", unit))
+                self.kill.assert_not_called()
+                self.docker.reset_mock()
+                (self.out / "session.json").unlink()
+
+    def test_browser_mode_resets_pressure_timer_after_transient_spike(self):
+        self.browser_mode()
+        ticks = self.replace("time.monotonic", return_value=0)
+        for seconds, level in ((0, 1.47), (5, 1), (10, 1.47), (15, 0.9), (40, 0.5)):
+            ticks.return_value = seconds
+            self.resources.return_value["memory_full_avg10"] = level
+            self.assertIsNone(self.supervisor.stop_reason(monitor=True))
+            state = self.read_state()
+            self.assertEqual(state["pressure_seconds"], 0)
+            self.assertEqual(state["pressure_since"], self.clock.isoformat() if level > 1 else None)
+
+    def test_browser_mode_restores_after_thirty_seconds_of_sustained_pressure(self):
+        unit = self.browser_mode()
+        self.resources.return_value["memory_full_avg10"] = 1.47
+        ticks = self.replace("time.monotonic", return_value=0)
+
+        def commands(*args, **kwargs):
+            return Mock(returncode=0, stdout="1234" if "--property=MainPID" in args else "")
+
+        service = self.replace("systemd", side_effect=commands)
+        def next_sample(_):
+            self.assertLess(self.read_state()["pressure_seconds"], 30)
+            ticks.return_value += 5
+
+        session.time.sleep.side_effect = next_sample
+        self.assertEqual(self.supervisor.run(), 0)
+        self.assert_restored("resource_pressure")
+        self.assertEqual(self.read_state()["pressure_seconds"], 30)
+        self.assertEqual(self.read_state()["pressure_since"], self.clock.isoformat())
+        self.assertEqual(service.call_args.args[-2:], ("stop", unit))
+
 
 class InspectTest(unittest.TestCase):
     def test_reads_containers_with_and_without_healthcheck(self):
@@ -145,3 +259,29 @@ class InspectTest(unittest.TestCase):
             "inspect", "--type", "container", "--format",
             "{{.Id}}\t{{.Name}}\t{{json .State}}", "whisper", "api", timeout=10,
         )
+
+    def test_browser_probe_checks_idle_class_without_io_controller(self):
+        files = {
+            "/proc/self/cgroup": "0::/eval.service\n",
+            "cpu.max": "200000 100000",
+            "memory.high": str(4 * 1024**3),
+            "memory.max": str(6 * 1024**3),
+            "memory.swap.max": str(512 * 1024**2),
+        }
+
+        def fake_path(name):
+            path = Mock()
+            path.read_text.side_effect = lambda: files[name]
+            path.__truediv__ = lambda _, part: fake_path(part)
+            return path
+
+        with patch("pathlib.Path", side_effect=fake_path), patch.object(
+            session.os, "getpriority", return_value=10,
+        ), patch.object(session.subprocess, "check_output", return_value="idle\n") as ionice:
+            exec(session.CGROUP_PROBE, {})
+            ionice.assert_called_once_with(
+                ("ionice", "-p", str(session.os.getpid())), text=True, timeout=2,
+            )
+            ionice.return_value = "best-effort: prio 4\n"
+            with self.assertRaises(SystemExit):
+                exec(session.CGROUP_PROBE, {})

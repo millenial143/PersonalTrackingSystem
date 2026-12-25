@@ -4,15 +4,18 @@
 import argparse
 from datetime import datetime, timezone
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import subprocess
 import sys
 import time
 from urllib.request import build_opener, ProxyHandler, Request
+from uuid import uuid4
 
 
 SERVICES = ("pts-whisper-whisper-1", "pts-llm-api-1")
@@ -25,6 +28,35 @@ OLLAMA_ENV = {
     "OLLAMA_KV_CACHE_TYPE": "q8_0",
     "OLLAMA_NO_CLOUD": "1",
 }
+BROWSER_LIMITS = (
+    "CPUQuota=200%", "Nice=10", "IOSchedulingClass=idle", "MemoryHigh=4G",
+    "MemoryMax=6G", "MemorySwapMax=512M", "OOMPolicy=kill",
+    "KillMode=control-group", "TimeoutStopSec=8s",
+)
+CGROUP_PROBE = """
+import os
+from pathlib import Path
+import subprocess
+
+cgroup = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines()
+              if line.startswith("0::"))
+root = Path("/sys/fs/cgroup") / cgroup.lstrip("/")
+def read(name):
+    return (root / name).read_text().split()
+
+quota, period = map(int, read("cpu.max"))
+io_priority = subprocess.check_output(
+    ("ionice", "-p", str(os.getpid())), text=True, timeout=2,
+).strip().split(":", 1)[0]
+if not (
+    quota == 2 * period and os.getpriority(os.PRIO_PROCESS, 0) == 10
+    and io_priority == "idle"
+    and int(read("memory.high")[0]) == 4 * 1024**3
+    and int(read("memory.max")[0]) == 6 * 1024**3
+    and int(read("memory.swap.max")[0]) == 512 * 1024**2
+):
+    raise SystemExit(1)
+"""
 
 
 def now():
@@ -71,28 +103,107 @@ def inspect(*containers, timeout=10):
     return result
 
 
+def systemd(*args, timeout=15):
+    return subprocess.run(
+        args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def transient(unit):
+    return (
+        "systemd-run", "--user", "--no-ask-password", "--quiet", "--collect",
+        "--service-type=exec", "--expand-environment=no", f"--unit={unit}",
+        *(f"--property={limit}" for limit in BROWSER_LIMITS),
+    )
+
+
+def stop_unit(unit):
+    command = ("systemctl", "--user", "--no-ask-password")
+    if systemd(*command, "stop", unit).returncode:
+        state = systemd(*command, "show", "--property=LoadState", "--value", unit)
+        if state.stdout.strip() != "not-found":
+            raise RuntimeError("could not stop dedicated Ollama user service")
+
+
+def resource_sample():
+    available = next(
+        int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
+        if line.startswith("MemAvailable:")
+    )
+    pressure = next(
+        float(line.split()[1].removeprefix("avg10="))
+        for line in Path("/proc/pressure/memory").read_text().splitlines()
+        if line.startswith("full ")
+    )
+    gpu = subprocess.run(
+        ("nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"),
+        capture_output=True, text=True, timeout=3, check=True,
+    )
+    return {
+        "mem_available_kib": available, "memory_full_avg10": pressure,
+        "gpu_free_mib": min(map(int, gpu.stdout.splitlines())),
+    }
+
+
 class Session:
-    def __init__(self, out, deadline, host, models_dir):
+    def __init__(self, out, deadline, host, models_dir, browser_friendly=False):
         self.out = out
         self.deadline = deadline
         self.host = host
         self.models_dir = models_dir
         self.path = out / "session.json"
         self.process = None
+        self.unit = None
+        self.unit_started = False
+        self.ollama_executable = None
+        self.next_resource_check = 0
+        self.pressure_started = None
         self.stop_requested = False
         self.opener = build_opener(ProxyHandler({}))
         self.state = {
             "deadline": deadline.isoformat(), "host": host, "ready": False,
             "restored": False, "errors": [],
         }
+        if browser_friendly:
+            fingerprint = sha256(os.fsencode(out.resolve())).hexdigest()[:10]
+            self.unit = f"pts-llm-eval-{fingerprint}-{os.getpid()}-{uuid4().hex[:8]}.service"
+            self.state.update(unit=self.unit, browser_friendly=True)
 
-    def stop_reason(self):
+    def stop_reason(self, monitor=False):
         if self.stop_requested:
             return "signal"
         if now() >= self.deadline:
             return "deadline"
         if (self.out / "STOP").exists():
             return "STOP"
+        if monitor and self.unit and (sample_at := time.monotonic()) >= self.next_resource_check:
+            self.next_resource_check = sample_at + 5
+            try:
+                sample = resource_sample()
+            except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as error:
+                self.record_error("resource monitor", error)
+                return "resource_monitor_error"
+            sampled_at = now().isoformat()
+            if sample["memory_full_avg10"] > 1:
+                if self.pressure_started is None:
+                    self.pressure_started = sample_at
+                    self.state["pressure_since"] = sampled_at
+                pressure_seconds = sample_at - self.pressure_started
+            else:
+                self.pressure_started = None
+                self.state["pressure_since"] = None
+                pressure_seconds = 0
+            self.state.update(
+                resource_sample=sample, resource_sampled_at=sampled_at,
+                pressure_seconds=pressure_seconds,
+            )
+            save(self.path, self.state)
+            if (
+                sample["mem_available_kib"] < 3 * 1024**2
+                or pressure_seconds >= 30
+                or sample["gpu_free_mib"] < 2 * 1024
+            ):
+                return "resource_pressure"
         return None
 
     def request(self, path, body=None):
@@ -103,20 +214,65 @@ class Session:
             return json.load(response)
 
     def serve(self):
-        env = os.environ | OLLAMA_ENV | {
+        env = OLLAMA_ENV | {
             "OLLAMA_HOST": self.host, "OLLAMA_MODELS": str(self.models_dir),
         }
+        if self.unit:
+            env["OLLAMA_GPU_OVERHEAD"] = "3221225472"
+            log = self.out.resolve() / "ollama.log"
+            runtime = max(1, int((self.deadline - now()).total_seconds()))
+            self.unit_started = True
+            result = systemd(
+                *transient(self.unit),
+                f"--property=RuntimeMaxSec={runtime}s",
+                f"--property=StandardOutput=append:{log}", "--property=StandardError=inherit",
+                *(f"--setenv={key}={value}" for key, value in env.items()),
+                "--", self.ollama_executable, "serve",
+            )
+            if result.returncode:
+                raise RuntimeError("failed to start dedicated Ollama user service")
+            return
         with (self.out / "ollama.log").open("w") as log:
             self.process = subprocess.Popen(
-                ("ollama", "serve"), env=env, stdin=subprocess.DEVNULL,
+                ("ollama", "serve"), env=os.environ | env, stdin=subprocess.DEVNULL,
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             )
 
+    def preflight(self):
+        executable = shutil.which("ollama")
+        if executable is None:
+            raise RuntimeError("ollama executable is unavailable")
+        self.ollama_executable = str(Path(executable).resolve())
+        probe = self.unit.removesuffix(".service") + "-probe.service"
+        try:
+            result = systemd(
+                *transient(probe), "--pipe", "--wait", "--property=RuntimeMaxSec=10s",
+                "--", sys.executable, "-c", CGROUP_PROBE,
+            )
+        except subprocess.TimeoutExpired:
+            stop_unit(probe)
+            raise RuntimeError("systemd user resource preflight timed out") from None
+        if result.returncode:
+            raise RuntimeError("systemd user resource limits could not be verified")
+
+    def server_pid(self):
+        if self.unit:
+            result = systemd(
+                "systemctl", "--user", "--no-ask-password", "show",
+                "--property=MainPID", "--value", self.unit, timeout=5,
+            )
+            if not result.returncode and result.stdout.strip().isdigit():
+                return int(result.stdout.strip()) or None
+            return None
+        return self.process.pid if self.process.poll() is None else None
+
     def supervise(self):
         startup_until = time.monotonic() + 60
-        while not (reason := self.stop_reason()):
-            if (code := self.process.poll()) is not None:
-                raise RuntimeError(f"ollama serve exited {code}")
+        while not (reason := self.stop_reason(monitor=True)):
+            pid = self.server_pid()
+            if pid is None:
+                detail = "dedicated Ollama user service exited" if self.unit else f"ollama serve exited {self.process.returncode}"
+                raise RuntimeError(detail)
             if not self.state["ready"]:
                 try:
                     version = self.request("version")["version"]
@@ -124,7 +280,7 @@ class Session:
                     if time.monotonic() >= startup_until:
                         raise RuntimeError("Ollama startup timed out") from None
                 else:
-                    self.state.update(ready=True, server_pid=self.process.pid, version=version)
+                    self.state.update(ready=True, server_pid=pid, version=version)
                     save(self.path, self.state)
             time.sleep(0.5)
         return reason
@@ -134,29 +290,35 @@ class Session:
         self.state["errors"].append(f"{action}: {detail[:160]}")
 
     def stop_server(self):
-        if self.process is None:
+        if self.process is None and not self.unit_started:
             return
         try:
-            if self.state["ready"] and self.process.poll() is None:
+            if self.state["ready"] and self.server_pid() is not None:
                 for model in self.request("ps")["models"]:
                     self.request("generate", {"model": model["name"], "keep_alive": 0, "stream": False})
         except Exception as error:
             self.record_error("unload", error)
         finally:
-            # The runner can outlive the server leader in the same process group.
-            group = self.process.pid
-            try:
-                os.killpg(group, signal.SIGTERM)
-                self.process.wait(timeout=8)
-            except ProcessLookupError:
-                self.process.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                pass
-            try:
-                os.killpg(group, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            self.process.wait(timeout=3)
+            if self.unit_started:
+                stop_unit(self.unit)
+            else:
+                self.stop_process()
+
+    def stop_process(self):
+        # The runner can outlive the server leader in the same process group.
+        group = self.process.pid
+        try:
+            os.killpg(group, signal.SIGTERM)
+            self.process.wait(timeout=8)
+        except ProcessLookupError:
+            self.process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.process.wait(timeout=3)
 
     def restore(self):
         originals = self.state["original"]
@@ -201,6 +363,10 @@ class Session:
             raise RuntimeError("session already exists or is no longer authorized to start")
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", int(self.host.split(":")[1])))
+        if self.unit:
+            self.preflight()
+            if self.stop_reason():
+                raise RuntimeError("session is no longer authorized to start")
         originals = inspect(*SERVICES)
         if originals.keys() != set(SERVICES):
             raise RuntimeError("Docker returned unexpected service identities")
@@ -239,6 +405,7 @@ def main():
     parser.add_argument("--deadline", type=datetime.fromisoformat, required=True)
     parser.add_argument("--host", default="127.0.0.1:11435")
     parser.add_argument("--models-dir", type=Path, required=True)
+    parser.add_argument("--browser-friendly", action="store_true", help="limit Ollama in a dedicated systemd user service")
     args = parser.parse_args()
     address, _, port = args.host.partition(":")
     if address != "127.0.0.1" or not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
@@ -248,7 +415,7 @@ def main():
     if not args.models_dir.is_dir():
         parser.error("--models-dir must be a directory")
     args.out.mkdir(parents=True, exist_ok=True)
-    session = Session(args.out, args.deadline, args.host, args.models_dir.resolve())
+    session = Session(args.out, args.deadline, args.host, args.models_dir.resolve(), args.browser_friendly)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: setattr(session, "stop_requested", True))
     try:
