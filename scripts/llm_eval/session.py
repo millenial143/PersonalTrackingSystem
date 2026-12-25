@@ -168,7 +168,7 @@ class Session:
         if browser_friendly:
             fingerprint = sha256(os.fsencode(out.resolve())).hexdigest()[:10]
             self.unit = f"pts-llm-eval-{fingerprint}-{os.getpid()}-{uuid4().hex[:8]}.service"
-            self.state.update(unit=self.unit, browser_friendly=True)
+            self.state.update(unit=self.unit, browser_friendly=True, prompt_cache_mib=0)
 
     def stop_reason(self, monitor=False):
         if self.stop_requested:
@@ -220,6 +220,7 @@ class Session:
         }
         if self.unit:
             env["OLLAMA_GPU_OVERHEAD"] = "3221225472"
+            env["LLAMA_ARG_CACHE_RAM"] = "0"
             log = self.out.resolve() / "ollama.log"
             runtime = max(1, int((self.deadline - now()).total_seconds()))
             self.unit_started = True

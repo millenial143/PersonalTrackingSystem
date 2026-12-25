@@ -3,6 +3,7 @@
 
 import argparse
 import ast
+from collections.abc import Mapping
 from datetime import datetime, timezone
 import fcntl
 import importlib.metadata
@@ -135,6 +136,27 @@ def invoke_original(module, text, category, known_themes, stages, stage_path):
     return {"text": corrected, "themes": themes, "title": result_title(title), "category": category}
 
 
+def override_backend_mmap(module, use_mmap):
+    from ollama import Options
+
+    client = getattr(getattr(module, "model", None), "_client", None)
+    original_chat = getattr(client, "chat", None)
+    if type(use_mmap) is not bool or not callable(original_chat):
+        raise ValueError("incompatible Actuarius model client or mmap override")
+
+    def chat(*args, options=None, **kwargs):
+        if isinstance(options, Options):
+            options = options.model_dump(exclude_none=True)
+        if options is not None and not isinstance(options, Mapping):
+            raise ValueError("incompatible Ollama chat options for mmap override")
+        return original_chat(*args, options={**(options or {}), "use_mmap": use_mmap}, **kwargs)
+
+    try:
+        client.chat = chat
+    except (AttributeError, TypeError) as error:
+        raise ValueError("incompatible Actuarius model client for mmap override") from error
+
+
 def worker(folder):
     config = read_json(folder / "job.json")["config"]
     launch = read_json(folder / "launch.json")
@@ -144,6 +166,8 @@ def worker(folder):
     spec = importlib.util.spec_from_file_location("actuarius_original_agent", AGENT_FILE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    if "runtime_options" in launch:
+        override_backend_mmap(module, launch["runtime_options"]["use_mmap"])
     result = invoke_original(module, text, config["category"], launch["themes"], [], folder / "stages.json")
     write_json(folder / "result.json", result)
 
@@ -178,7 +202,10 @@ def run_job(out, config, themes, base_url, deadline):
     record = {"job_id": job_id, "attempt_id": attempt, "config": config,
               "started_at": utc_time(), "status": "running"}
     write_json(folder / "job.json", record)
-    write_json(folder / "launch.json", {"themes": themes})
+    launch = {"themes": themes}
+    if "runtime_options" in config:
+        launch["runtime_options"] = config["runtime_options"]
+    write_json(folder / "launch.json", launch)
     started = time.monotonic()
     result = None
     try:
@@ -244,6 +271,8 @@ def cli():
     parser.add_argument("--base-url", default="http://127.0.0.1:11435")
     parser.add_argument("--deadline", required=True, help="absolute UTC deadline")
     parser.add_argument("--theme-modes", nargs="+", choices=("known", "none"), default=["known", "none"])
+    parser.add_argument("--use-mmap", choices=("true", "false", "omit"), default="omit",
+                        help="Ollama backend mmap override for original functions (default: omit)")
     parser.add_argument("--limit-jobs", type=int)
     args = parser.parse_args()
     try:
@@ -267,6 +296,10 @@ def cli():
                 **agent_metadata(), "generation_options": "Actuarius ChatOllama defaults",
                 "skipped_steps": ["classification", "date", "original filesystem and database operations"],
             }
+            if args.use_mmap != "omit":
+                common.update(variant="actuarius-original-mmap-override",
+                              runtime_options={"use_mmap": args.use_mmap == "true"},
+                              generation_options="Actuarius original functions with backend mmap override")
             jobs = itertools.product(dict.fromkeys(args.theme_modes), manifest["inputs"])
             failures = 0
             for mode, source in itertools.islice(jobs, args.limit_jobs):
@@ -275,7 +308,7 @@ def cli():
                 config = dict(common, theme_mode=mode, theme_sha256=sha(json_bytes(themes)),
                               input_id=source["id"], category=source["category"], source_sha256=source["sha256"])
                 record = run_job(out, config, themes, args.base_url, deadline)
-                print(f"{record['status']} phi4 actuarius-original {mode} {source['category']} "
+                print(f"{record['status']} phi4 {config['variant']} {mode} {source['category']} "
                       f"{record['wall_seconds']:.2f}s {record['job_id']}", flush=True)
                 failures += record["status"] != "passed"
                 if record.get("error") == "deadline exceeded":

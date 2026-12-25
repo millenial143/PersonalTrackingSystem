@@ -63,6 +63,23 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual({(case[0], case[3]) for case in cases},
                          {(model, source) for model in ["model1", "model2"] for source in sources})
 
+    def test_plan_records_mmap_option_only_when_requested(self):
+        manifest = {"models": ["model:tag"], "deadline": "2099-01-01T00:00:00Z"}
+        source = {"id": "test", "category": "diary", "sha256": "source"}
+        variant = {"id": "current", "mode": "json", "combined": "J {text}"}
+        options = {"num_ctx": 200, "num_predict": 20, "temperature": 0.1, "seed": 7}
+        argv = ["run.py", "--manifest", "unused.json", "--plan", "--context", "200",
+                "--output-tokens", "20", "--temperature", "0.1", "--seed", "7"]
+        for flags, expected in (([], options), (["--use-mmap", "omit"], options),
+                                (["--use-mmap", "false"], dict(options, use_mmap=False)),
+                                (["--use-mmap", "true"], dict(options, use_mmap=True))):
+            with self.subTest(flags=flags), patch("sys.argv", argv + flags), \
+                    patch.object(run, "load_inputs", return_value=(manifest, [source], [])), \
+                    patch.object(run, "load_variants", return_value={"current": variant}), \
+                    patch("builtins.print") as output:
+                self.assertEqual(run.cli(), 0)
+                self.assertEqual(json.loads(output.call_args.args[0])["options"], expected)
+
     def test_category_overrides_select_and_hash_the_effective_stage(self):
         variant = {
             "id": "current", "mode": "staged", "correct": "C {text}", "title": "H {text}", "themes": "T {text}",
@@ -180,6 +197,31 @@ class JobTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(run.completed(self.root / "job", self.config))
         (folder / "title.response.body").unlink()
         self.assertFalse(run.completed(self.root / "job", self.config))
+
+    async def test_mmap_option_is_hashed_and_sent_as_a_boolean(self):
+        job_ids = set()
+        source = dict(self.source, id="input-id")
+        options = self.config["options"]
+        for mode, expected in (("omit", options), ("false", dict(options, use_mmap=False)),
+                               ("true", dict(options, use_mmap=True))):
+            with self.subTest(mode=mode):
+                args = SimpleNamespace(context=200, output_tokens=20, temperature=0, seed=0,
+                                       use_mmap=mode, keep_alive="5m", think="false", job_timeout=20)
+                self.config = run.job_config("model:tag", "digest", self.variant, self.variant,
+                                             "known", source, "", args)
+                job_ids.add(run.sha(run.json_bytes(self.config)))
+                answers = iter(["edited", "<theme>Topic</theme>", "Title"])
+
+                def handler(request):
+                    self.assertEqual(json.loads(request.content)["options"], expected)
+                    return self.response(next(answers))
+
+                metrics = await self.execute(handler)
+                self.assertEqual(metrics["status"], "passed")
+                self.assertEqual(run.read_json(self.attempt(metrics) / "correct.request.json")["options"], expected)
+                saved = (self.root / "metrics.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+                self.assertEqual(json.loads(saved)["config"]["options"], expected)
+        self.assertEqual(len(job_ids), 3)
 
     async def test_other_pipeline_modes(self):
         combined = '{"title":"T","themes":["topic"],"text":"edited"}'

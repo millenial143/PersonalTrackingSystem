@@ -234,6 +234,18 @@ def describe_matrix(models, variants, theme_modes, sources):
             yield models[index], variant, theme_mode, sources[(turn + index) % len(sources)]
 
 
+def generation_options(args):
+    options = {
+        "num_ctx": args.context,
+        "num_predict": args.output_tokens,
+        "temperature": args.temperature,
+        "seed": args.seed,
+    }
+    if args.use_mmap != "omit":
+        options["use_mmap"] = args.use_mmap == "true"
+    return options
+
+
 def job_config(tag, digest, variant, active_variant, theme_mode, source, theme_text, args):
     return {
         "runner_sha256": RUNNER_SHA256,
@@ -248,12 +260,7 @@ def job_config(tag, digest, variant, active_variant, theme_mode, source, theme_t
         "source_sha256": source["sha256"],
         "theme_mode": theme_mode,
         "theme_sha256": sha(theme_text.encode()),
-        "options": {
-            "num_ctx": args.context,
-            "num_predict": args.output_tokens,
-            "temperature": args.temperature,
-            "seed": args.seed,
-        },
+        "options": generation_options(args),
         "keep_alive": args.keep_alive,
         "think": None if args.think == "omit" else args.think == "true",
         "job_timeout_seconds": args.job_timeout,
@@ -620,6 +627,8 @@ def cli():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--keep-alive", default="5m")
     parser.add_argument("--think", choices=["false", "true", "omit"], default="false")
+    parser.add_argument("--use-mmap", choices=["true", "false", "omit"], default="omit",
+                        help="Ollama use_mmap option (default: omit)")
     parser.add_argument("--gpu-sample", action="store_true")
     parser.add_argument("--plan", action="store_true")
     parser.add_argument("--limit-jobs", type=int)
@@ -658,6 +667,7 @@ def cli():
             print(json.dumps({
                 "jobs": len(matrix),
                 "deadline": end.isoformat(),
+                "options": generation_options(args),
                 "schedule": [{
                     "model": model, "variant": variant["id"], "variant_sha256": sha(json_bytes(variant)),
                     "prompt_sha256": prompt_hashes(effective_variant(variant, source["category"])),

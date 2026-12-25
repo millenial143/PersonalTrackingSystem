@@ -1,3 +1,5 @@
+from importlib.util import find_spec
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -77,7 +79,12 @@ class OriginalFunctionsTest(unittest.TestCase):
             actuarius.write_json(folder / "job.json", {"config": config})
             actuarius.write_json(folder / "launch.json", {"themes": []})
             with patch.object(actuarius, "SOURCE_DIR", folder), patch.object(actuarius, "AGENT_FILE", fake):
-                actuarius.worker(folder)
+                with patch.object(actuarius, "override_backend_mmap") as override:
+                    actuarius.worker(folder)
+                    override.assert_not_called()
+                    actuarius.write_json(folder / "launch.json", {"themes": [], "runtime_options": {"use_mmap": False}})
+                    actuarius.worker(folder)
+                    self.assertIs(override.call_args.args[1], False)
                 self.assertEqual(actuarius.read_json(folder / "result.json")["title"], f"#### Type: #{category}")
                 source.write_text("changed", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "source SHA-256"):
@@ -154,6 +161,40 @@ class OriginalFunctionsTest(unittest.TestCase):
 
 
 class GuardsTest(unittest.TestCase):
+    @unittest.skipUnless(find_spec("ollama"), "requires the legacy Ollama client")
+    def test_mmap_override_preserves_phi4_and_serializes_merged_options(self):
+        from ollama import Client, Options
+
+        payloads = []
+
+        def handle(request):
+            self.assertEqual(request.url.path, "/api/chat")
+            payloads.append(json.loads(request.content))
+            return httpx.Response(200, json={
+                "model": "phi4", "message": {"role": "assistant", "content": "synthetic"},
+                "done": True, "done_reason": "stop",
+            })
+
+        client = Client(host="http://127.0.0.1:11435", transport=httpx.MockTransport(handle), trust_env=False)
+        module = SimpleNamespace(model=SimpleNamespace(_client=client))
+        actuarius.override_backend_mmap(module, False)
+        values = {"num_ctx": 200, "temperature": 0.3, "use_mmap": True}
+        messages = [{"role": "user", "content": "synthetic"}]
+        for options in (dict(values), Options(**values)):
+            client.chat(model="phi4", messages=messages, options=options, keep_alive="5m")
+            saved_options = options if isinstance(options, dict) else options.model_dump(exclude_none=True)
+            self.assertEqual(saved_options, values)
+            request = payloads[-1]
+            self.assertEqual(request["model"], "phi4")
+            self.assertEqual(request["messages"], messages)
+            self.assertEqual(request["keep_alive"], "5m")
+            self.assertEqual(request["options"], dict(values, use_mmap=False))
+            self.assertIs(request["options"]["use_mmap"], False)
+        with self.assertRaisesRegex(ValueError, "incompatible Ollama chat options"):
+            client.chat(model="phi4", messages=messages, options=[])
+        with self.assertRaisesRegex(ValueError, "incompatible Actuarius model client"):
+            actuarius.override_backend_mmap(SimpleNamespace(), False)
+
     def test_manifest_rejects_bad_category_filename_and_missing_hash(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
