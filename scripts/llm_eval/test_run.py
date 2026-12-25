@@ -85,6 +85,22 @@ class ConfigTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         run.load_variants(path)
 
+    def test_response_format_is_optional_and_validated(self):
+        combined = {"id": "json_probe", "mode": "json", "combined": "J {text}"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "prompts.json"
+            enabled = dict(combined, response_format="json_schema")
+            run.write_json(path, {"version": 1, "variants": [enabled]})
+            self.assertEqual(run.load_variants(path)["json_probe"]["response_format"], "json_schema")
+            for invalid in [dict(combined, response_format=True), dict(combined, response_format="json"), {
+                "id": "staged_probe", "mode": "staged", "response_format": "json_schema",
+                "correct": "C", "themes": "T", "title": "H",
+            }]:
+                with self.subTest(invalid=invalid):
+                    run.write_json(path, {"version": 1, "variants": [invalid]})
+                    with self.assertRaises(ValueError):
+                        run.load_variants(path)
+
     def test_strict_json(self):
         for raw in [
             '{"title":"t","themes":["x"],"text":"a","extra":0}',
@@ -193,6 +209,50 @@ class JobTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(requests, calls)
                 self.assertEqual(run.read_json(self.attempt(metrics) / "result.json")["text"], "edited")
 
+    async def test_schema_is_applied_only_to_combined_or_metadata(self):
+        combined = '{"title":"T","themes":["theme"],"text":"edited"}'
+        metadata = '{"title":"T","themes":["theme"]}'
+        schema_properties = {
+            "title": {"type": "string", "minLength": 1},
+            "themes": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        }
+        for mode, prompts, answers, plain_stages in [
+            ("json", {"combined": "J {text}"}, [combined], 0),
+            ("two_stage", {"correct": "C {text}", "metadata": "M {text}"}, ["edited", metadata], 1),
+            ("audit", {"correct": "C {text}", "audit": "A {draft}", "metadata": "M {text}"},
+             ["draft", "edited", metadata], 2),
+        ]:
+            with self.subTest(mode=mode):
+                requests = []
+                responses = iter(answers)
+                self.variant = dict(id=mode, mode=mode, response_format="json_schema", **prompts)
+                self.config["response_format"] = "json_schema"
+
+                def handler(request):
+                    requests.append(json.loads(request.content))
+                    return self.response(next(responses))
+
+                record = await self.execute(handler)
+                self.assertEqual(record["status"], "passed")
+                self.assertEqual(len(requests), plain_stages + 1)
+                self.assertFalse(any("format" in request for request in requests[:plain_stages]))
+                properties = dict(schema_properties)
+                if mode == "json":
+                    properties["text"] = schema_properties["title"]
+                self.assertEqual(requests[-1]["format"], {
+                    "type": "object", "properties": properties, "required": list(properties), "additionalProperties": False,
+                })
+
+    async def test_fenced_json_is_rejected_and_saved_as_raw_markdown(self):
+        self.variant = {"id": "json", "mode": "json", "combined": "C {text}"}
+        raw = '```json\n{"title":"t","themes":["x"],"text":"a"}\n```\n'
+        record = await self.execute(lambda request: self.response(raw))
+        folder = self.attempt(record)
+        self.assertEqual(record["status"], "error")
+        self.assertEqual((folder / "combined.output.md").read_text(encoding="utf-8"), raw)
+        self.assertIn("[combined](combined.output.md)", (folder / "result.md").read_text(encoding="utf-8"))
+        self.assertFalse((folder / "result.json").exists())
+
     async def test_output_cap_and_invalid_format_fail_with_raw_response(self):
         for content, reason, count, cap in [("edited", "length", 7, True), ("edited", "stop", 20, True),
                                             ("", "stop", 0, False)]:
@@ -201,7 +261,10 @@ class JobTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(metrics["status"], "error")
                 self.assertEqual(metrics["output_cap_reached"], cap)
                 self.assertEqual(len(metrics["stages"]), 1)
-                self.assertTrue((self.attempt(metrics) / "correct.response.body").is_file())
+                folder = self.attempt(metrics)
+                self.assertTrue((folder / "correct.response.body").is_file())
+                self.assertEqual((folder / "correct.output.md").read_text(encoding="utf-8"), content)
+                self.assertIn("[correct](correct.output.md)", (folder / "result.md").read_text(encoding="utf-8"))
                 self.assertFalse(run.completed(self.root / "job", self.config))
 
     async def test_deadline_is_shared_by_stages(self):

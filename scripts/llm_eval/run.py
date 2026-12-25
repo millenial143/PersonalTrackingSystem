@@ -116,6 +116,10 @@ def load_variants(path):
             raise ValueError(f"{name} has a missing or empty prompt")
         if mode == "chunked" and (type(variant.get("chunk_chars")) is not int or variant["chunk_chars"] < 1):
             raise ValueError("chunked variant requires a positive chunk_chars")
+        if "response_format" in variant and (
+            variant["response_format"] != "json_schema" or mode == "staged"
+        ):
+            raise ValueError(f"{name} has an unsupported response format")
         overrides = variant.get("category_overrides", {})
         if not isinstance(overrides, dict) or not overrides.keys() <= CATEGORIES:
             raise ValueError(f"{name} has invalid category overrides")
@@ -208,6 +212,22 @@ def structured(raw, include_text):
     return result
 
 
+def response_schema(stage_name):
+    text = {"type": "string", "minLength": 1}
+    properties = {
+        "title": text,
+        "themes": {"type": "array", "minItems": 1, "items": text},
+    }
+    if stage_name == "combined":
+        properties["text"] = text
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
 def describe_matrix(models, variants, theme_modes, sources):
     for variant, theme_mode in itertools.product(variants, theme_modes):
         for turn, index in itertools.product(range(len(sources)), range(len(models))):
@@ -222,6 +242,7 @@ def job_config(tag, digest, variant, active_variant, theme_mode, source, theme_t
         "variant": variant["id"],
         "variant_sha256": sha(json_bytes(variant)),
         "prompt_sha256": prompt_hashes(active_variant),
+        "response_format": variant.get("response_format"),
         "input_id": source["id"],
         "category": source["category"],
         "source_sha256": source["sha256"],
@@ -270,6 +291,8 @@ class Job:
         }
         if self.config["think"] is not None:
             request["think"] = self.config["think"]
+        if self.config.get("response_format") == "json_schema" and stage_name in ("combined", "metadata"):
+            request["format"] = response_schema(stage_name)
         stem = self.path / stage_name
         write_json(stem.with_suffix(".request.json"), request)
         stage = {"name": stage_name, "prompt_sha256": sha(prompt.encode())}
@@ -280,12 +303,20 @@ class Job:
             response = await asyncio.wait_for(self.client.post("/api/chat", json=request), timeout)
             stem.with_suffix(".response.body").write_bytes(response.content)
             stage["http_status"] = response.status_code
-            if response.status_code != 200:
-                raise InvalidResult(f"Ollama returned HTTP {response.status_code}")
             try:
                 payload = response.json()
             except ValueError as error:
+                if response.status_code != 200:
+                    raise InvalidResult(f"Ollama returned HTTP {response.status_code}") from error
                 raise InvalidResult("Ollama response is not JSON") from error
+            message = payload.get("message") if isinstance(payload, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str):
+                output = stem.with_suffix(".output.md")
+                output.write_text(content, encoding="utf-8")
+                stage["output_markdown"] = output.name
+            if response.status_code != 200:
+                raise InvalidResult(f"Ollama returned HTTP {response.status_code}")
             if not isinstance(payload, dict):
                 raise InvalidResult("Ollama response is not a JSON object")
             if payload.get("error"):
@@ -301,10 +332,9 @@ class Job:
             )
             if payload.get("done") is not True or stage["done_reason"] != "stop" or stage["output_cap_reached"]:
                 raise InvalidResult("Ollama response did not stop naturally within the output cap")
-            message = payload.get("message")
             if not isinstance(message, dict):
                 raise InvalidResult("Ollama response has no message")
-            return result_text(message.get("content"))
+            return result_text(content)
         finally:
             stage["wall_seconds"] = time.monotonic() - began
             write_json(stem.with_suffix(".metrics.json"), stage)
@@ -417,6 +447,11 @@ def write_report(folder, record, result):
         lines.extend([f"Ошибка — {record['error']}", ""])
     else:
         lines.extend([f"## {result['title']}", "", *[f"- {theme}" for theme in result["themes"]], "", result["text"], ""])
+    outputs = [stage for stage in record["stages"] if "output_markdown" in stage]
+    if outputs:
+        lines.extend(["## Ответы этапов", ""])
+        lines.extend(f"- [{stage['name']}]({stage['output_markdown']})" for stage in outputs)
+        lines.append("")
     (folder / "result.md").write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -626,6 +661,7 @@ def cli():
                 "schedule": [{
                     "model": model, "variant": variant["id"], "variant_sha256": sha(json_bytes(variant)),
                     "prompt_sha256": prompt_hashes(effective_variant(variant, source["category"])),
+                    "response_format": variant.get("response_format"),
                     "theme_mode": mode, "theme_sha256": sha(catalog(variant, themes if mode == "known" else []).encode()),
                     "input_id": source["id"], "source_sha256": source["sha256"],
                 } for model, variant, mode, source in matrix],
