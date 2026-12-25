@@ -20,7 +20,7 @@ import { futureRecurrence, recurrenceOccurrence, recurrenceRule, useCalendarCloc
 import { NextRecurrenceDate, RecurrenceSettings } from './RecurrenceSettings';
 import { formatDate } from './plannedDates';
 
-export type TaskCardHandle = { requestLeave: (action: () => void) => void };
+export type TaskCardHandle = { requestLeave: (action: () => void, rejected?: () => void) => void };
 
 export function TaskCard({ view, views, canWrite, projectUnavailable = false, hasMore, projectListComplete = !hasMore, loadingMore, loadMore, onNavigate, navigationRef, projectName, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, backLabel = 'Назад к проекту', onBusyChange, initialEditTitle = false }: {
   view: TaskView; views: TaskView[]; canWrite: boolean; projectUnavailable?: boolean; hasMore: boolean; loadingMore: boolean;
@@ -118,9 +118,9 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
     editor.change('status', reopen ? 'todo' : 'done');
     if (reopen || recurrence) void editor.save(true, Boolean(recurrence)); else editor.requestLeave(() => onNavigate(null));
   }
-  function requestLeave(action: () => void) {
-    if (createChild.isPending || deleteBusy || deleting) return;
-    editor.requestLeave(action);
+  function requestLeave(action: () => void, rejected?: () => void) {
+    if (createChild.isPending || deleteBusy || deleting) { rejected?.(); return; }
+    editor.requestLeave(action, rejected);
   }
   useImperativeHandle(navigationRef, () => ({ requestLeave }));
   const closeError = useCardWindowClose(requestLeave);

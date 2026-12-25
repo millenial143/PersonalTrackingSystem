@@ -27,6 +27,19 @@ export function connectProject(path: string, requestId: string): Promise<Project
   return request('projects.connect', { path, request_id: requestId });
 }
 export function chooseProjectFolder(): Promise<string | null> { return invoke('choose_project_folder'); }
+export type ProjectActivation = { id: string; project_id: string; expires_in_ms: number };
+export function listenProjectActivation(handler: () => void): Promise<() => void> {
+  return getCurrentWebview().listen('pts-project-activation', handler);
+}
+export function claimProjectActivation(database: string): Promise<ProjectActivation | null> {
+  return invoke('project_activation', { action: 'claim', params: { database } });
+}
+export function validateProjectActivation(database: string, id: string): Promise<boolean> {
+  return invoke('project_activation', { action: 'validate', params: { database, id } });
+}
+export function finishProjectActivation(database: string, id: string, opened: boolean): Promise<string> {
+  return invoke('project_activation', { action: 'finish', params: { database, id, opened } });
+}
 export async function openProjectFolder(projectId: string): Promise<void> {
   try { await invoke('open_project_folder', { projectId, expectedDatabase: databaseContext ?? null }); }
   catch (error) { throw normalizeError(error); }

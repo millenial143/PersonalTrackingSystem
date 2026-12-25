@@ -1,7 +1,7 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, path::PathBuf, thread, time::Duration};
 
 use serde_json::{Value, json};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 mod appearance;
@@ -10,6 +10,51 @@ mod external_launch;
 struct TrackerState {
     data_dir: PathBuf,
     executable: PathBuf,
+}
+
+#[tauri::command]
+async fn project_activation(
+    state: State<'_, TrackerState>,
+    action: String,
+    params: Value,
+) -> Result<Value, Value> {
+    let method = match action.as_str() {
+        "claim" => "desktop.claim",
+        "validate" => "desktop.validate",
+        "finish" => "desktop.finish",
+        _ => return Err(bridge_error("Неизвестная команда открытия проекта")),
+    };
+    let root = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        pts_service::tracker_request(&root, method, params).map_err(|error| {
+            serde_json::to_value(error).unwrap_or_else(|_| bridge_error("Ошибка службы"))
+        })
+    })
+    .await
+    .map_err(|error| bridge_error(format!("Ошибка открытия проекта: {error}")))?
+}
+
+fn watch_project_activation(app: tauri::AppHandle, root: PathBuf) {
+    thread::spawn(move || {
+        let mut last = String::new();
+        loop {
+            if let Ok(value) = pts_service::tracker_request(&root, "desktop.peek", json!({}))
+                && let Some(id) = value.as_str().filter(|id| *id != last)
+            {
+                last = id.into();
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                        let _ = window.emit("pts-project-activation", ());
+                    }
+                });
+            }
+            thread::sleep(Duration::from_millis(750));
+        }
+    });
 }
 
 #[tauri::command]
@@ -361,9 +406,10 @@ fn main() {
                 None => std::env::current_exe()?,
             };
             app.manage(TrackerState {
-                data_dir,
+                data_dir: data_dir.clone(),
                 executable,
             });
+            watch_project_activation(app.handle().clone(), data_dir);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -371,6 +417,7 @@ fn main() {
             sync_request,
             tracker_bootstrap,
             tracker_request,
+            project_activation,
             agent_configuration,
             agent_test_service,
             choose_project_folder,

@@ -12,7 +12,7 @@ export function useCardAutosave(initial: TaskView, remote: TaskView | undefined,
   const write = useRef<Promise<boolean> | null>(null);
   const inFlight = useRef<{ base: TaskView; draft: CardDraft } | null>(null);
   const attempts = useRef(new Map<string, string>());
-  const leaveAction = useRef<(() => void) | null>(null);
+  const leaveAction = useRef<{ action: () => void; rejected?: () => void } | null>(null);
   const settings = useRef({ writable, paused }); settings.current = { writable, paused };
   const taskKey = ['task', initial.task.project_id, initial.task.id];
   function updateError(value: ApiError | null) { errorRef.current = value; setError(value); }
@@ -73,16 +73,21 @@ export function useCardAutosave(initial: TaskView, remote: TaskView | undefined,
     write.current = operation;
     return operation;
   }
-  async function flushLeave(action: () => void) {
-    leaveAction.current = action;
-    if (write.current && !await write.current) { leaveAction.current = null; return; }
-    while (Object.keys(cardPatch(baseRef.current, draftRef.current)).length || (settings.current.writable && draftRef.current.title !== draftRef.current.title.trim())) {
-      if (!await save(true, true)) { leaveAction.current = null; return; }
-    }
-    if (conflictRef.current || settings.current.paused) { leaveAction.current = null; return; }
-    const next = leaveAction.current; leaveAction.current = null; next?.();
+  function rejectLeave() {
+    const next = leaveAction.current; leaveAction.current = null;
+    next?.rejected?.();
   }
-  function requestLeave(action: () => void) { void flushLeave(action); }
+  async function flushLeave(action: () => void, rejected?: () => void) {
+    leaveAction.current?.rejected?.();
+    leaveAction.current = { action, rejected };
+    if (write.current && !await write.current) { rejectLeave(); return; }
+    while (Object.keys(cardPatch(baseRef.current, draftRef.current)).length || (settings.current.writable && draftRef.current.title !== draftRef.current.title.trim())) {
+      if (!await save(true, true)) { rejectLeave(); return; }
+    }
+    if (conflictRef.current || settings.current.paused) { rejectLeave(); return; }
+    const next = leaveAction.current; leaveAction.current = null; next?.action();
+  }
+  function requestLeave(action: () => void, rejected?: () => void) { void flushLeave(action, rejected); }
   async function saveMine() {
     const selected = conflictRef.current; if (!selected || write.current || !settings.current.writable) return;
     // Check once more before the explicit overwrite choice; a later writer requires another choice.

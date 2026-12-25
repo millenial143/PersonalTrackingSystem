@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { FormEvent, Ref } from 'react';
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Collapsible from '@radix-ui/react-collapsible';
 import * as Dialog from '@radix-ui/react-dialog';
 import { CalendarDays, Check, ChevronDown, Folder, ListTodo, Plus, RefreshCw, Settings, Sun, X } from 'lucide-react';
-import { bootstrap, chooseProjectFolder, connectProject, createTask, isDesktop, normalizeError, openProjectFolder, openProjectTerminal, reorderTask, patchTask, listTasks } from './bridge';
+import { bootstrap, chooseProjectFolder, claimProjectActivation, connectProject, createTask, finishProjectActivation, isDesktop, listenProjectActivation, normalizeError, openProjectFolder, openProjectTerminal, reorderTask, patchTask, listTasks, validateProjectActivation } from './bridge';
 import type { ApiError, ProjectView, TaskView } from './bridge';
 import type { ProjectsListResult, ReorderTask } from '../../../packages/contracts';
 import styles from './App.module.css';
@@ -74,6 +75,8 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const [completedListBusy, setCompletedListBusy] = useState(false);
   const [projectActionError, setProjectActionError] = useState<unknown>(null);
   const [openedTask, setOpenedTask] = useState<TaskView | null>(null);
+  const [activation, setActivation] = useState<{ id: string; projectId: string; database: string; expires: number } | null>(null);
+  const [validatingActivation, setValidatingActivation] = useState(false);
   const projectScroll = useRef(new Map<string, number>());
   const returnTaskId = useRef<string | null>(null);
   const cardNavigation = useRef<TaskCardHandle>(null);
@@ -242,8 +245,8 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       window.scrollTo({ top: projectScroll.current.get(id) ?? 0 });
     });
   }
-  function requestPageChange(action: () => void) {
-    if (cardNavigation.current) cardNavigation.current.requestLeave(action); else action();
+  function requestPageChange(action: () => void, rejected?: () => void) {
+    if (cardNavigation.current) cardNavigation.current.requestLeave(action, rejected); else action();
   }
   function droppedProject(path: string) {
     if (navigationDisabled || projects.isPending) return;
@@ -260,19 +263,65 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     requestPageChange(action);
   }
 
-  function selectProject(id: string) {
-    requestPageChange(() => {
-      setOpenedTask(null);
-      setSelectedId(id);
-      setOverview(null);
-      setNotice('');
-      create.reset();
-      changeOrder.reset();
-      setCompletedOpen(false);
-      setFutureOpen(false);
-      setInactiveOpen(false);
-    });
+  function showProject(id: string) {
+    setOpenedTask(null);
+    setSelectedId(id);
+    setOverview(null);
+    setNotice('');
+    create.reset();
+    changeOrder.reset();
+    setCompletedOpen(false);
+    setFutureOpen(false);
+    setInactiveOpen(false);
   }
+  function selectProject(id: string) { requestPageChange(() => showProject(id)); }
+  const database = databaseSession?.database.context;
+  const canActivateProject = useEffectEvent(() => !navigationDisabled && !settingsOpen && !agentOpen && !connectOpen);
+  const acceptActivation = useEffectEvent(async (context: string, active: () => boolean) => {
+    const request = await claimProjectActivation(context);
+    if (!request) return;
+    const { id, project_id: projectId, expires_in_ms: remaining } = request;
+    const expires = performance.now() + remaining;
+    const reject = () => { void finishProjectActivation(context, id, false).catch(() => {}); };
+    const eligible = () => active() && performance.now() < expires && canActivateProject();
+    try {
+      if (!eligible()) return reject();
+      const listing = await queryClient.fetchQuery({ queryKey: ['projects'], queryFn: bootstrap });
+      if (!eligible() || !listing.projects.some(project => project.project_id === projectId && project.availability !== 'unavailable')) return reject();
+      requestPageChange(() => {
+        void (async () => {
+          if (!eligible()) return reject();
+          flushSync(() => setValidatingActivation(true));
+          try {
+            if (!await validateProjectActivation(context, id) || !eligible()) return reject();
+            showProject(projectId);
+            setActivation({ id, projectId, database: context, expires });
+          } finally {
+            if (active()) setValidatingActivation(false);
+          }
+        })().catch(reject);
+      }, reject);
+    } catch { reject(); }
+  });
+  useEffect(() => {
+    if (!isDesktop || !database || !projects.isSuccess) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    const take = () => { if (active) void acceptActivation(database, () => active).catch(() => {}); };
+    void listenProjectActivation(take).then(stop => {
+      if (!active) return stop();
+      unlisten = stop;
+      take();
+    }).catch(take);
+    return () => { active = false; unlisten?.(); };
+  }, [database, projects.isSuccess]);
+  useEffect(() => {
+    if (!activation) return;
+    const opened = database === activation.database && !databaseBlocked && !openedTask
+      && overview === null && selected?.project_id === activation.projectId && performance.now() < activation.expires;
+    setActivation(null);
+    void finishProjectActivation(activation.database, activation.id, opened).catch(() => {});
+  }, [activation, database, databaseBlocked, openedTask, overview, selected?.project_id]);
   function selectOverview(next: Overview) {
     requestPageChange(() => { setOpenedTask(null); setOverview(next); setNotice(''); create.reset(); changeOrder.reset(); });
   }
@@ -287,6 +336,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   }
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (validatingActivation) return;
       if (event.ctrlKey && event.key.toLowerCase() === 'n' && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         event.preventDefault();
         requestPageChange(createNewTask);
@@ -298,7 +348,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
 
   if (!isDesktop) return <main className={styles.browserWarning}><h1>Откройте настольное приложение</h1><p>Задачи доступны в окне Tauri. Запустите приложение через <code>npm run tauri:dev</code>.</p></main>;
 
-  return <SyncExitGuard requestLeave={requestPageChange} pendingWrites={operationsPending}><TaskDragProvider disabled={writing || !canWrite} onDrop={dropTask}><div className={styles.app}>
+  return <SyncExitGuard requestLeave={requestPageChange} pendingWrites={operationsPending}><TaskDragProvider disabled={writing || !canWrite} onDrop={dropTask}><div className={styles.app} inert={validatingActivation}>
     <aside className={styles.sidebar} aria-label="Проекты">
       <div className={styles.brand}><span className={styles.brandMark}><Check size={20} /></span><span>Personal Tracking System</span></div>
       <nav className={styles.overviewNav} aria-label="Общие представления">

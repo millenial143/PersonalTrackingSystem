@@ -9,7 +9,7 @@ import { descendantIds, projectParents } from './hierarchy';
 import { TaskList } from './TaskList';
 import { TaskDragProvider } from './TaskDrag';
 
-const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reorderTask: vi.fn(), patchTask: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), chooseProjectFolder: vi.fn() }));
+const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reorderTask: vi.fn(), patchTask: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), chooseProjectFolder: vi.fn(), claimProjectActivation: vi.fn(), listenProjectActivation: vi.fn(), validateProjectActivation: vi.fn(), finishProjectActivation: vi.fn() }));
 vi.mock('./bridge', async importOriginal => ({ ...await importOriginal<typeof import('./bridge')>(), ...api, isDesktop: true }));
 
 const personalId = '25a206c4-df43-4901-943e-aeb909c1dc6e';
@@ -34,6 +34,76 @@ async function ready() {
   await screen.findByRole('heading', { name: 'Личное', level: 1 });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Добавить задачу' })).toBeEnabled());
 }
+
+describe('terminal project activation', () => {
+  const session = {
+    database: { context: 'db-context', database_id: 'db-id', available: true, path: '/tmp/test.db', schema_version: 1, message: null },
+    observed: null, error: null, adopt: vi.fn(),
+  };
+  const intent = { id: 'terminal-request', project_id: projectId, expires_in_ms: 5000 };
+  beforeEach(() => {
+    api.claimProjectActivation.mockResolvedValue(null);
+    api.listenProjectActivation.mockResolvedValue(vi.fn());
+    api.validateProjectActivation.mockResolvedValue(true);
+    api.finishProjectActivation.mockResolvedValue('opened');
+  });
+  function mountSession() {
+    return render(<QueryClientProvider client={createQueryClient()}><Tracker databaseSession={session} /></QueryClientProvider>);
+  }
+
+  it('claims a cold-start request and acknowledges the rendered project', async () => {
+    api.claimProjectActivation.mockResolvedValueOnce(intent);
+    api.finishProjectActivation.mockImplementation(async () => {
+      expect(screen.getByRole('heading', { name: 'PaintIt', level: 1 })).toBeVisible();
+    });
+    mountSession();
+    await screen.findByRole('heading', { name: 'PaintIt', level: 1 });
+    expect(api.claimProjectActivation).toHaveBeenCalledWith('db-context');
+    await waitFor(() => expect(api.finishProjectActivation).toHaveBeenCalledExactlyOnceWith('db-context', intent.id, true));
+  });
+
+  it('preserves the open draft and rejects the terminal request when saving fails', async () => {
+    taskViews.push(task('Задача с черновиком'));
+    mountSession();
+    await ready();
+    await userEvent.click(await screen.findByRole('button', { name: 'Задача с черновиком' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Описание' }), { target: { value: 'Сохраняемый черновик' } });
+    api.patchTask.mockRejectedValueOnce(apiError('IO_ERROR', 'Диск недоступен'));
+    api.claimProjectActivation.mockResolvedValueOnce(intent);
+    act(() => api.listenProjectActivation.mock.calls[0][0]());
+    await waitFor(() => expect(api.finishProjectActivation).toHaveBeenCalledExactlyOnceWith('db-context', intent.id, false));
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Сохраняемый черновик');
+    expect(screen.queryByRole('heading', { name: 'PaintIt', level: 1 })).not.toBeInTheDocument();
+  });
+
+  it('refuses a stale ticket when the navigation gate rechecks it', async () => {
+    api.claimProjectActivation.mockResolvedValueOnce(intent);
+    api.validateProjectActivation.mockResolvedValueOnce(false);
+    mountSession();
+    await waitFor(() => expect(api.finishProjectActivation).toHaveBeenCalledExactlyOnceWith('db-context', intent.id, false));
+    expect(screen.queryByRole('heading', { name: 'PaintIt', level: 1 })).not.toBeInTheDocument();
+  });
+
+  it('keeps the saved card inert until the delayed final activation check returns', async () => {
+    taskViews.push(task('Задача с черновиком'));
+    mountSession();
+    await ready();
+    await userEvent.click(await screen.findByRole('button', { name: 'Задача с черновиком' }));
+    const description = screen.getByRole('textbox', { name: 'Описание' });
+    fireEvent.change(description, { target: { value: 'Сохранить перед переходом' } });
+    let validate!: (answer: boolean) => void;
+    api.validateProjectActivation.mockReturnValueOnce(new Promise<boolean>(resolve => { validate = resolve; }));
+    api.claimProjectActivation.mockResolvedValueOnce(intent);
+    act(() => api.listenProjectActivation.mock.calls[0][0]());
+    await waitFor(() => expect(api.validateProjectActivation).toHaveBeenCalledOnce());
+    expect(api.patchTask.mock.calls[0][1]).toEqual({ description: 'Сохранить перед переходом' });
+    expect(description.closest('[inert]')).not.toBeNull();
+    expect(api.finishProjectActivation).not.toHaveBeenCalled();
+    await act(async () => validate(true));
+    await screen.findByRole('heading', { name: 'PaintIt', level: 1 });
+    expect(api.finishProjectActivation).toHaveBeenCalledExactlyOnceWith('db-context', intent.id, true);
+  });
+});
 
 beforeEach(() => {
   vi.resetAllMocks();
