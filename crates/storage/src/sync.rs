@@ -2,7 +2,11 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod moves;
 mod recurrence;
+#[cfg(test)]
+use moves::accepted_cursor;
+pub use moves::{JournalEntry, cursor_for_fetch};
 
 pub const LIMIT: usize = 64 * 1024 * 1024;
 pub const MAX_RECORDS: usize = 50_000;
@@ -35,16 +39,33 @@ pub struct Snapshot {
     pub recurrence_conflicts: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recurrence_issues: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied: Vec<Value>,
+    #[serde(default)]
+    pub move_seq: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<JournalEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retired_task_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub move_result: Value,
 }
 impl Snapshot {
     pub fn supports_recurrence(&self) -> bool {
         self.capabilities["recurrence_fence_v1"] == true
+    }
+    pub fn supports_moves(&self) -> bool {
+        self.capabilities["task_move_v1"] == true
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Pending {
     pub request: Value,
     pub captured: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    seed_frames: Vec<Uuid>,
+    #[serde(default)]
+    received_moves: usize,
 }
 
 fn bad(message: &str) -> ApiError {
@@ -207,6 +228,7 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
         ));
     }
     let sid = remote.server_id.to_string();
+    moves::check_upgrade(&tx, remote)?;
     if let Some(raw) = tx
         .query_row(
             "SELECT json FROM sync_pending WHERE server=?1",
@@ -230,6 +252,7 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
         }
         return Ok(pending);
     }
+    let received_moves = moves::receive(&tx, &sid, remote)?;
     let captured = export(&tx)?;
     let baselines = read_baselines(&tx, &sid)?;
     let base_values = recurrence::from_baselines(&baselines);
@@ -241,11 +264,14 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
     let families = family_index([&captured, &base_values, &remote_values], &previous, remote);
     let family_keys: BTreeSet<_> = families.0.values().flatten().collect();
     let remote_issues = recurrence_statuses(&remote.recurrence_issues);
+    let protected = moves::protected(&tx, &sid, &captured)?;
     let mut changes = Vec::new();
     let mut fences = BTreeMap::new();
     for (id, keys) in &families.0 {
         if previous.contains_key(&format!("recurrence:{id}"))
-            || keys.iter().any(|key| previous.contains_key(key))
+            || keys
+                .iter()
+                .any(|key| previous.contains_key(key) || protected.contains(key))
             || remote_issues.contains_key(id.as_str())
         {
             continue;
@@ -266,7 +292,7 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
     }
     let keys: BTreeSet<_> = captured.keys().chain(baselines.keys()).collect();
     for key in keys {
-        if family_keys.contains(key) || previous.contains_key(key) {
+        if family_keys.contains(key) || previous.contains_key(key) || protected.contains(key) {
             continue;
         }
         if captured.get(key) != base_values.get(key)
@@ -279,7 +305,21 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
     if !fences.is_empty() {
         request["recurrence_bases"] = json!(fences);
     }
-    let pending = Pending { request, captured };
+    if remote.supports_moves() {
+        request["accepted_move_seq"] = json!(moves::cursor(&tx, &sid)?);
+        moves::prepare(&tx, &sid, remote, &captured, &baselines, &mut request)?;
+    }
+    let seed_frames = if request["move_v1"]["kind"] == "seed" {
+        moves::seed_frames(&tx)?
+    } else {
+        Vec::new()
+    };
+    let pending = Pending {
+        request,
+        captured,
+        seed_frames,
+        received_moves,
+    };
     let raw = serde_json::to_string(&pending).unwrap();
     if serde_json::to_vec(&pending.request).unwrap().len() > LIMIT {
         return Err(bad("Запрос превышает 64 MiB"));
@@ -489,6 +529,7 @@ pub fn validate_snapshot(snapshot: &Snapshot) -> Result<()> {
     } else if !snapshot.records.is_empty() || snapshot.database_id.is_some() {
         return Err(bad("Снимок не содержит личного проекта"));
     }
+    moves::validate_metadata(snapshot)?;
     Ok(())
 }
 fn validate_graph(records: &BTreeMap<String, Value>, personal: Uuid) -> Result<()> {
@@ -718,8 +759,20 @@ pub fn finish(
     if saved.request != pending.request {
         return Err(bad("Незавершённый запрос изменился"));
     }
+    if let Some(received) = moves::finish_special(&tx, &sid, &saved, snapshot)? {
+        tx.execute("DELETE FROM sync_pending WHERE server=?1", [&sid])
+            .map_err(sql)?;
+        let count = moves::conflict_count(&tx, &sid)?;
+        let more_moves = moves::ready(&tx, &sid)?;
+        tx.commit().map_err(sql)?;
+        return Ok(
+            json!({"received":received+saved.received_moves,"conflicts":count,"revision":snapshot.revision,
+                "more_moves":more_moves}),
+        );
+    }
     let captured = &saved.captured;
     let current = export(&tx)?;
+    let protected = moves::protected(&tx, &sid, &current)?;
     let remote_values = recurrence::from_remote(&snapshot.records);
     let base_values = recurrence::from_baselines(&read_baselines(&tx, &sid)?);
     let previous = recurrence::stored_conflicts(&tx, &sid)?;
@@ -745,6 +798,9 @@ pub fn finish(
     let mut merged = current.clone();
     let mut group_actions = Vec::new();
     for (id, keys) in &families.0 {
+        if keys.iter().any(|key| protected.contains(key)) {
+            continue;
+        }
         let live = recurrence::projection(keys, &current);
         let sent = recurrence::projection(keys, captured);
         let remote = recurrence::projection(keys, &remote_values);
@@ -814,14 +870,23 @@ pub fn finish(
             }
         }
     }
+    let admitted = moves::admitted(snapshot);
     for record in &snapshot.records {
-        base(&tx, &sid, record)?;
+        let key = record.key();
+        if !protected.contains(&key) || admitted.contains(&(key, record.revision)) {
+            base(&tx, &sid, record)?;
+        }
     }
     let ordinary_keys: BTreeSet<_> = remote_records
         .keys()
         .chain(refused_records.keys())
         .chain(previous.keys())
-        .filter(|key| !family_keys.contains(key) && !key.starts_with("recurrence:"))
+        .filter(|key| {
+            !family_keys.contains(key)
+                && !protected.contains(*key)
+                && !key.starts_with("recurrence:")
+                && !key.starts_with("move:")
+        })
         .collect();
     for key in ordinary_keys {
         let (kind, id) = key.split_once(':').unwrap();
@@ -922,8 +987,12 @@ pub fn finish(
             |r| r.get(0),
         )
         .map_err(sql)?;
+    let more_moves = moves::ready(&tx, &sid)?;
     tx.commit().map_err(sql)?;
-    Ok(json!({"received":changed,"conflicts":count,"revision":snapshot.revision}))
+    Ok(
+        json!({"received":changed+saved.received_moves,"conflicts":count,"revision":snapshot.revision,
+            "more_moves":more_moves}),
+    )
 }
 pub fn conflicts(root: &Path, expected: &str, server: Uuid) -> Result<Vec<Value>> {
     let _guard = database::installation_lock(root)?;
@@ -950,7 +1019,9 @@ pub fn conflicts(root: &Path, expected: &str, server: Uuid) -> Result<Vec<Value>
                 value["kind"].as_str().unwrap_or(""),
                 value["id"].as_str().unwrap_or("")
             );
-            value["local"] = if value["kind"] == recurrence::KIND {
+            value["local"] = if value["kind"] == moves::CONFLICT_KIND {
+                json!(moves::live_view(&current, &value)?)
+            } else if value["kind"] == recurrence::KIND {
                 let id = value["id"]
                     .as_str()
                     .ok_or_else(|| bad("Повреждён конфликт повтора"))?;
@@ -984,6 +1055,9 @@ pub fn conflict_archive(root: &Path, expected: &str) -> Result<Vec<Value>> {
 }
 
 pub fn conflict_hash(conflict: &Value) -> String {
+    if conflict["kind"] == moves::CONFLICT_KIND {
+        return moves::conflict_hash(conflict);
+    }
     let data = json!({"local":conflict["local"],"remote":conflict["remote"],"blocked":conflict["blocked"]});
     hash(serde_json::to_string(&data).unwrap().as_bytes())
 }
@@ -1050,6 +1124,17 @@ pub fn refresh_conflict(
     }
     let sid = snapshot.server_id.to_string();
     check_pending_resolution(&tx, &sid)?;
+    if kind == moves::CONFLICT_KIND {
+        let changed = moves::refresh(&tx, &sid, id, snapshot)?;
+        tx.commit().map_err(sql)?;
+        return Ok(changed);
+    }
+    if snapshot.supports_moves() && moves::cursor(&tx, &sid)? < snapshot.move_seq {
+        moves::receive(&tx, &sid, snapshot)?;
+        tx.commit().map_err(sql)?;
+        return Ok(true);
+    }
+    moves::check_record_resolution(&tx, &sid, kind, id)?;
     let raw: String = tx
         .query_row(
             "SELECT json FROM sync_conflicts WHERE server=?1 AND kind=?2 AND id=?3",
@@ -1107,7 +1192,8 @@ pub fn refresh_conflict(
     tx.commit().map_err(sql)?;
     Ok(true)
 }
-pub fn resolve(
+#[cfg(test)]
+fn resolve(
     root: &Path,
     expected: &str,
     server: Uuid,
@@ -1115,6 +1201,28 @@ pub fn resolve(
     id: &str,
     expected_local: &str,
     choice: &str,
+) -> Result<()> {
+    resolve_with_confirmation(
+        root,
+        expected,
+        server,
+        kind,
+        id,
+        expected_local,
+        choice,
+        false,
+    )
+}
+
+pub fn resolve_with_confirmation(
+    root: &Path,
+    expected: &str,
+    server: Uuid,
+    kind: &str,
+    id: &str,
+    expected_local: &str,
+    choice: &str,
+    confirm: bool,
 ) -> Result<()> {
     let _guard = database::installation_lock(root)?;
     context(root, expected)?;
@@ -1133,6 +1241,11 @@ pub fn resolve(
         )
         .map_err(sql)?;
     let mut value: Value = parse(&raw)?;
+    if kind == moves::CONFLICT_KIND {
+        moves::resolve(&tx, &sid, id, expected_local, choice, confirm, value)?;
+        return tx.commit().map_err(sql);
+    }
+    moves::check_record_resolution(&tx, &sid, kind, id)?;
     if kind == recurrence::KIND {
         if value["blocked"] == true {
             return Err(bad(
@@ -1226,6 +1339,7 @@ pub fn restore_file(root: &Path, expected: &str, path: &Path, snapshot: &Snapsho
             }
             base(conn, &snapshot.server_id.to_string(), record)?;
         }
+        moves::restore(conn, snapshot)?;
         Ok(())
     })
 }
@@ -1341,6 +1455,760 @@ mod tests {
             serde_json::from_value(result["project_id"].clone()).unwrap()
         }
     }
+    fn move_input(view: &TaskView, target: Uuid) -> Value {
+        json!({"request_id":Uuid::new_v4(),"project_id":view.task.project_id,
+            "task_id":view.task.id,"target_project_id":target,"expected_etag":view.etag})
+    }
+
+    fn move_capability(snapshot: &mut Snapshot) {
+        snapshot.capabilities["task_move_v1"] = json!(true);
+    }
+
+    fn move_ack(before: &Snapshot, mut after: Snapshot, pending: &Pending) -> Snapshot {
+        use pts_domain::task_move::{Intent, plan, task_key};
+        let operation = &pending.request["move_v1"];
+        let intent: Intent = decode(operation["intent"].clone()).unwrap();
+        let mut values = recurrence::from_remote(&before.records);
+        for change in pending.request["changes"].as_array().unwrap() {
+            values.insert(
+                format!(
+                    "{}:{}",
+                    change["kind"].as_str().unwrap(),
+                    change["id"].as_str().unwrap()
+                ),
+                change["value"].clone(),
+            );
+        }
+        let plan = plan(&values, &intent).unwrap();
+        let seq = before.move_seq + 1;
+        let mut result = BTreeMap::new();
+        let mut revision = before.revision;
+        for old in &before.records {
+            result.insert(old.key(), old.clone());
+        }
+        for record in after.records {
+            if result
+                .get(&record.key())
+                .is_some_and(|old| old.value == record.value)
+            {
+                continue;
+            }
+            revision += 1;
+            let record = Record { revision, ..record };
+            result.insert(record.key(), record);
+        }
+        let mut retired: BTreeSet<_> = before.retired_task_keys.iter().cloned().collect();
+        for member in &plan.members {
+            let key = task_key(intent.from, *member);
+            retired.insert(key.clone());
+            retired.remove(&task_key(intent.to, *member));
+            revision += 1;
+            result.insert(
+                key,
+                Record {
+                    kind: "task".into(),
+                    id: format!("{}/{}", intent.from, member),
+                    value: Value::Null,
+                    deleted: true,
+                    revision,
+                },
+            );
+        }
+        after.records = result.into_values().collect();
+        after.applied = after
+            .records
+            .iter()
+            .filter(|record| record.revision > before.revision)
+            .map(|r| json!({"kind":r.kind,"id":r.id,"revision":r.revision}))
+            .collect();
+        after.revision = revision;
+        after.retired_task_keys = retired.into_iter().collect();
+        after.move_seq = seq;
+        after.move_result = json!({"status":"applied","id":intent.id,"seq":seq});
+        let mut keys: BTreeSet<_> = plan.scope.into_iter().collect();
+        keys.extend([
+            format!("project:{}", intent.from),
+            format!("project:{}", intent.to),
+        ]);
+        after.moves = vec![JournalEntry {
+            seq,
+            id: intent.id,
+            keys: keys.into_iter().collect(),
+            from: Some(intent.from),
+            to: Some(intent.to),
+            members: plan.members,
+            links: plan.links,
+        }];
+        move_capability(&mut after);
+        after
+    }
+
+    #[test]
+    fn task_move_round_trip_preserves_receipt_fifo_and_intermediate_edits() {
+        use pts_domain::task_move::task_key;
+        let f = Fixture::new();
+        let target = f.project();
+        let parent = f.task(f.personal, "Старый родитель");
+        let root = f.update(
+            &f.task(f.personal, "Корень"),
+            json!({"parent_task_id":parent.task.id}),
+        );
+        let child = f.update(
+            &f.task(f.personal, "Ребёнок"),
+            json!({"parent_task_id":root.task.id}),
+        );
+        let mut before = f.baseline();
+        let input = move_input(&root, target);
+        assert!(matches!(
+            Store::new(f.dir.path())
+                .unwrap()
+                .for_caller("test")
+                .request("tasks.move", input.clone())
+                .unwrap_err()
+                .code,
+            ErrorCode::AccessDenied
+        ));
+        let first = f.store.request("tasks.move", input.clone()).unwrap();
+        assert_eq!(f.store.request("tasks.move", input).unwrap(), first);
+        let first: TaskView = decode(first).unwrap();
+        assert_eq!(first.task.id, root.task.id);
+        assert_eq!(first.task.parent_task_id, None);
+        assert!(matches!(
+            prepare(f.dir.path(), &f.context, &before)
+                .err()
+                .unwrap()
+                .code,
+            ErrorCode::Conflict
+        ));
+        move_capability(&mut before);
+        let after_first = f.snapshot();
+        let raw_child =
+            recurrence::from_remote(&after_first.records)[&task_key(target, child.task.id)].clone();
+        assert_eq!(raw_child["parent_task_id"], json!(root.task.id));
+        assert_eq!(
+            accepted_cursor(f.dir.path(), &f.context, f.server).unwrap(),
+            0
+        );
+        let edited = f.update(&first, json!({"title":"Изменено в другом проекте"}));
+        let res = f
+            .store
+            .request("tasks.move", move_input(&edited, f.personal))
+            .unwrap();
+        assert_eq!(res["task"]["title"], "Изменено в другом проекте");
+        let second_view: TaskView = decode(res).unwrap();
+        let second_snapshot = f.snapshot();
+        let pending_first = prepare(f.dir.path(), &f.context, &before).unwrap();
+        assert_eq!(
+            pending_first.request["move_v1"]["intent"]["to"],
+            json!(target)
+        );
+        assert_eq!(pending_first.request["changes"], json!([]));
+        assert_eq!(
+            prepare(f.dir.path(), &f.context, &before).unwrap().request,
+            pending_first.request
+        );
+        let ack_first = move_ack(&before, after_first, &pending_first);
+        assert_eq!(
+            prepare(f.dir.path(), &f.context, &ack_first)
+                .unwrap()
+                .request,
+            pending_first.request
+        );
+        assert_eq!(
+            cursor_for_fetch(f.dir.path(), &f.context, f.server).unwrap(),
+            None
+        );
+        finish(f.dir.path(), &f.context, &pending_first, &ack_first).unwrap();
+        let pending_second = prepare(f.dir.path(), &f.context, &ack_first).unwrap();
+        assert_eq!(pending_second.request["accepted_move_seq"], 1);
+        assert_eq!(
+            pending_second.request["move_v1"]["intent"]["to"],
+            json!(f.personal)
+        );
+        assert_eq!(
+            pending_second.request["changes"][0]["value"]["title"],
+            "Изменено в другом проекте"
+        );
+        let ack_second = move_ack(&ack_first, second_snapshot, &pending_second);
+        finish(f.dir.path(), &f.context, &pending_second, &ack_second).unwrap();
+        assert_eq!(
+            accepted_cursor(f.dir.path(), &f.context, f.server).unwrap(),
+            2
+        );
+        let conn = database::selected(f.dir.path()).unwrap().0;
+        assert_eq!(
+            conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+                .unwrap(),
+            2
+        );
+        let saved: TaskView = decode(
+            f.store
+                .request(
+                    "tasks.get",
+                    json!({"project_id":f.personal,"task_id":root.task.id}),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(second_view.etag, saved.etag);
+        assert_eq!(
+            ack_second.retired_task_keys,
+            vec![
+                task_key(target, root.task.id),
+                task_key(target, child.task.id)
+            ]
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn task_move_runs_after_an_existing_ordinary_receipt() {
+        let f = Fixture::new();
+        let target = f.project();
+        let original = f.task(f.personal, "До изменения");
+        let mut baseline = f.baseline();
+        move_capability(&mut baseline);
+        let edited = f.update(&original, json!({"title":"Обычная правка"}));
+        let ordinary = prepare(f.dir.path(), &f.context, &baseline).unwrap();
+        assert_eq!(ordinary.request["changes"].as_array().unwrap().len(), 1);
+        assert!(ordinary.request["move_v1"].is_null());
+        let ordinary_key = format!("task:{}/{}", f.personal, original.task.id);
+        let mut accepted = baseline.clone();
+        let record = accepted
+            .records
+            .iter_mut()
+            .find(|r| r.key() == ordinary_key)
+            .unwrap();
+        accepted.revision += 1;
+        record.revision = accepted.revision;
+        record.value = ordinary.captured[&ordinary_key].clone();
+        accepted.applied =
+            vec![json!({"kind":record.kind,"id":record.id,"revision":record.revision})];
+        f.store
+            .request("tasks.move", move_input(&edited, target))
+            .unwrap();
+        assert_eq!(
+            prepare(f.dir.path(), &f.context, &accepted)
+                .unwrap()
+                .request,
+            ordinary.request
+        );
+        assert_eq!(
+            finish(f.dir.path(), &f.context, &ordinary, &accepted).unwrap()["more_moves"],
+            true
+        );
+        let next = prepare(f.dir.path(), &f.context, &accepted).unwrap();
+        assert_eq!(
+            next.request["move_v1"]["fences"][&ordinary_key],
+            json!(accepted.revision)
+        );
+        assert_eq!(next.request["changes"], json!([]));
+        let ack = move_ack(&accepted, f.snapshot(), &next);
+        assert_eq!(
+            finish(f.dir.path(), &f.context, &next, &ack).unwrap()["more_moves"],
+            false
+        );
+    }
+
+    #[test]
+    fn task_move_receiver_retains_dirty_group_until_server_choice() {
+        let f = Fixture::new();
+        let target = f.project();
+        let root = f.task(f.personal, "Корень");
+        let child = f.update(
+            &f.task(f.personal, "Ребёнок"),
+            json!({"parent_task_id":root.task.id}),
+        );
+        let mut before = f.baseline();
+        move_capability(&mut before);
+        let peer = Fixture::new();
+        let db_path = peer.dir.path().join("peer.sqlite3");
+        restore_file(peer.dir.path(), &peer.context, &db_path, &before).unwrap();
+        let opened = peer
+            .store
+            .request(
+                "database.open",
+                json!({"path":db_path,"request_id":Uuid::new_v4()}),
+            )
+            .unwrap();
+        let peer_context = opened["context"].as_str().unwrap();
+        let peer_child: TaskView = decode(
+            peer.store
+                .request(
+                    "tasks.get",
+                    json!({
+                        "project_id":f.personal,"task_id":child.task.id
+                    }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let dirty = peer.update(&peer_child, json!({"title":"Локальный черновик"}));
+        f.store
+            .request("tasks.move", move_input(&root, target))
+            .unwrap();
+        let pending = prepare(f.dir.path(), &f.context, &before).unwrap();
+        let mut ack = move_ack(&before, f.snapshot(), &pending);
+        finish(f.dir.path(), &f.context, &pending, &ack).unwrap();
+        ack.applied.clear();
+        ack.move_result = Value::Null;
+        let peer_pending = prepare(peer.dir.path(), peer_context, &ack).unwrap();
+        assert_eq!(peer_pending.request["changes"], json!([]));
+        finish(peer.dir.path(), peer_context, &peer_pending, &ack).unwrap();
+        let rows = conflicts(peer.dir.path(), peer_context, f.server).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["kind"], "move");
+        assert_eq!(rows[0]["queued_moves"], 0);
+        assert_eq!(rows[0]["retry_allowed"], false);
+        let original: TaskView = decode(
+            peer.store
+                .request(
+                    "tasks.get",
+                    json!({"project_id":f.personal,"task_id":child.task.id}),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(original.etag, dirty.etag);
+        let conflict_id = rows[0]["id"].as_str().unwrap();
+        assert!(
+            !refresh_conflict(peer.dir.path(), peer_context, &ack, "move", conflict_id).unwrap()
+        );
+        resolve(
+            peer.dir.path(),
+            peer_context,
+            f.server,
+            "move",
+            conflict_id,
+            &conflict_hash(&rows[0]),
+            "server",
+        )
+        .unwrap();
+        let moved: TaskView = decode(
+            peer.store
+                .request(
+                    "tasks.get",
+                    json!({"project_id":target,"task_id":child.task.id}),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(moved.task.title, child.task.title);
+        assert!(
+            conflicts(peer.dir.path(), peer_context, f.server)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            conflict_archive(peer.dir.path(), peer_context)
+                .unwrap()
+                .iter()
+                .any(|entry| entry["choice"] == "server")
+        );
+    }
+
+    #[test]
+    fn task_move_links_two_held_groups_and_clears_the_alias() {
+        let f = Fixture::new();
+        let other_a = f.project();
+        let connect = |name| -> Uuid {
+            let path = f.dir.path().join(name);
+            fs::create_dir(&path).unwrap();
+            decode(
+                f.store
+                    .request(
+                        "projects.connect",
+                        json!({
+                            "path":path,"request_id":Uuid::new_v4()
+                        }),
+                    )
+                    .unwrap()["project_id"]
+                    .clone(),
+            )
+            .unwrap()
+        };
+        let other_b = connect("other-source");
+        let target = connect("other-target");
+        let first = f.task(f.personal, "Первая ветка");
+        let second = f.task(other_b, "Вторая ветка");
+        let mut baseline = f.baseline();
+        move_capability(&mut baseline);
+        let peer = Fixture::new();
+        let restored = peer.dir.path().join("peer.sqlite3");
+        restore_file(peer.dir.path(), &peer.context, &restored, &baseline).unwrap();
+        let opened = peer
+            .store
+            .request(
+                "database.open",
+                json!({
+                    "path":restored,"request_id":Uuid::new_v4()
+                }),
+            )
+            .unwrap();
+        let context = opened["context"].as_str().unwrap();
+        for view in [&first, &second] {
+            let local: TaskView = decode(
+                peer.store
+                    .request(
+                        "tasks.get",
+                        json!({
+                            "project_id":view.task.project_id,"task_id":view.task.id
+                        }),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            peer.update(&local, json!({"title":"Локальный черновик"}));
+        }
+        let moved_first: TaskView = decode(
+            f.store
+                .request("tasks.move", move_input(&first, other_a))
+                .unwrap(),
+        )
+        .unwrap();
+        let one = prepare(f.dir.path(), &f.context, &baseline).unwrap();
+        let ack_one = move_ack(&baseline, f.snapshot(), &one);
+        finish(f.dir.path(), &f.context, &one, &ack_one).unwrap();
+        f.store
+            .request("tasks.move", move_input(&second, target))
+            .unwrap();
+        let two = prepare(f.dir.path(), &f.context, &ack_one).unwrap();
+        let ack_two = move_ack(&ack_one, f.snapshot(), &two);
+        finish(f.dir.path(), &f.context, &two, &ack_two).unwrap();
+        let mut unrelated = ack_two.clone();
+        unrelated.moves.splice(0..0, ack_one.moves.clone());
+        unrelated.applied.clear();
+        unrelated.move_result = Value::Null;
+        let peer_pending = prepare(peer.dir.path(), context, &unrelated).unwrap();
+        finish(peer.dir.path(), context, &peer_pending, &unrelated).unwrap();
+        assert_eq!(
+            conflicts(peer.dir.path(), context, f.server).unwrap().len(),
+            2
+        );
+        f.store
+            .request("tasks.move", move_input(&moved_first, target))
+            .unwrap();
+        let three = prepare(f.dir.path(), &f.context, &ack_two).unwrap();
+        let mut bridge = move_ack(&ack_two, f.snapshot(), &three);
+        finish(f.dir.path(), &f.context, &three, &bridge).unwrap();
+        bridge.move_result = Value::Null;
+        bridge.applied.clear();
+        let peer_pending = prepare(peer.dir.path(), context, &bridge).unwrap();
+        finish(peer.dir.path(), context, &peer_pending, &bridge).unwrap();
+        let groups = conflicts(peer.dir.path(), context, f.server).unwrap();
+        assert_eq!(groups.len(), 1);
+        let group = &groups[0];
+        let id = group["id"].as_str().unwrap();
+        assert_eq!(
+            group["local"][format!("task:{}/{}", f.personal, first.task.id)]["title"],
+            "Локальный черновик"
+        );
+        assert_eq!(
+            group["local"][format!("task:{other_b}/{}", second.task.id)]["title"],
+            "Локальный черновик"
+        );
+        assert!(!refresh_conflict(peer.dir.path(), context, &bridge, "move", id).unwrap());
+        resolve(
+            peer.dir.path(),
+            context,
+            f.server,
+            "move",
+            id,
+            &conflict_hash(group),
+            "server",
+        )
+        .unwrap();
+        assert!(
+            conflicts(peer.dir.path(), context, f.server)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn task_move_moves_children_of_recurrence_occurrences() {
+        let f = Fixture::new();
+        let target = f.project();
+        let series = f.series(json!({
+            "pts.recurrence":{"kind":"weekdays","weekdays":[1,5],"start_on":"2024-01-01","timezone":"UTC"}
+        }));
+        let original = f.update(&series, json!({"status":"done","outcome":"Сделано"}));
+        let snapshot = f.snapshot();
+        let occurrence = snapshot
+            .records
+            .iter()
+            .find(|r| {
+                r.value["extensions"][RECURRENCE_OCCURRENCE_KEY]["series_id"]
+                    == json!(series.task.id)
+            })
+            .unwrap()
+            .value
+            .clone();
+        let child = f.task(f.personal, "Подзадача истории");
+        let patch = json!({"project_id":f.personal,"task_id":child.task.id,"expected_etag":child.etag,
+            "request_id":Uuid::new_v4(),"patch":{"parent_task_id":occurrence["id"]}});
+        assert!(f.store.request("tasks.update", patch).is_err());
+        let mut records = recurrence::from_remote(&f.snapshot().records);
+        let id = format!("task:{}/{}", f.personal, child.task.id);
+        records.get_mut(&id).unwrap()["parent_task_id"] = occurrence["id"].clone();
+        let intent = pts_domain::task_move::Intent {
+            id: Uuid::new_v4(),
+            from: f.personal,
+            to: target,
+            root: original.task.id,
+            at: now(),
+            links: BTreeMap::new(),
+        };
+        let plan = pts_domain::task_move::plan(&records, &intent).unwrap();
+        let moved_child = &plan.after[&format!("task:{target}/{}", child.task.id)];
+        let moved_occurrence =
+            &plan.after[&format!("task:{target}/{}", occurrence["id"].as_str().unwrap())];
+        assert_eq!(moved_child["parent_task_id"], occurrence["id"]);
+        assert_eq!(moved_occurrence["revision"], occurrence["revision"]);
+        assert_eq!(moved_occurrence["updated_at"], occurrence["updated_at"]);
+    }
+
+    #[test]
+    fn task_move_receiver_requires_confirmation_when_bound_links_cannot_be_proved() {
+        let f = Fixture::new();
+        let from = f.project();
+        let source_root = f.dir.path().join("project");
+        let target_root = source_root.join("nested");
+        fs::create_dir(&target_root).unwrap();
+        fs::write(target_root.join("linked.txt"), "same file").unwrap();
+        let target: Uuid = decode(
+            f.store
+                .request(
+                    "projects.connect",
+                    json!({
+                        "path":target_root,"request_id":Uuid::new_v4()
+                    }),
+                )
+                .unwrap()["project_id"]
+                .clone(),
+        )
+        .unwrap();
+        let task = f.update(
+            &f.task(from, "Связанный файл"),
+            json!({"file_links":[{"path":"nested/linked.txt","label":"Файл"}]}),
+        );
+        let mut before = f.baseline();
+        move_capability(&mut before);
+        let peer = Fixture::new();
+        let restored = peer.dir.path().join("peer.sqlite3");
+        restore_file(peer.dir.path(), &peer.context, &restored, &before).unwrap();
+        let opened = peer
+            .store
+            .request(
+                "database.open",
+                json!({"path":restored,"request_id":Uuid::new_v4()}),
+            )
+            .unwrap();
+        let context = opened["context"].as_str().unwrap();
+        let peer_db = Connection::open(&restored).unwrap();
+        peer_db
+            .execute(
+                "UPDATE projects SET path=?1 WHERE id=?2",
+                params![source_root.to_str().unwrap(), from.to_string()],
+            )
+            .unwrap();
+        drop(peer_db);
+        f.store
+            .request("tasks.move", move_input(&task, target))
+            .unwrap();
+        let pending = prepare(f.dir.path(), &f.context, &before).unwrap();
+        let mut ack = move_ack(&before, f.snapshot(), &pending);
+        finish(f.dir.path(), &f.context, &pending, &ack).unwrap();
+        ack.applied.clear();
+        ack.move_result = Value::Null;
+        let peer_pending = prepare(peer.dir.path(), context, &ack).unwrap();
+        finish(peer.dir.path(), context, &peer_pending, &ack).unwrap();
+        let rows = conflicts(peer.dir.path(), context, f.server).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["accept_requires_confirmation"], true);
+        assert_eq!(rows[0]["retry_allowed"], false);
+        let id = rows[0]["id"].as_str().unwrap();
+        let hash = conflict_hash(&rows[0]);
+        assert!(!refresh_conflict(peer.dir.path(), context, &ack, "move", id).unwrap());
+        assert!(
+            resolve_with_confirmation(
+                peer.dir.path(),
+                context,
+                f.server,
+                "move",
+                id,
+                &hash,
+                "server",
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            peer.store
+                .request(
+                    "tasks.get",
+                    json!({"project_id":from,"task_id":task.task.id})
+                )
+                .is_ok()
+        );
+        resolve_with_confirmation(
+            peer.dir.path(),
+            context,
+            f.server,
+            "move",
+            id,
+            &hash,
+            "server",
+            true,
+        )
+        .unwrap();
+        let accepted: TaskView = decode(
+            peer.store
+                .request(
+                    "tasks.get",
+                    json!({"project_id":target,"task_id":task.task.id}),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(accepted.task.file_links[0].path, "linked.txt");
+        assert!(
+            conflict_archive(peer.dir.path(), context)
+                .unwrap()
+                .iter()
+                .any(|entry| {
+                    entry["choice"] == "server"
+                        && entry["local"][format!("task:{from}/{}", task.task.id)]["file_links"][0]
+                            ["path"]
+                            == "nested/linked.txt"
+                })
+        );
+    }
+
+    #[test]
+    fn task_move_rebases_nested_paths_and_refuses_different_files() {
+        let f = Fixture::new();
+        let source = f.project();
+        let source_root = f.dir.path().join("project");
+        let target_root = source_root.join("nested");
+        fs::create_dir(&target_root).unwrap();
+        fs::write(target_root.join("linked.txt"), "same file").unwrap();
+        fs::write(source_root.join("linked.txt"), "different file").unwrap();
+        let target = decode::<Uuid>(
+            f.store
+                .request(
+                    "projects.connect",
+                    json!({
+                        "path":target_root,"request_id":Uuid::new_v4()
+                    }),
+                )
+                .unwrap()["project_id"]
+                .clone(),
+        )
+        .unwrap();
+        let unsafe_task = f.update(
+            &f.task(source, "Другая ссылка"),
+            json!({"file_links":[{"path":"linked.txt","label":"Файл"}]}),
+        );
+        assert!(
+            f.store
+                .request("tasks.move", move_input(&unsafe_task, target))
+                .is_err()
+        );
+        let safe_task = f.update(
+            &f.task(source, "Та же ссылка"),
+            json!({"file_links":[{"path":"nested/linked.txt","label":"Файл"}]}),
+        );
+        let moved: TaskView = decode(
+            f.store
+                .request("tasks.move", move_input(&safe_task, target))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(moved.task.file_links[0].path, "linked.txt");
+        assert_eq!(moved.task.file_links[0].label, "Файл");
+    }
+
+    #[test]
+    fn task_move_seed_keeps_retirement_and_refuses_unrelated_nonempty_binding() {
+        use pts_domain::task_move::task_key;
+        let f = Fixture::new();
+        let target = f.project();
+        let task = f.task(f.personal, "Перенести");
+        let mut original = f.baseline();
+        move_capability(&mut original);
+        f.store
+            .request("tasks.move", move_input(&task, target))
+            .unwrap();
+        let old_pending = prepare(f.dir.path(), &f.context, &original).unwrap();
+        let newer = Uuid::new_v4();
+        let mut unrelated = original.clone();
+        unrelated.server_id = newer;
+        assert!(prepare(f.dir.path(), &f.context, &unrelated).is_err());
+        let mut empty = f.empty();
+        empty.server_id = newer;
+        move_capability(&mut empty);
+        let seed = prepare(f.dir.path(), &f.context, &empty).unwrap();
+        let prior = task_key(f.personal, task.task.id);
+        assert_eq!(seed.request["move_v1"]["retired"], json!([prior]));
+        assert_eq!(seed.request["move_v1"]["kind"], "seed");
+        assert_ne!(
+            seed.request["request_id"],
+            old_pending.request["request_id"]
+        );
+        assert!(
+            seed.request["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|change| change["base_revision"] == 0)
+        );
+        let mut ack = f.snapshot();
+        ack.server_id = newer;
+        ack.revision += 1;
+        ack.records.push(Record {
+            kind: "task".into(),
+            id: prior.strip_prefix("task:").unwrap().into(),
+            value: Value::Null,
+            deleted: true,
+            revision: ack.revision,
+        });
+        ack.applied = ack
+            .records
+            .iter()
+            .map(|r| json!({"kind":r.kind,"id":r.id,"revision":r.revision}))
+            .collect();
+        ack.move_seq = 1;
+        let id = decode(seed.request["move_v1"]["id"].clone()).unwrap();
+        ack.moves = vec![JournalEntry {
+            seq: 1,
+            id,
+            keys: ack.records.iter().map(Record::key).collect(),
+            from: None,
+            to: None,
+            members: vec![],
+            links: vec![],
+        }];
+        ack.retired_task_keys = vec![prior];
+        ack.move_result = json!({"status":"applied","id":id,"seq":1});
+        move_capability(&mut ack);
+        finish(f.dir.path(), &f.context, &seed, &ack).unwrap();
+        assert_eq!(accepted_cursor(f.dir.path(), &f.context, newer).unwrap(), 1);
+        assert!(prepare(f.dir.path(), &f.context, &original).is_err());
+        let next = prepare(f.dir.path(), &f.context, &ack).unwrap();
+        assert!(next.request["move_v1"].is_null());
+        assert_eq!(next.request["changes"], json!([]));
+        assert!(
+            conflict_archive(f.dir.path(), &f.context)
+                .unwrap()
+                .iter()
+                .any(|entry| entry["reason"] == "seeded_new_binding")
+        );
+    }
+
     #[test]
     fn recurring_series_and_occurrence_survive_sync_restore() {
         let f = Fixture::new();

@@ -91,6 +91,9 @@ export function getTask(projectId: string, taskId: string): Promise<TaskView> {
 export function patchTask(view: TaskView, patch: TaskPatch, requestId: string): Promise<TaskView> {
   return request('tasks.update', { project_id: view.task.project_id, task_id: view.task.id, expected_etag: view.etag, patch, request_id: requestId });
 }
+export function moveTaskToProject(view: TaskView, targetProjectId: string, requestId: string): Promise<TaskView> {
+  return request('tasks.move', { project_id: view.task.project_id, task_id: view.task.id, target_project_id: targetProjectId, expected_etag: view.etag, request_id: requestId });
+}
 export function deleteTask(view: TaskView, requestId: string): Promise<TaskView> {
   return request('tasks.delete', { project_id: view.task.project_id, task_id: view.task.id, expected_etag: view.etag, request_id: requestId });
 }

@@ -8,6 +8,7 @@ use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
 mod recurrence;
+pub mod task_move;
 pub use recurrence::{RECURRENCE_KEY, RECURRENCE_OCCURRENCE_KEY, Recurrence, RecurrenceOccurrence};
 
 const TASK_EXTENSIONS_LIMIT: usize = 16 * 1024;

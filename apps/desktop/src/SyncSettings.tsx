@@ -4,19 +4,25 @@ import { DiaryReprocess } from './DiaryReprocess';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { changeDatabase, chooseDatabaseFile, chooseProjectFolder, normalizeError, syncRequest } from './bridge';
-import type { DatabaseInfo } from '../../../packages/contracts';
+import type { DatabaseInfo, ProjectsListResult } from '../../../packages/contracts';
 import styles from './App.module.css';
 import syncStyles from './SyncSettings.module.css';
 
 type Settings = { origin: string; has_token: boolean; ca_pem: string; server_id: string | null; diary_folder: string; allow_loopback_http: boolean };
-type RecordConflict = { kind: string; id: string; local: unknown; local_hash: string; remote: { value: unknown } | null; blocked?: boolean; reason?: string | null };
+type RecordConflict = {
+  kind: string; id: string; local: unknown; local_hash: string; remote: { value: unknown } | null;
+  blocked?: boolean; reason?: string | null;
+  message?: string; root?: string | null; from?: string | null; to?: string | null;
+  retry_allowed?: boolean; retry_reason?: string | null; queued_moves?: number;
+  accept_requires_confirmation?: boolean;
+};
 type FileConflict = { id: string; name: string; local_text: string | null; current: { text: string | null }; copy_name: string; asset?: boolean; path_conflict?: boolean };
 type ArchivedConflict = Pick<RecordConflict, 'kind' | 'id' | 'local' | 'remote'> & { archive_id: string; detected_at?: string };
 type ConflictList = { records: RecordConflict[]; files: FileConflict[]; archive?: ArchivedConflict[] };
 type ConflictChoice = 'local' | 'server';
 type DiaryResult = { sent: number; received: number; conflicts: number; deletions: { id: string; name: string }[] };
 
-const conflictLabels: Record<string, string> = { task: 'задача', project: 'проект', order: 'порядок задач', recurrence: 'повторяющаяся задача' };
+const conflictLabels: Record<string, string> = { task: 'задача', project: 'проект', order: 'порядок задач', recurrence: 'повторяющаяся задача', move: 'перенос задачи' };
 
 function seriesTitle({ id, local, remote }: Pick<RecordConflict, 'id' | 'local' | 'remote'>): string {
   for (const value of [local, remote?.value]) {
@@ -64,6 +70,7 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
   const [conflicts, setConflicts] = useState<ConflictList>({ records: [], files: [] });
   const [deletions, setDeletions] = useState<DiaryResult['deletions']>([]);
   const [resetBindingOpen, setResetBindingOpen] = useState(false);
+  const [confirmMove, setConfirmMove] = useState<RecordConflict | null>(null);
   function changed(next: Settings) { setSettings(next); setDirty(true); onDirtyChange(true); setNotice(''); }
   async function run(action: () => Promise<void>) {
     setBusy(true); onBusyChange(true); setError(null); setNotice('');
@@ -71,10 +78,20 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
     finally { setBusy(false); onBusyChange(false); }
   }
   async function refreshConflicts() { setConflicts(await syncRequest<ConflictList>('conflicts')); }
-  async function resolveRecord(item: RecordConflict, choice: ConflictChoice) {
-    await syncRequest('resolve', { kind: item.kind, id: item.id, local_hash: item.local_hash, choice });
+  async function resolveRecord(item: RecordConflict, choice: ConflictChoice, confirm = false) {
+    try { await syncRequest('resolve', { kind: item.kind, id: item.id, local_hash: item.local_hash, choice, ...(confirm ? { confirm } : {}) }); }
+    catch (cause) {
+      if (item.kind === 'move' && normalizeError(cause).code === 'CONFLICT') {
+        await refreshConflicts();
+      }
+      throw cause;
+    }
     await refreshConflicts(); await client.invalidateQueries();
-    if (item.kind === 'recurrence') {
+    if (item.kind === 'move') {
+      setNotice(choice === 'local'
+        ? 'Перенос подготовлен к повторной отправке при синхронизации.'
+        : 'Серверная версия группы принята. Локальные изменения доступны в архиве конфликтов.');
+    } else if (item.kind === 'recurrence') {
       setNotice(choice === 'local'
         ? 'Выбор сохранён. Локальные изменения серии будут отправлены при следующей синхронизации.'
         : 'Серверная версия серии принята. Локальные варианты доступны в архиве конфликтов.');
@@ -104,6 +121,8 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
     setNotice(`Дневник: отправлено ${result.sent}, получено ${result.received}, конфликтов ${result.conflicts}.`);
   }
   const locked = busy || disabled || processingBusy;
+  const projects = client.getQueryData<ProjectsListResult>(['projects'])?.projects ?? [];
+  function projectName(id: string) { return projects.find(project => project.project_id === id)?.name ?? id; }
   return <section className={`${styles.settingsSection} ${syncStyles.section}`} aria-label="Синхронизация устройств">
     <h3>Синхронизация устройств</h3>
     {!settings ? <button type="button" className={styles.secondary} disabled={locked} onClick={() => void run(async () => { setSettings(await syncRequest<Settings>('get')); await refreshConflicts(); })}>Настроить синхронизацию</button> : <>
@@ -140,24 +159,51 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
       {deletions.length > 0 && <div role="alert"><p>Удалить с сервера {deletions.length} файлов, удалённых из локальной папки?</p><ul>{deletions.map(file => <li key={file.id}>{file.name}</li>)}</ul><button type="button" disabled={locked} onClick={() => void run(() => diary(deletions.map(file => file.id)))}>Подтвердить удаление файлов</button><button type="button" disabled={locked} onClick={() => setDeletions([])}>Не удалять</button></div>}
       {conflicts.records.map(item => {
         const recurrence = item.kind === 'recurrence';
+        const move = item.kind === 'move';
         return <article key={`${item.kind}:${item.id}`}>
           <h4>Конфликт: {conflictLabels[item.kind] ?? 'шаблон'}</h4>
           {recurrence && <p>{seriesTitle(item)}</p>}
+          {move && <>
+            {item.from && item.to && <p>{projectName(item.from)} → {projectName(item.to)}</p>}
+            {item.message && <p>{item.message}</p>}
+            {Boolean(item.queued_moves) && <p>Локальных переносов в группе: {item.queued_moves}</p>}
+          </>}
           {item.reason === 'dependent_records' && <p>Изменения затрагивают связанные записи. Если выбор нарушает связи, сначала исправьте их или разрешите связанные конфликты.</p>}
           <details>
             <summary>Сравнить версии</summary>
             <p>Локальная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{display(item.local)}</pre>
             <p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.remote ? display(item.remote.value) : 'Записи на сервере нет'}</pre>
           </details>
-          {item.blocked ? <p>В серверной истории есть ошибка. Выбор версии недоступен.</p> : <>
+          {item.blocked ? <p>{move ? 'Сначала разрешите конфликты связанных записей и обновите список.' : 'В серверной истории есть ошибка. Выбор версии недоступен.'}</p> : <>
             {recurrence && <p>Опубликованные выполнения сохраняются. Если одно повторение выполнено на двух устройствах, локальный вариант останется в архиве. При выборе серверной версии все ещё не отправленные выполнения этой серии останутся только в архиве.</p>}
+            {move && <>
+              {item.retry_allowed !== true && <p>{item.retry_reason || 'Безопасно повторить перенос сейчас нельзя.'}</p>}
+              <p>Принятие серверной версии применится ко всей группе задач. Локальные изменения сохранятся в архиве конфликтов.</p>
+            </>}
             <div className={styles.databaseActions}>
-              <button type="button" disabled={locked} onClick={() => void run(() => resolveRecord(item, 'local'))}>{recurrence ? 'Оставить локальную версию серии' : 'Оставить локальную'}</button>
-              <button type="button" disabled={locked} onClick={() => void run(() => resolveRecord(item, 'server'))}>{recurrence ? 'Принять серверную версию серии' : item.remote ? 'Принять серверную' : 'Удалить локальную запись'}</button>
+              <button type="button" disabled={locked || (move && item.retry_allowed !== true)} onClick={() => void run(() => resolveRecord(item, 'local'))}>{move ? 'Повторить перенос всей группы' : recurrence ? 'Оставить локальную версию серии' : 'Оставить локальную'}</button>
+              <button type="button" disabled={locked} onClick={() => {
+                if (move && item.accept_requires_confirmation) setConfirmMove(item);
+                else void run(() => resolveRecord(item, 'server'));
+              }}>{move ? 'Принять серверную версию группы' : recurrence ? 'Принять серверную версию серии' : item.remote ? 'Принять серверную' : 'Удалить локальную запись'}</button>
             </div>
           </>}
         </article>;
       })}
+      <Dialog.Root open={Boolean(confirmMove)} onOpenChange={open => { if (!open) setConfirmMove(null); }}>
+        <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog} role="alertdialog">
+          <Dialog.Title className={styles.dialogTitle}>Принять перенос с сервера?</Dialog.Title>
+          <Dialog.Description className={styles.dialogDescription}>Не удалось проверить, что ссылки открывают те же файлы. Если принять перенос, ссылки могут открывать другие файлы. Архив конфликтов сохранит локальные данные задачи. Копии связанных файлов в архиве не создаются.</Dialog.Description>
+          <div className={styles.databaseActions}>
+            <Dialog.Close asChild><button type="button" className={styles.secondary}>Отмена</button></Dialog.Close>
+            <button type="button" className={styles.primary} disabled={locked} onClick={() => {
+              if (!confirmMove) return;
+              setConfirmMove(null);
+              void run(() => resolveRecord(confirmMove, 'server', true));
+            }}>Принять перенос</button>
+          </div>
+        </Dialog.Content></Dialog.Portal>
+      </Dialog.Root>
       {conflicts.files.map(item => <article key={item.id}><h4>Конфликт дневника: {item.name}</h4><p>Серверная копия сохранена: {item.copy_name}</p>{item.path_conflict && <p>Путь занят другим файлом сервера. Локальная версия будет сохранена с новым именем; серверная останется отдельным файлом.</p>}{item.asset ? <p>Локальный файл и серверная копия сохранены для сравнения в папке дневника.</p> : <details><summary>Сравнить версии</summary><p>Локальная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.local_text ?? 'Удалено'}</pre><p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.current.text ?? 'Удалено'}</pre></details>}<div className={styles.databaseActions}>{(['local', 'server'] as const).map(choice => <button key={choice} disabled={locked} onClick={() => void run(async () => { await syncRequest(item.asset ? 'assets.resolve' : 'diary.resolve', { id: item.id, choice }); await refreshConflicts(); setNotice('Конфликт дневника разрешён.'); })}>{choice === 'local' ? (item.path_conflict ? 'Сохранить локальную с новым именем' : 'Оставить локальную') : 'Принять серверную'}</button>)}</div></article>)}
       {([
         ['Архив конфликтов записей', conflicts.archive?.filter(item => item.kind !== 'recurrence')],

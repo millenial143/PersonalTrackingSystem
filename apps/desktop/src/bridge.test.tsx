@@ -1,10 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: native.invoke, isTauri: () => true }));
-import { adoptDatabaseContext, agentConfiguration, bootstrap, changeDatabase, createTask, getDatabase } from './bridge';
+import { adoptDatabaseContext, agentConfiguration, bootstrap, changeDatabase, createTask, getDatabase, moveTaskToProject, type TaskView } from './bridge';
 
 beforeEach(() => { vi.resetAllMocks(); adoptDatabaseContext(undefined); native.invoke.mockResolvedValue({}); });
 describe('database context at desktop boundary', () => {
+  it('moves using the saved task etag and active database guard', async () => {
+    adoptDatabaseContext('database-A');
+    const source = { task: { project_id: 'source', id: 'root' }, etag: 'saved-etag' } as TaskView;
+    await moveTaskToProject(source, 'target', 'request');
+    expect(native.invoke).toHaveBeenCalledExactlyOnceWith('tracker_request', {
+      method: 'tasks.move', params: { project_id: 'source', task_id: 'root', target_project_id: 'target', expected_etag: 'saved-etag', request_id: 'request', expected_database: 'database-A' },
+    });
+  });
   it('keeps the adopted context on reads and writes until an explicit switch, even when polling observes another database', async () => {
     adoptDatabaseContext('database-A'); native.invoke.mockResolvedValueOnce({ context: 'database-B' });
     await getDatabase(); expect(native.invoke).toHaveBeenLastCalledWith('tracker_request', { method: 'database.get', params: {} });

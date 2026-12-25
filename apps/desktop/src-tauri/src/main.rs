@@ -114,6 +114,7 @@ fn interface_method_allowed(method: &str) -> bool {
             | "tasks.get"
             | "tasks.create"
             | "tasks.update"
+            | "tasks.move"
             | "tasks.delete"
             | "tasks.reorder"
             | "dashboard.get"

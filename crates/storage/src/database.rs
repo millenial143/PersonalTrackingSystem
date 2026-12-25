@@ -384,7 +384,7 @@ fn verify(conn: &Connection, path: &Path) -> Result<Locator> {
             "Это не база Personal Tracking System",
         ));
     }
-    if version != 1 {
+    if !matches!(version, 1 | 2) {
         return Err(ApiError::new(
             ErrorCode::UnsupportedSchema,
             "Версия базы не поддерживается",

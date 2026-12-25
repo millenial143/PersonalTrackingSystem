@@ -8,6 +8,7 @@ use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
 mod recurrence;
+pub mod task_move;
 pub use recurrence::{RECURRENCE_KEY, RECURRENCE_OCCURRENCE_KEY, Recurrence, RecurrenceOccurrence};
 
 const TASK_EXTENSIONS_LIMIT: usize = 16 * 1024;
@@ -1301,6 +1302,15 @@ pub struct MutateTask {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CopyTask {
+    pub request_id: Uuid,
+    pub project_id: Uuid,
+    pub task_id: Uuid,
+    pub expected_etag: String,
+    pub target_project_id: Uuid,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveTask {
     pub request_id: Uuid,
     pub project_id: Uuid,
     pub task_id: Uuid,

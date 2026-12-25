@@ -84,6 +84,12 @@ impl Store {
                     "Настройки и запись AGENTS.md доступны только владельцу",
                 ));
             }
+            if method == "tasks.move" && self.caller != "owner" {
+                return Err(ApiError::new(
+                    ErrorCode::AccessDenied,
+                    "Перенос доступен только владельцу",
+                ));
+            }
             let (mut connection, _) = database::selected(&self.root)?;
             let mutation = is_mutation(method);
             if mutation && connection.is_readonly("main").map_err(sql)? {
@@ -179,6 +185,7 @@ impl Store {
                 "tasks.delete" => store.mutate(decode(params)?, true),
                 "tasks.restore" => store.mutate(decode(params)?, false),
                 "tasks.copy" => store.copy_task(decode(params)?),
+                "tasks.move" => sync::moves::local(&store, decode(params)?),
                 "tasks.reorder" => store.reorder(decode(params)?),
                 "dashboard.get" => store.dashboard(decode(params)?),
                 name if name.starts_with("instructions.") => {
@@ -210,6 +217,7 @@ fn is_mutation(method: &str) -> bool {
             | "tasks.delete"
             | "tasks.restore"
             | "tasks.copy"
+            | "tasks.move"
             | "tasks.reorder"
             | "instructions.update"
             | "instructions.apply"
@@ -248,6 +256,7 @@ fn normalized_payload(method: &str, value: &Value) -> Result<Value> {
         }
         "tasks.delete" | "tasks.restore" => json!(decode::<MutateTask>(value.clone())?),
         "tasks.copy" => json!(decode::<CopyTask>(value.clone())?),
+        "tasks.move" => json!(decode::<MoveTask>(value.clone())?),
         "tasks.reorder" => json!(decode::<ReorderTask>(value.clone())?),
         "projects.connect" => {
             let mut p: ConnectProject = decode(value.clone())?;

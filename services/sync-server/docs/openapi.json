@@ -174,7 +174,16 @@
           "Database"
         ],
         "summary": "Full database snapshot",
-        "description": "Full logical record snapshot, including tombstones. Maximum 64 MiB / 50000 records. Missing records do not imply deletion. Local device paths and secrets are excluded.\n\nRole: desktop only.",
+        "description": "Full logical record snapshot, including tombstones. Maximum 64 MiB / 50000 records. Missing records do not imply deletion. Local device paths and secrets are excluded. Task move cursor, journal and retired keys describe the same snapshot.\n\nRole: desktop only.",
+        "parameters": [
+          { "$ref": "#/components/parameters/TaskMoveSupport" },
+          {
+            "name": "after_move_seq",
+            "in": "query",
+            "description": "Return task move events strictly after this cursor, in ascending order. Omit for a restore snapshot with an empty moves array and the current cursor and retired keys.",
+            "schema": { "type": "integer", "format": "int64", "minimum": 0 }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success.",
@@ -203,6 +212,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
+              }
+            }
+          },
+          "409": {
+            "description": "TASK_MOVE_UPGRADE_REQUIRED. A task move or seed already activated the desktop compatibility gate.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
           },
@@ -251,6 +268,7 @@
         ],
         "summary": "Apply record changes with CAS",
         "parameters": [
+          { "$ref": "#/components/parameters/TaskMoveSupport" },
           {
             "name": "X-PTS-Recurrence-Fence",
             "in": "header",
@@ -262,7 +280,7 @@
             }
           }
         ],
-        "description": "At most 64 MiB JSON / 50000 changes. First valid sync adopts database_id and personal_project_id, and must include the personal Project record. base_revision=0 creates a new record. Changes and receipt commit in one transaction. CAS conflicts are returned inside a 200 response; they do not overwrite current values. Invalid data/reference graphs roll back the whole request. Same current value may be accepted without a new revision. Repeat identical request_id + body after lost response; a changed body under the same ID returns 409 IDEMPOTENCY_MISMATCH. Server record revision differs from Task.revision.\n\nWhen the server advertises recurrence_fence_v1, provide recurrence_bases and include the series master with changed history records. Each family commits atomically. Published runs are immutable and unique by series and scheduled day. Missing or stale family baselines result in recurrence_conflicts.\n\nRole: desktop only.",
+        "description": "At most 64 MiB JSON / 50000 changes. First valid sync adopts database_id and personal_project_id, and must include the personal Project record. base_revision=0 creates a never-written record. Changes and receipt commit in one transaction. CAS conflicts are returned inside a 200 response; they do not overwrite current values. Invalid data/reference graphs roll back the proposal. Ordinary changes with the same current value may be accepted without a new revision. Repeat identical request_id + body after lost response; a changed body under the same ID returns 409 IDEMPOTENCY_MISMATCH. Server record revision differs from Task.revision.\n\nWhen the server advertises recurrence_fence_v1, provide recurrence_bases and include the series master with changed history records. Each family commits atomically. Published runs are immutable and unique by series and scheduled day. Missing or stale family baselines result in recurrence_conflicts.\n\nTask move clients must confirm task_move_v1 before proposing a move or seed. Exact stored receipts replay before capability and cursor checks. An out-of-date accepted_move_seq returns a consistent snapshot with move_result.status=stale and applies no changes. For a move, changes contains frozen ordinary edits to apply before relocation. Server CAS is strict and the server computes the move. Relocation, orders, retired addresses, journal, recording pointers and receipt commit together. Ordinary writes cannot revive a retired task address or reference it as a parent or series owner.\n\nRole: desktop only.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -295,7 +313,7 @@
             }
           },
           "409": {
-            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "description": "Conflict, database identity mismatch, changed idempotency request or TASK_MOVE_UPGRADE_REQUIRED.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1789,6 +1807,15 @@
     }
   },
   "components": {
+    "parameters": {
+      "TaskMoveSupport": {
+        "name": "X-PTS-Task-Move",
+        "in": "header",
+        "required": false,
+        "description": "Set to 1 for task move support. Required for move or seed requests and for desktop task snapshots and sync after the first committed move or seed.",
+        "schema": { "type": "string", "enum": ["1"] }
+      }
+    },
     "securitySchemes": {
       "deviceKey": {
         "type": "http",
@@ -1877,6 +1904,10 @@
               "recurrence_fence_v1": {
                 "type": "boolean",
                 "description": "Supports atomic synchronization of recurring series and their history."
+              },
+              "task_move_v1": {
+                "type": "boolean",
+                "description": "Supports atomic task relocation, retired addresses and move journal cursors."
               },
               "recording_task_categories": {
                 "type": "array",
@@ -2517,6 +2548,9 @@
             "properties": {
               "recurrence_fence_v1": {
                 "type": "boolean"
+              },
+              "task_move_v1": {
+                "type": "boolean"
               }
             }
           },
@@ -2526,6 +2560,23 @@
             "items": {
               "$ref": "#/components/schemas/RecurrenceStatus"
             }
+          },
+          "move_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Newest committed task move or seed sequence. Zero before any move or seed."
+          },
+          "retired_task_keys": {
+            "type": "array",
+            "uniqueItems": true,
+            "description": "Current retired physical task addresses, formatted as task:projectUUID/taskUUID.",
+            "items": { "type": "string" }
+          },
+          "moves": {
+            "type": "array",
+            "description": "Journal entries since after_move_seq for snapshot GET or accepted_move_seq for sync POST. Omitted GET cursor requests no journal entries; the moves array is then empty.",
+            "items": { "$ref": "#/components/schemas/TaskMoveEvent" }
           }
         },
         "required": [
@@ -2568,6 +2619,18 @@
               "minimum": 0,
               "maximum": 9223372036854775807
             }
+          },
+          "accepted_move_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Last task move sequence incorporated locally. Defaults to zero and must match the server cursor for a new write."
+          },
+          "move_v1": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/TaskMoveProposal" },
+              { "$ref": "#/components/schemas/TaskMoveSeed" }
+            ]
           }
         },
         "required": [
@@ -2577,6 +2640,137 @@
           "changes"
         ],
         "additionalProperties": false
+      },
+      "TaskMoveProposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "intent", "members", "source_order", "target_order", "fences"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["move"] },
+          "intent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "from", "to", "root", "at", "links"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid", "description": "Stable move ID." },
+              "from": { "type": "string", "format": "uuid", "description": "Source project ID." },
+              "to": { "type": "string", "format": "uuid", "description": "Destination project ID." },
+              "root": { "type": "string", "format": "uuid", "description": "Root task ID in the source project." },
+              "at": { "type": "string", "format": "date-time" },
+              "links": {
+                "type": "object",
+                "description": "Maps task UUID to ordered replacement file links. Preserve labels and use relative paths. The sending device verifies that each path still identifies the same file.",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["path", "label"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "path": { "type": "string" },
+                      "label": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "members": {
+            "type": "array",
+            "description": "Expected moved task IDs in UUID order, including deleted descendants and recurrence history.",
+            "items": { "type": "string", "format": "uuid" },
+            "uniqueItems": true
+          },
+          "source_order": {
+            "type": "array",
+            "description": "Expected pre-move merged order in the source project, excluding recurrence history.",
+            "items": { "type": "string", "format": "uuid" },
+            "uniqueItems": true
+          },
+          "target_order": {
+            "type": "array",
+            "description": "Expected pre-move merged order in the destination project, excluding recurrence history.",
+            "items": { "type": "string", "format": "uuid" },
+            "uniqueItems": true
+          },
+          "fences": {
+            "type": "object",
+            "description": "Exact server revision by kind:id key. Include both projects and orders, every scoped task and destination address, and every record in changes. Use the tombstone revision if present and zero only for never-written keys.",
+            "maxProperties": 50000,
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          }
+        }
+      },
+      "TaskMoveSeed": {
+        "type": "object",
+        "description": "Bind a pristine server and import a canonical projection plus retired addresses in one transaction. Supply the live projection in changes with zero base revisions. The seed establishes move sequence 1.",
+        "additionalProperties": false,
+        "required": ["kind", "id", "retired"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["seed"] },
+          "id": { "type": "string", "format": "uuid" },
+          "retired": {
+            "type": "array",
+            "description": "Retired task:projectUUID/taskUUID keys. A seed key cannot also be live.",
+            "uniqueItems": true,
+            "maxItems": 50000,
+            "items": { "type": "string" }
+          }
+        }
+      },
+      "TaskMoveEvent": {
+        "type": "object",
+        "required": ["seq", "id", "keys", "members", "links"],
+        "properties": {
+          "seq": { "type": "integer", "format": "int64", "minimum": 1 },
+          "id": { "type": "string", "format": "uuid" },
+          "keys": {
+            "type": "array",
+            "description": "Affected kind:id keys in sorted order, including orders and accepted prerequisite records.",
+            "uniqueItems": true,
+            "items": { "type": "string" }
+          },
+          "from": { "type": "string", "format": "uuid", "description": "Source project. Omitted for seed." },
+          "to": { "type": "string", "format": "uuid", "description": "Destination project. Omitted for seed." },
+          "members": {
+            "type": "array",
+            "description": "Moved task IDs. Empty for seed.",
+            "items": { "type": "string", "format": "uuid" }
+          },
+          "links": {
+            "type": "array",
+            "description": "Relative file path pairs for affected links. Empty for seed.",
+            "items": {
+              "type": "object",
+              "required": ["task", "index", "from", "to"],
+              "properties": {
+                "task": { "type": "string", "format": "uuid" },
+                "index": { "type": "integer", "minimum": 0, "description": "Zero-based link index." },
+                "from": { "type": "string" },
+                "to": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "TaskMoveResult": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["applied", "conflict", "stale"],
+            "description": "Applied confirms the move or seed. Conflict refuses the complete proposal. Stale indicates a cursor mismatch before write validation."
+          },
+          "id": { "type": "string", "format": "uuid", "description": "Request move or seed ID. Omitted for stale." },
+          "seq": { "type": "integer", "format": "int64", "minimum": 1, "description": "Committed journal sequence. Present on applied." },
+          "reason": { "type": "string", "description": "Reason for refusal. Present on conflict." }
+        }
       },
       "Applied": {
         "type": "object",
@@ -2620,7 +2814,7 @@
           "kind": { "type": "string", "enum": ["project", "task", "order", "template"] },
           "id": { "type": "string", "maxLength": 80 },
           "base_revision": { "type": "integer", "format": "int64", "minimum": 0, "maximum": 9223372036854775807 },
-          "reason": { "type": "string", "enum": ["dependent_records"] }
+          "reason": { "type": "string", "enum": ["dependent_records", "retired_task_address"] }
         },
         "required": ["kind", "id", "base_revision", "reason"],
         "additionalProperties": false
@@ -2681,6 +2875,7 @@
             "properties": {
               "applied": {
                 "type": "array",
+                "description": "Acknowledged records with their revisions from this receipt. For a move, revisions are from the committed final projection.",
                 "items": {
                   "$ref": "#/components/schemas/Applied"
                 }
@@ -2697,6 +2892,9 @@
                 "items": {
                   "$ref": "#/components/schemas/RecurrenceStatus"
                 }
+              },
+              "move_result": {
+                "$ref": "#/components/schemas/TaskMoveResult"
               }
             },
             "required": [
@@ -2782,6 +2980,12 @@
             "format": "uuid",
             "nullable": true,
             "description": "Exposed only after ready, null before publication and for diary."
+          },
+          "task_project_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "Effective project of the ready task, with fallback to project_id. Only present for a ready task recording with a task ID. project_id remains the original upload identity."
           },
           "error": {
             "oneOf": [

@@ -60,6 +60,7 @@ fn changes_database(method: &str) -> bool {
             | "tasks.delete"
             | "tasks.restore"
             | "tasks.copy"
+            | "tasks.move"
             | "tasks.reorder"
             | "projects.connect"
             | "database.open"

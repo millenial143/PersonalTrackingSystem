@@ -1,0 +1,449 @@
+{
+  "error": {
+    "$defs": {
+      "ErrorCode": {
+        "enum": [
+          "VALIDATION_ERROR",
+          "NOT_FOUND",
+          "ACCESS_DENIED",
+          "PROJECT_UNAVAILABLE",
+          "STORAGE_UNAVAILABLE",
+          "READ_ONLY",
+          "CONFLICT",
+          "IDEMPOTENCY_MISMATCH",
+          "UNSUPPORTED_SCHEMA",
+          "BUSY",
+          "DISK_FULL",
+          "IO_ERROR",
+          "RECOVERY_REQUIRED",
+          "CURSOR_EXPIRED",
+          "INTEGRATION_UNAVAILABLE"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "code": {
+        "$ref": "#/$defs/ErrorCode"
+      },
+      "current": true,
+      "field_errors": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "message": {
+        "type": "string"
+      },
+      "request_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "retryable": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "code",
+      "current",
+      "field_errors",
+      "message",
+      "request_id",
+      "retryable"
+    ],
+    "title": "ApiError",
+    "type": "object"
+  },
+  "method": "tasks.move",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "expected_etag": {
+        "type": "string"
+      },
+      "project_id": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "request_id": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "target_project_id": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "task_id": {
+        "format": "uuid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "request_id",
+      "project_id",
+      "task_id",
+      "expected_etag",
+      "target_project_id"
+    ],
+    "title": "MoveTask",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "Availability": {
+        "enum": [
+          "available",
+          "unavailable",
+          "read_only",
+          "schema_unsupported"
+        ],
+        "type": "string"
+      },
+      "CalendarSource": {
+        "additionalProperties": false,
+        "properties": {
+          "detached": {
+            "type": "boolean"
+          },
+          "end": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/CalendarSourceKind"
+          },
+          "last_applied_content_hash": {
+            "type": "string"
+          },
+          "last_applied_fields": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "managed_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "occurrence_key": {
+            "type": "string"
+          },
+          "rule_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "sync_state": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "key",
+          "source_id",
+          "rule_id",
+          "uid",
+          "occurrence_key",
+          "start",
+          "end",
+          "timezone",
+          "sync_state",
+          "managed_fields",
+          "last_applied_fields",
+          "last_applied_content_hash",
+          "detached"
+        ],
+        "type": "object"
+      },
+      "CalendarSourceKind": {
+        "enum": [
+          "calendar_rule"
+        ],
+        "type": "string"
+      },
+      "ChecklistItem": {
+        "additionalProperties": false,
+        "properties": {
+          "done": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "done"
+        ],
+        "type": "object"
+      },
+      "Due": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "date": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "date",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "date"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "datetime",
+                "type": "string"
+              },
+              "timezone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "at",
+              "timezone"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FileLink": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "label"
+        ],
+        "type": "object"
+      },
+      "Priority": {
+        "enum": [
+          "none",
+          "low",
+          "medium",
+          "high"
+        ],
+        "type": "string"
+      },
+      "Task": {
+        "additionalProperties": false,
+        "properties": {
+          "checklist": {
+            "items": {
+              "$ref": "#/$defs/ChecklistItem"
+            },
+            "type": "array"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Due"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extensions": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "file_links": {
+            "items": {
+              "$ref": "#/$defs/FileLink"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "outcome": {
+            "default": "",
+            "description": "Plain-text result of completed work; absent in historical v2 records.",
+            "type": "string"
+          },
+          "parent_task_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "planned_on": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "$ref": "#/$defs/Priority"
+          },
+          "project_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schema_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CalendarSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/$defs/TaskStatus"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "checklist",
+          "completed_at",
+          "created_at",
+          "deleted_at",
+          "description",
+          "due",
+          "extensions",
+          "file_links",
+          "id",
+          "outcome",
+          "parent_task_id",
+          "planned_on",
+          "priority",
+          "project_id",
+          "revision",
+          "schema_version",
+          "source",
+          "status",
+          "tags",
+          "title",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "TaskStatus": {
+        "enum": [
+          "todo",
+          "doing",
+          "waiting",
+          "done",
+          "canceled"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "availability": {
+        "$ref": "#/$defs/Availability"
+      },
+      "committed": {
+        "type": "boolean"
+      },
+      "etag": {
+        "type": "string"
+      },
+      "index_pending": {
+        "type": "boolean"
+      },
+      "task": {
+        "$ref": "#/$defs/Task"
+      }
+    },
+    "required": [
+      "availability",
+      "committed",
+      "etag",
+      "index_pending",
+      "task"
+    ],
+    "title": "TaskView",
+    "type": "object"
+  }
+}

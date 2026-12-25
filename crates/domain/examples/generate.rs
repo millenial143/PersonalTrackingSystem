@@ -25,6 +25,7 @@ fn main() {
         ProjectId,
         MutateTask,
         CopyTask,
+        MoveTask,
         DashboardQuery,
         Dashboard,
         AccessProfile,
@@ -55,6 +56,7 @@ fn main() {
     method!("tasks.delete", MutateTask, TaskView);
     method!("tasks.restore", MutateTask, TaskView);
     method!("tasks.copy", CopyTask, TaskView);
+    method!("tasks.move", MoveTask, TaskView);
     method!("dashboard.get", DashboardQuery, Dashboard);
     method!("access.list", Empty, AccessList);
     method!("access.create", AccessCreate, ProfileView);

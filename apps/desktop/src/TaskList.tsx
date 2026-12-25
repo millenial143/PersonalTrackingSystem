@@ -52,7 +52,7 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
   }
   function canDrop(target: TaskView) {
     const source = drag.source?.view;
-    return movable && target.availability === 'available' && !target.task.deleted_at && source && !recurrenceOccurrence(target.task) && !recurrenceOccurrence(source.task) && source.task.id !== target.task.id && source.task.project_id === target.task.project_id && (taskCategory(source.task) !== 'completed' || taskCategory(target.task) !== 'completed');
+    return movable && target.availability === 'available' && !target.task.deleted_at && source && !drag.source?.projectOnly && !recurrenceOccurrence(target.task) && !recurrenceOccurrence(source.task) && source.task.id !== target.task.id && source.task.project_id === target.task.project_id && (taskCategory(source.task) !== 'completed' || taskCategory(target.task) !== 'completed');
   }
   return <><ul className={styles.tasks} aria-label={label}>{views.map((view, index) => {
     const done = isCompleted(view);
@@ -60,10 +60,10 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
     const days = plannedDates(view.task), nearest = nearestPlannedDate(days);
     const writable = movable && !recurrenceOccurrence(view.task) && view.availability === 'available' && !view.task.deleted_at;
     return <li key={view.task.id} data-task-id={view.task.id} className={`${styles.taskRow} ${styles.clickableTaskRow} ${done ? styles.taskDone : ''} ${drag.source?.view.task.id === view.task.id ? styles.taskDragging : ''} ${hint?.id === view.task.id ? (hint.placement === 'before' ? styles.dropBefore : styles.dropAfter) : ''}`}
-      draggable={writable && !done}
+      draggable={writable}
       onDragStart={event => {
-        if (!writable || done || !orderEtag || (event.target as Element).closest('input, select, textarea')) { event.preventDefault(); return; }
-        drag.start(view, orderEtag, event); setHint(null);
+        if (!writable || !orderEtag || (event.target as Element).closest('input, select, textarea')) { event.preventDefault(); return; }
+        drag.start(view, orderEtag, event, done); setHint(null);
       }} onDragEnd={clearDrag}
       onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) open(view); }}
       onDragOver={event => {

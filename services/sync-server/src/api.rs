@@ -102,8 +102,25 @@ async fn info(State(s): State<Shared>) -> Result<Json<Value>> {
 async fn projects(State(s): State<Shared>) -> Result<Json<Value>> {
     Ok(Json(store::projects(&*s.lock()?)?))
 }
-async fn snapshot(State(s): State<Shared>) -> Result<Json<Value>> {
-    Ok(Json(store::snapshot(&*s.lock()?)?))
+#[derive(Deserialize)]
+struct SnapshotQuery {
+    after_move_seq: Option<u64>,
+}
+
+fn accepts_task_move(headers: &HeaderMap) -> bool {
+    headers.get("x-pts-task-move").is_some_and(|v| v == "1")
+}
+
+async fn snapshot(
+    State(s): State<Shared>,
+    headers: HeaderMap,
+    Query(query): Query<SnapshotQuery>,
+) -> Result<Json<Value>> {
+    Ok(Json(store::client_snapshot(
+        &mut *s.lock()?,
+        accepts_task_move(&headers),
+        query.after_move_seq,
+    )?))
 }
 fn json_error(rejection: axum::extract::rejection::JsonRejection) -> Error {
     if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
@@ -127,11 +144,12 @@ async fn sync(
     let accepts_recurrence = headers
         .get("x-pts-recurrence-fence")
         .is_some_and(|v| v == "1");
-    Ok(Json(store::sync(
+    Ok(Json(store::client_sync(
         &mut *s.lock()?,
         &d.id,
         input,
         accepts_recurrence,
+        accepts_task_move(&headers),
     )?))
 }
 #[derive(Deserialize)]

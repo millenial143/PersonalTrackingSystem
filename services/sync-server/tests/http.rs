@@ -39,6 +39,8 @@ async fn harness(models: Option<Models>) -> Harness {
     let database = Uuid::new_v4();
     let request = store::SyncRequest {
         recurrence_bases: Default::default(),
+        accepted_move_seq: None,
+        move_v1: None,
         request_id: Uuid::new_v4(),
         database_id: database,
         personal_project_id: personal.id,
@@ -2180,5 +2182,348 @@ fn processing_config_v1_migration_preserves_types_task_and_original_backup() {
             .unwrap()
             .schema_version,
         2
+    );
+}
+
+fn move_task_value(project: Uuid, task: Uuid, parent: Option<Uuid>, title: &str) -> Value {
+    let args = serde_json::from_value(json!({
+        "project_id":project, "request_id":Uuid::new_v4(),
+        "parent_task_id":parent, "title":title
+    }))
+    .unwrap();
+    json!(pts_domain::Task::from_create(args, task).unwrap())
+}
+
+fn request_for_move(
+    h: &Harness,
+    intent: &pts_domain::task_move::Intent,
+    changes: Vec<Value>,
+) -> Value {
+    let db = h.state.lock().unwrap();
+    let snapshot = store::snapshot(&db).unwrap();
+    let mut before = pts_domain::task_move::Projection::new();
+    let mut revisions = std::collections::BTreeMap::new();
+    for row in store::records(&db).unwrap() {
+        let key = format!("{}:{}", row.kind, row.id);
+        revisions.insert(key.clone(), row.revision);
+        if !row.deleted {
+            before.insert(key, row.value);
+        }
+    }
+    let mut keys = std::collections::BTreeSet::new();
+    for change in &changes {
+        let key = format!(
+            "{}:{}",
+            change["kind"].as_str().unwrap(),
+            change["id"].as_str().unwrap()
+        );
+        keys.insert(key.clone());
+        if change["value"].is_null() {
+            before.remove(&key);
+        } else {
+            before.insert(key, change["value"].clone());
+        }
+    }
+    let plan = pts_domain::task_move::plan(&before, intent).unwrap();
+    keys.extend(plan.scope);
+    keys.extend([
+        format!("project:{}", intent.from),
+        format!("project:{}", intent.to),
+    ]);
+    let fences: std::collections::BTreeMap<_, _> = keys
+        .into_iter()
+        .map(|key| {
+            let rev = revisions.get(&key).copied().unwrap_or_default();
+            (key, rev)
+        })
+        .collect();
+    json!({
+        "request_id":Uuid::new_v4(), "database_id":h.database, "personal_project_id":h.personal,
+        "accepted_move_seq":snapshot["move_seq"], "changes":changes,
+        "move_v1":{"kind":"move","intent":intent,"members":plan.members,
+            "source_order":plan.source_order,"target_order":plan.target_order,"fences":fences},
+    })
+}
+
+async fn post_task_sync(h: &Harness, input: &Value, accepts_move: bool) -> (StatusCode, Value) {
+    let mut request = client()
+        .post(format!("{}/v1/sync", h.base))
+        .bearer_auth(&h.key)
+        .header("X-PTS-Recurrence-Fence", "1")
+        .json(input);
+    if accepts_move {
+        request = request.header("X-PTS-Task-Move", "1");
+    }
+    let response = request.send().await.unwrap();
+    (response.status(), response.json().await.unwrap())
+}
+
+#[tokio::test]
+async fn task_move_gate_receipt_retirement_and_recording_follow_reverse_move() {
+    let h = harness(None).await;
+    let recording = Uuid::new_v4();
+    let audio = b"temporary audio fixture";
+    assert_eq!(upload(&h, recording, "task", audio).await.status(), 201);
+    let task: Uuid = {
+        let db = h.state.lock().unwrap();
+        let task: String = db
+            .query_row(
+                "SELECT task_id FROM recordings WHERE id=?1",
+                [recording.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        db.execute(
+            "UPDATE recordings SET state='ready',stage='done' WHERE id=?1",
+            [recording.to_string()],
+        )
+        .unwrap();
+        task.parse().unwrap()
+    };
+    let original = format!("{}/{}", h.project, task);
+    let moved = format!("{}/{}", h.personal, task);
+    let task_value = move_task_value(h.project, task, None, "From recording");
+    let original_request = json!({
+        "request_id":Uuid::new_v4(), "database_id":h.database, "personal_project_id":h.personal,
+        "changes":[{"kind":"task", "id":original, "base_revision":0, "value":task_value}],
+    });
+    let old_receipt = post_task_sync(&h, &original_request, false).await;
+    assert_eq!(old_receipt.0, 200);
+    let intent = pts_domain::task_move::Intent {
+        id: Uuid::new_v4(),
+        from: h.project,
+        to: h.personal,
+        root: task,
+        at: now(),
+        links: Default::default(),
+    };
+    let child = Uuid::new_v4();
+    let input = request_for_move(
+        &h,
+        &intent,
+        vec![json!({
+            "kind":"task", "id":format!("{}/{}", h.project, child), "base_revision":0,
+            "value":move_task_value(h.project, child, Some(task), "Offline child")
+        })],
+    );
+    let first = post_task_sync(&h, &input, true).await;
+    assert_eq!(first.0, 200);
+    assert_eq!(first.1["move_result"]["status"], "applied");
+    assert_eq!(first.1["move_seq"], 1);
+    assert_eq!(first.1["retired_task_keys"].as_array().unwrap().len(), 2);
+    assert!(
+        store::record(&h.state.lock().unwrap(), "task", &moved)
+            .unwrap()
+            .is_some_and(|r| r.value["title"] == "From recording")
+    );
+    let receipt = upload(&h, recording, "task", audio).await;
+    assert_eq!(receipt.status(), 200);
+    let receipt: Value = receipt.json().await.unwrap();
+    assert_eq!(receipt["recording"]["project_id"], json!(h.project));
+    assert_eq!(receipt["recording"]["task_project_id"], json!(h.personal));
+    let get = client()
+        .get(format!("{}/v1/snapshot", h.base))
+        .bearer_auth(&h.key);
+    assert_eq!(get.try_clone().unwrap().send().await.unwrap().status(), 409);
+    let snapshot: Value = get
+        .header("X-PTS-Task-Move", "1")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(snapshot["moves"], json!([]));
+    assert_eq!(snapshot["move_seq"], 1);
+    let after_zero: Value = client()
+        .get(format!("{}/v1/snapshot?after_move_seq=0", h.base))
+        .bearer_auth(&h.key)
+        .header("X-PTS-Task-Move", "1")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(after_zero["moves"], first.1["moves"]);
+    assert_eq!(
+        post_task_sync(&h, &original_request, false).await,
+        old_receipt
+    );
+
+    let mut stale = original_request.clone();
+    stale["request_id"] = json!(Uuid::new_v4());
+    assert_eq!(post_task_sync(&h, &stale, false).await.0, 409);
+    let stale_receipt = post_task_sync(&h, &stale, true).await;
+    assert_eq!(stale_receipt.1["move_result"]["status"], "stale");
+    let source_revision = store::record(&h.state.lock().unwrap(), "task", &original)
+        .unwrap()
+        .unwrap()
+        .revision;
+    let revived = json!({
+        "request_id":Uuid::new_v4(), "database_id":h.database, "personal_project_id":h.personal,
+        "accepted_move_seq":1, "changes":[
+            {"kind":"task", "id":original, "base_revision":source_revision, "value":task_value},
+        ],
+    });
+    let response = post_task_sync(&h, &revived, true).await;
+    assert_eq!(response.1["conflicts"][0]["reason"], "retired_task_address");
+
+    let reverse = pts_domain::task_move::Intent {
+        id: Uuid::new_v4(),
+        from: h.personal,
+        to: h.project,
+        ..intent
+    };
+    let reverse = request_for_move(&h, &reverse, Vec::new());
+    let last = post_task_sync(&h, &reverse, true).await;
+    assert_eq!(last.1["move_result"]["status"], "applied");
+    assert_eq!(last.1["move_seq"], 2);
+    assert_eq!(post_task_sync(&h, &input, true).await, first);
+    assert_eq!(post_task_sync(&h, &stale, true).await, stale_receipt);
+    let db = h.state.lock().unwrap();
+    let row = store::record(&db, "task", &original).unwrap().unwrap();
+    assert!(!row.deleted);
+    assert_eq!(row.value["revision"], 3);
+    let info = store::recording(&db, &recording.to_string())
+        .unwrap()
+        .unwrap();
+    assert_eq!(info["project_id"], json!(h.project));
+    assert_eq!(info["task_project_id"], json!(h.project));
+}
+
+#[tokio::test]
+async fn concurrent_implicit_order_change_refuses_whole_frozen_move() {
+    let h = harness(None).await;
+    let root = Uuid::new_v4();
+    let original = format!("{}/{}", h.project, root);
+    let value = move_task_value(h.project, root, None, "Locally created before the move");
+    let intent = pts_domain::task_move::Intent {
+        id: Uuid::new_v4(),
+        from: h.project,
+        to: h.personal,
+        root,
+        at: now(),
+        links: Default::default(),
+    };
+    let input = request_for_move(
+        &h,
+        &intent,
+        vec![json!({
+            "kind":"task", "id":original, "base_revision":0, "value":value,
+        })],
+    );
+    {
+        let db = h.state.lock().unwrap();
+        let peer = Uuid::new_v4();
+        store::put(
+            &db,
+            "task",
+            &format!("{}/{peer}", h.personal),
+            &move_task_value(h.personal, peer, None, "Concurrent task"),
+        )
+        .unwrap();
+    }
+    let before = store::snapshot(&h.state.lock().unwrap()).unwrap();
+    let refusal = post_task_sync(&h, &input, true).await;
+    assert_eq!(refusal.0, 200);
+    assert_eq!(refusal.1["move_result"]["status"], "conflict");
+    assert_eq!(refusal.1["applied"], json!([]));
+    assert_eq!(store::snapshot(&h.state.lock().unwrap()).unwrap(), before);
+    assert_eq!(post_task_sync(&h, &input, true).await, refusal);
+    let mut invalid = input.clone();
+    invalid["request_id"] = json!(Uuid::new_v4());
+    let duplicate = invalid["changes"][0].clone();
+    invalid["changes"].as_array_mut().unwrap().push(duplicate);
+    let invalid_receipt = post_task_sync(&h, &invalid, true).await;
+    assert_eq!(invalid_receipt.0, 200);
+    assert_eq!(
+        invalid_receipt.1["move_result"]["reason"],
+        "Duplicate change"
+    );
+    assert_eq!(post_task_sync(&h, &invalid, true).await, invalid_receipt);
+    assert_eq!(store::snapshot(&h.state.lock().unwrap()).unwrap(), before);
+    let rebound = request_for_move(
+        &h,
+        &intent,
+        vec![json!({
+            "kind":"task", "id":original, "base_revision":0, "value":value,
+        })],
+    );
+    let accepted = post_task_sync(&h, &rebound, true).await;
+    assert_eq!(accepted.1["move_result"]["status"], "applied");
+}
+
+#[tokio::test]
+async fn task_move_preserves_published_history_and_refuses_a_rewritten_outcome() {
+    let h = harness(None).await;
+    let series = Uuid::new_v4();
+    let run = Uuid::new_v4();
+    let series_id = format!("{}/{}", h.project, series);
+    let run_id = format!("{}/{}", h.project, run);
+    let completed = "2026-01-03T12:00:00Z";
+    let mut master = move_task_value(h.project, series, None, "Daily task");
+    master["planned_on"] = json!("2026-01-04");
+    master["extensions"]["pts.recurrence"] =
+        json!({"kind":"interval","every_days":1,"start_on":"2026-01-03","timezone":"Etc/UTC"});
+    let mut history = move_task_value(h.project, run, None, "Daily task");
+    history["status"] = json!("done");
+    history["planned_on"] = json!("2026-01-03");
+    for field in ["created_at", "updated_at", "completed_at"] {
+        history[field] = json!(completed);
+    }
+    history["extensions"]["pts.recurrence_occurrence"] =
+        json!({"series_id":series,"scheduled_on":"2026-01-03"});
+    let publish = json!({
+        "request_id":Uuid::new_v4(), "database_id":h.database, "personal_project_id":h.personal,
+        "recurrence_bases":{series_id.clone():0},
+        "changes":[
+            {"kind":"task", "id":series_id, "base_revision":0, "value":master},
+            {"kind":"task", "id":run_id, "base_revision":0, "value":history},
+        ],
+    });
+    let published = post_task_sync(&h, &publish, true).await;
+    assert_eq!(published.1["applied"].as_array().unwrap().len(), 2);
+    let intent = pts_domain::task_move::Intent {
+        id: Uuid::new_v4(),
+        from: h.project,
+        to: h.personal,
+        root: series,
+        at: now(),
+        links: Default::default(),
+    };
+    let run_revision = store::record(&h.state.lock().unwrap(), "task", &run_id)
+        .unwrap()
+        .unwrap()
+        .revision;
+    let mut forged = history.clone();
+    forged["outcome"] = json!("Rewritten outcome");
+    let requested = request_for_move(
+        &h,
+        &intent,
+        vec![json!({
+            "kind":"task", "id":run_id, "base_revision":run_revision, "value":forged,
+        })],
+    );
+    let refusal = post_task_sync(&h, &requested, true).await;
+    assert_eq!(refusal.1["move_result"]["status"], "conflict");
+    assert_eq!(refusal.1["move_seq"], 0);
+    let exact = request_for_move(&h, &intent, Vec::new());
+    let applied = post_task_sync(&h, &exact, true).await;
+    assert_eq!(applied.1["move_result"]["status"], "applied");
+    let db = h.state.lock().unwrap();
+    let new_run = store::record(&db, "task", &format!("{}/{run}", h.personal))
+        .unwrap()
+        .unwrap()
+        .value;
+    history["project_id"] = json!(h.personal);
+    assert_eq!(new_run, history);
+    assert!(new_run.get("outcome").is_none());
+    assert_eq!(
+        store::record(&db, "order", &h.personal.to_string())
+            .unwrap()
+            .unwrap()
+            .value["ids"],
+        json!([series])
     );
 }

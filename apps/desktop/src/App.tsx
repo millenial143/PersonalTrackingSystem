@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient
 import * as Collapsible from '@radix-ui/react-collapsible';
 import * as Dialog from '@radix-ui/react-dialog';
 import { CalendarDays, Check, ChevronDown, Folder, ListTodo, Plus, RefreshCw, Settings, Sun, X } from 'lucide-react';
-import { bootstrap, chooseProjectFolder, claimProjectActivation, connectProject, createTask, finishProjectActivation, isDesktop, listenProjectActivation, normalizeError, openProjectFolder, openProjectTerminal, reorderTask, patchTask, listTasks, validateProjectActivation } from './bridge';
+import { bootstrap, chooseProjectFolder, claimProjectActivation, connectProject, createTask, finishProjectActivation, isDesktop, listenProjectActivation, moveTaskToProject, normalizeError, openProjectFolder, openProjectTerminal, reorderTask, patchTask, listTasks, validateProjectActivation } from './bridge';
 import type { ApiError, ProjectView, TaskView } from './bridge';
 import type { ProjectsListResult, ReorderTask } from '../../../packages/contracts';
 import styles from './App.module.css';
@@ -69,6 +69,8 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const [agentOpen, setAgentOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cardBusy, setCardBusy] = useState(false);
+  const [movePending, setMovePending] = useState(false);
+  const [moveError, setMoveError] = useState<ApiError | null>(null);
   const [activeListBusy, setActiveListBusy] = useState(false);
   const [inactiveListBusy, setInactiveListBusy] = useState(false);
   const [ideaListBusy, setIdeaListBusy] = useState(false);
@@ -85,8 +87,11 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const updateAttempts = useRef(new Map<string, string>());
   const reorderAttempts = useRef(new Map<string, string>());
   const dropAttempts = useRef(new Map<string, string>());
+  const moveAttempts = useRef(new Map<string, string>());
+  const moveInFlight = useRef(false);
   const projects = useQuery({ queryKey: ['projects'], queryFn: bootstrap, enabled: isDesktop, refetchInterval: 2000, refetchIntervalInBackground: false });
   const visibleProjects = useMemo(() => projects.data?.projects.filter(project => project.availability !== 'unavailable') ?? [], [projects.data]);
+  const moveTargets = visibleProjects.filter(project => project.availability === 'available' && !project.project?.archived_at);
   const selected = visibleProjects.find(project => project.project_id === selectedId)
     ?? visibleProjects.find(project => project.project_id === projects.data?.personal_project_id)
     ?? visibleProjects[0];
@@ -130,6 +135,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     if (manualRefreshing) return;
     setManualRefreshing(true);
     setNotice('');
+    setMoveError(null);
     try {
       await projects.refetch();
       await queryClient.resetQueries({ queryKey: tasksKey, exact: true });
@@ -201,7 +207,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   });
   const openFolder = useMutation({ mutationFn: openProjectFolder });
   const openTerminal = useMutation({ mutationFn: openProjectTerminal });
-  const operationsPending = create.isPending || changeOrder.isPending || changeCategory.isPending || activeListBusy || inactiveListBusy || ideaListBusy || completedListBusy || dropConnect.isPending;
+  const operationsPending = create.isPending || changeOrder.isPending || changeCategory.isPending || activeListBusy || inactiveListBusy || ideaListBusy || completedListBusy || dropConnect.isPending || movePending;
   const databaseBlocked = Boolean(databaseSession?.observed || databaseSession?.error);
   const writing = operationsPending || cardBusy || databaseBlocked;
   const navigationDisabled = operationsPending || databaseBlocked;
@@ -237,6 +243,47 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     returnTaskId.current = view.task.id;
     setInitialEditTitle(editTitle);
     setOpenedTask(view);
+    setMoveError(null);
+  }
+  function transferTask(view: TaskView, targetProjectId: string) {
+    const navigation = cardNavigation.current;
+    if (operationsPending || databaseBlocked || (cardBusy && !navigation) || moveInFlight.current || validatingActivation || view.task.project_id === targetProjectId
+      || !moveTargets.some(project => project.project_id === targetProjectId)) return;
+    if (!navigation && (view.availability !== 'available' || view.task.deleted_at || recurrenceOccurrence(view.task))) return;
+    if (openedTask && (openedTask.task.id !== view.task.id || openedTask.task.project_id !== view.task.project_id)) return;
+    const focused = document.activeElement;
+    moveInFlight.current = true;
+    flushSync(() => { setMovePending(true); setMoveError(null); });
+    const finish = (restoreFocus: boolean) => {
+      moveInFlight.current = false;
+      setMovePending(false);
+      if (restoreFocus && focused instanceof HTMLElement) requestAnimationFrame(() => focused.focus({ preventScroll: true }));
+    };
+    async function move(saved: TaskView) {
+      const sourceId = saved.task.project_id;
+      const key = JSON.stringify([sourceId, saved.task.id, targetProjectId, saved.etag]);
+      const requestId = moveAttempts.current.get(key) ?? crypto.randomUUID();
+      moveAttempts.current.set(key, requestId);
+      try {
+        const moved = await moveTaskToProject(saved, targetProjectId, requestId);
+        moveAttempts.current.delete(key);
+        queryClient.setQueryData(['task', moved.task.project_id, moved.task.id], moved);
+        for (const id of [sourceId, moved.task.project_id]) {
+          void queryClient.invalidateQueries({ queryKey: ['tasks', id], exact: true });
+        }
+        void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+        setSelectedId(moved.task.project_id);
+        setOverview(null);
+        setNotice('');
+        openTask(moved);
+        finish(false);
+      } catch (reason) {
+        setMoveError(normalizeError(reason));
+        finish(true);
+      }
+    }
+    if (navigation) navigation.requestLeave(saved => { void move(saved); }, () => finish(true));
+    else void move(view);
   }
   function restoreProjectList(id: string, restoreTaskFocus = true) {
     requestAnimationFrame(() => {
@@ -246,6 +293,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     });
   }
   function requestPageChange(action: () => void, rejected?: () => void) {
+    if (moveInFlight.current) { rejected?.(); return; }
     if (cardNavigation.current) cardNavigation.current.requestLeave(action, rejected); else action();
   }
   function droppedProject(path: string) {
@@ -268,6 +316,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     setSelectedId(id);
     setOverview(null);
     setNotice('');
+    setMoveError(null);
     create.reset();
     changeOrder.reset();
     setCompletedOpen(false);
@@ -276,7 +325,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   }
   function selectProject(id: string) { requestPageChange(() => showProject(id)); }
   const database = databaseSession?.database.context;
-  const canActivateProject = useEffectEvent(() => !navigationDisabled && !settingsOpen && !agentOpen && !connectOpen);
+  const canActivateProject = useEffectEvent(() => !navigationDisabled && !moveInFlight.current && !settingsOpen && !agentOpen && !connectOpen);
   const acceptActivation = useEffectEvent(async (context: string, active: () => boolean) => {
     const request = await claimProjectActivation(context);
     if (!request) return;
@@ -323,7 +372,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     void finishProjectActivation(activation.database, activation.id, opened).catch(() => {});
   }, [activation, database, databaseBlocked, openedTask, overview, selected?.project_id]);
   function selectOverview(next: Overview) {
-    requestPageChange(() => { setOpenedTask(null); setOverview(next); setNotice(''); create.reset(); changeOrder.reset(); });
+    requestPageChange(() => { setOpenedTask(null); setOverview(next); setNotice(''); setMoveError(null); create.reset(); changeOrder.reset(); });
   }
   function createNewTask() {
     if (operationsPending || databaseBlocked || !canWrite) return;
@@ -348,7 +397,9 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
 
   if (!isDesktop) return <main className={styles.browserWarning}><h1>Откройте настольное приложение</h1><p>Задачи доступны в окне Tauri. Запустите приложение через <code>npm run tauri:dev</code>.</p></main>;
 
-  return <SyncExitGuard requestLeave={requestPageChange} pendingWrites={operationsPending}><TaskDragProvider disabled={writing || !canWrite} onDrop={dropTask}><div className={styles.app} inert={validatingActivation}>
+  return <SyncExitGuard requestLeave={requestPageChange} pendingWrites={operationsPending}>
+    {movePending && <p className={styles.moveProjectStatus} role="status">Переносим задачу…</p>}
+    <TaskDragProvider disabled={writing || !canWrite} onDrop={dropTask} onProjectDrop={transferTask}><div className={styles.app} inert={validatingActivation || movePending}>
     <aside className={styles.sidebar} aria-label="Проекты">
       <div className={styles.brand}><span className={styles.brandMark}><Check size={20} /></span><span>Personal Tracking System</span></div>
       <nav className={styles.overviewNav} aria-label="Общие представления">
@@ -366,6 +417,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       <div className={styles.sidebarFooter}><span className={styles.localDot} />На вашем устройстве</div>
     </aside>
     <main className={styles.main}>
+      {moveError && <ErrorMessage error={moveError} />}
       {Boolean(projectActionError) && <ErrorMessage error={projectActionError} context="project" />}
       {openFolder.error && <ErrorMessage error={openFolder.error} context="project" />}
       {openTerminal.error && <ErrorMessage error={openTerminal.error} context="project" />}
@@ -378,11 +430,13 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       </div>}
       {openedTask ? <OpenTaskCard key={`${openedTask.task.project_id}:${openedTask.task.id}`} view={openedTask} initialEditTitle={initialEditTitle}
         project={projects.data?.projects.find(project => project.project_id === openedTask.task.project_id)} navigationRef={cardNavigation} timezone={timezone} blocked={databaseBlocked} onBusyChange={setCardBusy} backLabel={overview ? `Назад: ${overviewNames[overview]}` : undefined}
+        moveTargets={moveTargets.filter(project => project.project_id !== openedTask.task.project_id)} movePending={movePending} onMoveProject={id => transferTask(openedTask, id)}
         onNavigate={(next, editTitle = false) => {
           const originalVisible = visibleProjects.some(project => project.project_id === openedTask.task.project_id);
           if (!next && originalVisible && !overview) setSelectedId(openedTask.task.project_id);
           setInitialEditTitle(editTitle);
           setOpenedTask(next);
+          setMoveError(null);
           if (!next) restoreProjectList(overview ? listContext : originalVisible ? openedTask.task.project_id : projectId, Boolean(overview) || originalVisible);
         }} /> : <>
       <header className={styles.header}>
@@ -463,12 +517,13 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   </div></TaskDragProvider></SyncExitGuard>;
 }
 
-function OpenTaskCard({ view, initialEditTitle, project, onNavigate, navigationRef, timezone, backLabel, blocked = false, onBusyChange }: { view: TaskView; initialEditTitle?: boolean; project?: ProjectView; onNavigate: (view: TaskView | null, editTitle?: boolean) => void; navigationRef: Ref<TaskCardHandle>; timezone: string; backLabel?: string; blocked?: boolean; onBusyChange?: (busy: boolean) => void }) {
+function OpenTaskCard({ view, initialEditTitle, project, onNavigate, navigationRef, timezone, backLabel, blocked = false, onBusyChange, moveTargets, movePending, onMoveProject }: { view: TaskView; initialEditTitle?: boolean; project?: ProjectView; onNavigate: (view: TaskView | null, editTitle?: boolean) => void; navigationRef: Ref<TaskCardHandle>; timezone: string; backLabel?: string; blocked?: boolean; onBusyChange?: (busy: boolean) => void; moveTargets: ProjectView[]; movePending: boolean; onMoveProject: (id: string) => void }) {
   const unavailable = !project || project.availability === 'unavailable';
   const tasks = useProjectTasks(view.task.project_id, !unavailable);
   const views = useMemo(() => tasks.data?.pages.flatMap(page => page.tasks) ?? [], [tasks.data]);
   return <TaskCard initialEditTitle={initialEditTitle} navigationRef={navigationRef} timezone={timezone} backLabel={backLabel} onBusyChange={onBusyChange} projectName={project?.name ?? 'Проект недоступен'} view={views.find(item => item.task.id === view.task.id) ?? view} views={views}
     canWrite={!blocked && project?.availability === 'available' && !project.project?.archived_at} projectUnavailable={unavailable}
+    moveTargets={moveTargets} movePending={movePending} onMoveProject={onMoveProject}
     hasMore={Boolean(tasks.hasNextPage)} projectListComplete={Boolean(tasks.data) && !tasks.hasNextPage && !tasks.error} loadingMore={tasks.isFetchingNextPage} loadMore={() => void tasks.fetchNextPage()} onNavigate={onNavigate} />;
 }
 

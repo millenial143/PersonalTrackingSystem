@@ -3,47 +3,7 @@ use chrono::{DateTime, Duration as Days, NaiveDate, Utc};
 use unicode_casefold::UnicodeCaseFold;
 
 pub(super) fn compare_tasks(a: &TaskView, b: &TaskView) -> std::cmp::Ordering {
-    fn status(s: TaskStatus) -> u8 {
-        match s {
-            TaskStatus::Doing => 0,
-            TaskStatus::Todo => 1,
-            TaskStatus::Waiting => 2,
-            TaskStatus::Done => 3,
-            TaskStatus::Canceled => 4,
-        }
-    }
-    fn priority(p: Priority) -> u8 {
-        match p {
-            Priority::High => 0,
-            Priority::Medium => 1,
-            Priority::Low => 2,
-            Priority::None => 3,
-        }
-    }
-    fn due(t: &Task) -> Option<&str> {
-        t.due.as_ref().map(|d| match d {
-            Due::Date { date } => date.as_str(),
-            Due::Datetime { at, .. } => at.as_str(),
-        })
-    }
-    fn nullable(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
-        match (a, b) {
-            (Some(a), Some(b)) => a.cmp(b),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            _ => std::cmp::Ordering::Equal,
-        }
-    }
-    status(a.task.status)
-        .cmp(&status(b.task.status))
-        .then(nullable(due(&a.task), due(&b.task)))
-        .then(priority(a.task.priority).cmp(&priority(b.task.priority)))
-        .then(nullable(
-            a.task.planned_on.as_deref(),
-            b.task.planned_on.as_deref(),
-        ))
-        .then(a.task.created_at.cmp(&b.task.created_at))
-        .then(a.task.id.cmp(&b.task.id))
+    pts_domain::task_move::compare_tasks(&a.task, &b.task)
 }
 fn day(value: &str) -> Result<NaiveDate> {
     NaiveDate::parse_from_str(value, "%Y-%m-%d")

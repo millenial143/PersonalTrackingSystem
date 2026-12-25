@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
-fn occurrence(id: &str, value: &Value) -> Option<(String, NaiveDate)> {
+pub(super) fn occurrence(id: &str, value: &Value) -> Option<(String, NaiveDate)> {
     let (project, _) = id.split_once('/')?;
     let marker = &value["extensions"][RECURRENCE_OCCURRENCE_KEY];
     let project = Uuid::parse_str(project).ok()?;

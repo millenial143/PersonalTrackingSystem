@@ -29,6 +29,7 @@ export type InstructionsQuery = { "project_id"?: string | null; };
 export type InstructionsSettings = { "effective_text": string; "etag": string; "inherited": boolean; "project_id": string | null; "text": string | null; };
 export type InstructionsStatus = { "file_etag": string | null; "message": string; "path": string; "project_id": string; "status": InstructionsFileState; "template_etag": string; };
 export type ListTasks = { "cursor"?: string | null; "due_from"?: string | null; "due_to"?: string | null; "has_dates"?: boolean | null; "include_deleted"?: boolean; "include_done"?: boolean; "limit"?: number | null; "planned_from"?: string | null; "planned_to"?: string | null; "priorities"?: (Priority)[]; "project_id"?: string | null; "project_ids"?: (string)[]; "query"?: string | null; "statuses"?: (TaskStatus)[]; "tags"?: (string)[]; };
+export type MoveTask = { "expected_etag": string; "project_id": string; "request_id": string; "target_project_id": string; "task_id": string; };
 export type MutateTask = { "expected_etag": string; "project_id": string; "request_id": string; "task_id": string; };
 export type Priority = "none" | "low" | "medium" | "high";
 export type ProfileView = { "etag": string; "last_error": string | null; "last_used_at": string | null; "profile": AccessProfile; };

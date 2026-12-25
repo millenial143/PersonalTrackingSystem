@@ -3,7 +3,7 @@ import type { FormEvent, Ref } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Pencil, Trash2, X } from 'lucide-react';
 import { createTask, getTask, normalizeError } from './bridge';
-import type { TaskView } from './bridge';
+import type { ProjectView, TaskView } from './bridge';
 import { descendantIds } from './hierarchy';
 import styles from './App.module.css';
 import { requiresUser, TaskBadges } from './userTask';
@@ -20,12 +20,13 @@ import { futureRecurrence, recurrenceOccurrence, recurrenceRule, useCalendarCloc
 import { NextRecurrenceDate, RecurrenceSettings } from './RecurrenceSettings';
 import { formatDate } from './plannedDates';
 
-export type TaskCardHandle = { requestLeave: (action: () => void, rejected?: () => void) => void };
+export type TaskCardHandle = { requestLeave: (action: (saved: TaskView) => void, rejected?: () => void) => void };
 
-export function TaskCard({ view, views, canWrite, projectUnavailable = false, hasMore, projectListComplete = !hasMore, loadingMore, loadMore, onNavigate, navigationRef, projectName, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, backLabel = 'Назад к проекту', onBusyChange, initialEditTitle = false }: {
+export function TaskCard({ view, views, canWrite, projectUnavailable = false, hasMore, projectListComplete = !hasMore, loadingMore, loadMore, onNavigate, navigationRef, projectName, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, backLabel = 'Назад к проекту', onBusyChange, initialEditTitle = false, moveTargets = [], movePending = false, onMoveProject }: {
   view: TaskView; views: TaskView[]; canWrite: boolean; projectUnavailable?: boolean; hasMore: boolean; loadingMore: boolean;
   loadMore: () => void; onNavigate: (view: TaskView | null, editTitle?: boolean) => void; navigationRef: Ref<TaskCardHandle>; projectName: string;
   timezone?: string; backLabel?: string; onBusyChange?: (busy: boolean) => void; projectListComplete?: boolean; initialEditTitle?: boolean;
+  moveTargets?: ProjectView[]; movePending?: boolean; onMoveProject?: (projectId: string) => void;
 }) {
   const queryClient = useQueryClient();
   const taskKey = ['task', view.task.project_id, view.task.id];
@@ -33,10 +34,12 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const current = detail.data ?? view;
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [moveTargetId, setMoveTargetId] = useState('');
+  const moveTarget = moveTargets.find(project => project.project_id === moveTargetId);
   const occurrence = recurrenceOccurrence(current.task);
   const now = useCalendarClock();
   const writable = !occurrence && canWrite && !projectUnavailable && current.availability === 'available' && !current.task.deleted_at && !detail.error;
-  const editor = useCardAutosave(view, detail.data, writable, deleting || deleteBusy);
+  const editor = useCardAutosave(view, detail.data, writable, deleting || deleteBusy, movePending);
   const { base, draft, dirty, valid } = editor;
   const completedAt = ['done', 'canceled'].includes(base.task.status) ? base.task.completed_at ?? base.task.updated_at : null;
   const { title, description, outcome, forUser, fromAgent, activity, parentId, plannedDates, recurrence } = draft;
@@ -111,23 +114,23 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   });
   const busy = editor.pending || createChild.isPending || deleteBusy;
   useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
-  function submitSave(event?: FormEvent) { event?.preventDefault(); requestLeave(() => onNavigate(null)); }
+  function submitSave(event?: FormEvent) { event?.preventDefault(); navigate(null); }
   function changeCompletion() {
     if (!valid || busy || !writable || editor.conflict || !canComplete) return;
     const reopen = base.task.status === 'done';
     editor.change('status', reopen ? 'todo' : 'done');
     if (reopen || recurrence) void editor.save(true, Boolean(recurrence)); else editor.requestLeave(() => onNavigate(null));
   }
-  function requestLeave(action: () => void, rejected?: () => void) {
+  function requestLeave(action: (saved: TaskView) => void, rejected?: () => void) {
     if (createChild.isPending || deleteBusy || deleting) { rejected?.(); return; }
     editor.requestLeave(action, rejected);
   }
   useImperativeHandle(navigationRef, () => ({ requestLeave }));
   const closeError = useCardWindowClose(requestLeave);
-  function navigate(target: TaskView | null) { requestLeave(() => onNavigate(target)); }
+  function navigate(target: TaskView | null) { if (!movePending) requestLeave(() => onNavigate(target)); }
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      if (!movePending && event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         event.preventDefault(); navigate(null);
       }
     }
@@ -229,6 +232,19 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           {!valid && <p className={styles.fieldError} role="alert">Укажите название до 300 символов; описание и итог — до 64 КиБ каждый.</p>}
           {error && !conflictView && <div className={styles.error} role="alert"><strong>Не удалось сохранить</strong><p>{error.message}</p><p>Черновик сохранён в карточке.</p>{Object.values(error.field_errors).map((message, index) => <p key={index}>{message}</p>)}<button type="button" className={styles.textButton} disabled={busy || !valid || !writable} onClick={() => void editor.save(true)}>Повторить сохранение</button></div>}
           {conflictView && <div className={styles.conflictCurrent}><strong>Актуальная версия</strong><p>{conflictView.task.title}</p><p className={styles.conflictDescription}>{conflictView.task.description || 'Без описания'}</p><p className={styles.conflictDescription}>Итог: {conflictView.task.outcome || 'не заполнен'}</p><p>Задача для пользователя: {requiresUser(conflictView.task) ? 'да' : 'нет'}</p><p>Категория: {activityNames[taskActivity(conflictView.task)]}</p></div>}
+          {onMoveProject && writable && moveTargets.length > 0 && <div className={styles.cardField}>
+            <label htmlFor="card-move-project">Перенести в проект</label>
+            <div className={styles.moveProjectControls}>
+              <select id="card-move-project" className={styles.agentInput} value={moveTarget?.project_id ?? ''} aria-describedby="card-move-hint"
+                disabled={movePending} onChange={event => setMoveTargetId(event.target.value)}>
+                <option value="">Выберите проект</option>
+                {moveTargets.map(project => <option key={project.project_id} value={project.project_id}>{project.name}</option>)}
+              </select>
+              <button type="button" className={styles.secondary} disabled={!moveTarget || !valid || busy || movePending || Boolean(conflictView)}
+                onClick={() => { if (moveTarget) onMoveProject(moveTarget.project_id); }}>Перенести задачу</button>
+            </div>
+            <p id="card-move-hint" className={styles.agentHint}>Подзадачи и история повторений тоже переедут. Связь с родительской задачей в исходном проекте снимется.</p>
+          </div>}
           {!occurrence && <div className={controls.actions}>
             <button type="button" className={controls.deleteButton} disabled={busy || !writable} onClick={() => setDeleting(true)}><Trash2 size={16} aria-hidden="true" />Удалить задачу</button>
             <div className={controls.saveActions}>

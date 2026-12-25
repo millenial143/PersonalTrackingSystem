@@ -42,6 +42,45 @@ beforeEach(() => {
   });
 });
 describe('device synchronization settings', () => {
+  it('only offers whole-group conflict actions and disables unsafe move retries', async () => {
+    const user = userEvent.setup();
+    mount();
+    const implementation = api.syncRequest.getMockImplementation()!;
+    let resolved = false;
+    const move = {
+      kind: 'move', id: 'move-id', local_hash: 'move-hash', from: 'source', to: 'destination',
+      local: { 'task:source/root': { title: 'Локальная задача' } },
+      remote: { value: { 'task:destination/root': { title: 'Серверная задача' } } },
+      message: 'Изменены подзадачи переноса.', retry_allowed: false,
+      retry_reason: 'Для безопасного повтора нужен исходный проект.', queued_moves: 1,
+      accept_requires_confirmation: true,
+    };
+    api.syncRequest.mockImplementation(async (method: string, ...args: unknown[]) => {
+      if (method === 'resolve') { resolved = true; return { resolved }; }
+      if (method === 'conflicts') return {
+        records: resolved ? [] : [move, { ...move, id: 'blocked-move', blocked: true }], files: [],
+        archive: resolved ? [{ ...move, archive_id: 'move-archive' }] : [],
+      };
+      return implementation(method, ...args);
+    });
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    const [available, blocked] = await screen.findAllByRole('article');
+    expect(within(available).getByText(/Для безопасного повтора/)).toBeVisible();
+    expect(within(available).getByRole('button', { name: 'Повторить перенос всей группы' })).toBeDisabled();
+    expect(within(blocked).getByText(/Сначала разрешите конфликты связанных записей/)).toBeVisible();
+    expect(within(blocked).queryByRole('button')).not.toBeInTheDocument();
+    await user.click(within(available).getByRole('button', { name: 'Принять серверную версию группы' }));
+    const dialog = within(screen.getByRole('alertdialog'));
+    expect(dialog.getByText(/ссылки могут открывать другие файлы/)).toBeVisible();
+    expect(dialog.getByText(/Архив конфликтов сохранит локальные данные задачи. Копии связанных файлов в архиве не создаются/)).toBeVisible();
+    expect(api.syncRequest.mock.calls.some(([method]) => method === 'resolve')).toBe(false);
+    await user.click(dialog.getByRole('button', { name: 'Отмена' }));
+    await user.click(within(available).getByRole('button', { name: 'Принять серверную версию группы' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Принять перенос' }));
+    expect(api.syncRequest).toHaveBeenCalledWith('resolve', { kind: 'move', id: 'move-id', local_hash: 'move-hash', choice: 'server', confirm: true });
+    const archive = within(await screen.findByRole('region', { name: 'Архив конфликтов записей' }));
+    expect(archive.getByText('перенос задачи · move-id')).toBeVisible();
+  });
   it('cancels reset without requests and resets only after explicit confirmation', async () => {
     const user = userEvent.setup(); const ui = mount();
     const localTasks = [{ id: 'local-task' }]; ui.client.setQueryData(['tasks', 'local'], localTasks);

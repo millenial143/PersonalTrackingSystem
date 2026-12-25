@@ -154,12 +154,18 @@ impl Remote {
         payload: Option<&Value>,
     ) -> Result<Value> {
         let recurrence_sync = method == Method::POST && path == "/v1/sync";
+        let task_exchange = recurrence_sync
+            || method == Method::GET
+                && (path == "/v1/snapshot" || path.starts_with("/v1/snapshot?"));
         let mut request = self
             .client
             .request(method, format!("{}{}", self.settings.origin, path))
             .bearer_auth(&self.settings.token);
         if recurrence_sync {
             request = request.header("x-pts-recurrence-fence", "1");
+        }
+        if task_exchange {
+            request = request.header("x-pts-task-move", "1");
         }
         if let Some(value) = payload {
             if serde_json::to_vec(value).unwrap().len() > storage::LIMIT {
@@ -201,9 +207,11 @@ impl Remote {
         Ok(value)
     }
     fn snapshot(&self) -> Result<Snapshot> {
-        let snapshot: Snapshot =
-            serde_json::from_value(self.request(Method::GET, "/v1/snapshot", None)?)
-                .map_err(|_| error("Некорректный снимок сервера"))?;
+        self.task_snapshot("/v1/snapshot")
+    }
+    fn task_snapshot(&self, path: &str) -> Result<Snapshot> {
+        let snapshot: Snapshot = serde_json::from_value(self.request(Method::GET, path, None)?)
+            .map_err(|_| error("Некорректный снимок сервера"))?;
         storage::validate_snapshot(&snapshot)?;
         if self
             .settings
@@ -215,6 +223,85 @@ impl Remote {
             ));
         }
         Ok(snapshot)
+    }
+
+    fn snapshot_with_moves(
+        &self,
+        root: &Path,
+        expected: &str,
+        snapshot: Snapshot,
+    ) -> Result<Snapshot> {
+        if snapshot.move_seq == 0 {
+            return Ok(snapshot);
+        }
+        let Some(cursor) = storage::cursor_for_fetch(root, expected, snapshot.server_id)? else {
+            return Ok(snapshot);
+        };
+        if snapshot.move_seq <= cursor {
+            return Ok(snapshot);
+        }
+        let with_moves = self.task_snapshot(&format!("/v1/snapshot?after_move_seq={cursor}"))?;
+        if with_moves.server_id != snapshot.server_id || with_moves.move_seq < snapshot.move_seq {
+            return Err(conflict("Версия сервера изменилась во время синхронизации"));
+        }
+        Ok(with_moves)
+    }
+
+    fn sync_database(&self, root: &Path, expected: &str, mut snapshot: Snapshot) -> Result<Value> {
+        let mut received = 0;
+        for pass in 0..16 {
+            snapshot = self.snapshot_with_moves(root, expected, snapshot)?;
+            let pending = storage::prepare(root, expected, &snapshot)?;
+            let mut result: Snapshot = serde_json::from_value(self.request(
+                Method::POST,
+                "/v1/sync",
+                Some(&pending.request),
+            )?)
+            .map_err(|_| error("Некорректный ответ синхронизации"))?;
+            if result.server_id != snapshot.server_id {
+                return Err(conflict("Изменился ID сервера"));
+            }
+            if !snapshot.supports_moves()
+                && (result.revision < snapshot.revision
+                    || result.revision == snapshot.revision
+                        && snapshot.supports_recurrence()
+                        && !result.supports_recurrence())
+            {
+                result.revision = snapshot.revision;
+                result.records = snapshot.records.clone();
+                result.capabilities = snapshot.capabilities.clone();
+                result.recurrence_issues = snapshot.recurrence_issues.clone();
+            }
+            let mut outcome = storage::finish(root, expected, &pending, &result)?;
+            if pending.request["move_v1"]["kind"] == "seed"
+                && result.move_result["status"] == "conflict"
+            {
+                return Err(conflict(
+                    "Начальное заполнение не принято сервером. Локальные перемещения сохранены",
+                ));
+            }
+            received += outcome["received"].as_u64().unwrap_or_default();
+            outcome["received"] = json!(received);
+            let more = snapshot.supports_moves()
+                && (outcome["more_moves"] == true
+                    || result.revision < snapshot.revision
+                    || matches!(
+                        result.move_result["status"].as_str(),
+                        Some("applied" | "stale")
+                    ));
+            if !more {
+                return Ok(outcome);
+            }
+            if pass == 15 {
+                let mut pending = conflict(
+                    "Подтверждённые переносы сохранены. Для остальных изменений повторите синхронизацию",
+                );
+                pending.retryable = true;
+                return Err(pending);
+            }
+            snapshot = self.snapshot()?;
+        }
+        unreachable!()
     }
 }
 
@@ -322,30 +409,7 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                 "test" => Ok(
                     json!({"server_id":snapshot.server_id,"database_id":snapshot.database_id,"records":snapshot.records.len()}),
                 ),
-                "database" => {
-                    let pending = storage::prepare(root, expected, &snapshot)?;
-                    let mut result: Snapshot = serde_json::from_value(remote.request(
-                        Method::POST,
-                        "/v1/sync",
-                        Some(&pending.request),
-                    )?)
-                    .map_err(|_| error("Некорректный ответ синхронизации"))?;
-                    if result.server_id != snapshot.server_id {
-                        return Err(conflict("Изменился ID сервера"));
-                    }
-                    if result.revision < snapshot.revision
-                        || result.revision == snapshot.revision
-                            && snapshot.supports_recurrence()
-                            && !result.supports_recurrence()
-                    {
-                        // An idempotent retry may return a receipt preceding the GET.
-                        result.revision = snapshot.revision;
-                        result.records = snapshot.records;
-                        result.capabilities = snapshot.capabilities;
-                        result.recurrence_issues = snapshot.recurrence_issues;
-                    }
-                    storage::finish(root, expected, &pending, &result)
-                }
+                "database" => remote.sync_database(root, expected, snapshot),
                 "restore" => {
                     let path = params["path"]
                         .as_str()
@@ -391,7 +455,8 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
             let server = settings
                 .server_id
                 .ok_or_else(|| error("Сервер не подключён"))?;
-            let snapshot = Remote::new(settings.clone())?.snapshot()?;
+            let remote = Remote::new(settings.clone())?;
+            let snapshot = remote.snapshot_with_moves(root, expected, remote.snapshot()?)?;
             if storage::refresh_conflict(
                 root,
                 expected,
@@ -403,7 +468,7 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                     "Серверная версия изменилась. Повторите синхронизацию и сравните актуальные варианты",
                 ));
             }
-            storage::resolve(
+            storage::resolve_with_confirmation(
                 root,
                 expected,
                 server,
@@ -411,6 +476,7 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                 params["id"].as_str().unwrap_or(""),
                 params["local_hash"].as_str().unwrap_or(""),
                 params["choice"].as_str().unwrap_or(""),
+                params["confirm"] == true,
             )?;
             Ok(json!({"resolved":true}))
         }

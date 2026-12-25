@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Folder, Home } from 'lucide-react';
 import type { ProjectView } from './bridge';
 import { projectParents } from './hierarchy';
+import { useProjectTaskDrag } from './TaskDrag';
 import styles from './App.module.css';
 
 export function ProjectTree({ projects, personalId, selectedId, disabled, onSelect, onOpenFolder, onOpenTerminal }: {
@@ -90,8 +91,27 @@ function ProjectNode(props: NodeProps) {
   const { project, children, personalId, selectedId, disabled, onSelect, expanded, onToggle, onContext } = props;
   const nested = children.get(project.project_id) ?? [];
   const open = expanded.has(project.project_id);
+  const drag = useProjectTaskDrag();
+  const acceptsDrop = !disabled && project.availability === 'available' && !project.project?.archived_at
+    && Boolean(drag?.source && drag.source.view.task.project_id !== project.project_id);
+  const [hovering, setHovering] = useState(false);
+  useEffect(() => { if (!acceptsDrop) setHovering(false); }, [acceptsDrop]);
   return <li>
-    <div className={styles.treeProjectRow}>
+    <div className={`${styles.treeProjectRow} ${acceptsDrop && hovering ? styles.projectDropTarget : ''}`}
+      onDragOver={event => {
+        if (!acceptsDrop) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        setHovering(true);
+      }}
+      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovering(false); }}
+      onDrop={event => {
+        if (!acceptsDrop) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setHovering(false);
+        drag?.dropOnProject(project.project_id);
+      }}>
       {nested.length > 0 ? <button type="button" className={styles.treeToggle} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} проект: ${project.name}`} onClick={() => onToggle(project.project_id)}><ChevronDown size={14} className={open ? '' : styles.chevronClosed} /></button> : <span className={styles.treeSpacer} />}
       <button type="button" className={`${styles.projectButton} ${project.project_id === selectedId ? styles.selected : ''}`}
         aria-label={project.name} aria-current={project.project_id === selectedId ? 'page' : undefined}

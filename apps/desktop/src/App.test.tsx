@@ -9,7 +9,7 @@ import { descendantIds, projectParents } from './hierarchy';
 import { TaskList } from './TaskList';
 import { TaskDragProvider } from './TaskDrag';
 
-const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reorderTask: vi.fn(), patchTask: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), chooseProjectFolder: vi.fn(), claimProjectActivation: vi.fn(), listenProjectActivation: vi.fn(), validateProjectActivation: vi.fn(), finishProjectActivation: vi.fn() }));
+const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reorderTask: vi.fn(), patchTask: vi.fn(), moveTaskToProject: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), chooseProjectFolder: vi.fn(), claimProjectActivation: vi.fn(), listenProjectActivation: vi.fn(), validateProjectActivation: vi.fn(), finishProjectActivation: vi.fn() }));
 vi.mock('./bridge', async importOriginal => ({ ...await importOriginal<typeof import('./bridge')>(), ...api, isDesktop: true }));
 
 const personalId = '25a206c4-df43-4901-943e-aeb909c1dc6e';
@@ -26,8 +26,8 @@ function apiError(code: ApiError['code'], message: string): ApiError {
 }
 let projectViews: ProjectView[];
 let taskViews: TaskView[];
-function mount() {
-  return render(<QueryClientProvider client={createQueryClient()}><Tracker /></QueryClientProvider>);
+function mount(client = createQueryClient()) {
+  return render(<QueryClientProvider client={client}><Tracker /></QueryClientProvider>);
 }
 async function ready() {
   await userEvent.click(await screen.findByRole('button', { name: 'Личное' }));
@@ -124,8 +124,134 @@ beforeEach(() => {
   api.createTask.mockImplementation(async (id: string, title: string, _requestId: string, fields?: Partial<CreateTask>) => { const created = task(title, id); created.task.parent_task_id = fields?.parent_task_id ?? null; taskViews.push(created); return structuredClone(created); });
   api.getTask.mockImplementation(async (_projectId: string, taskId: string) => { const found = taskViews.find(item => item.task.id === taskId); if (!found) throw apiError('NOT_FOUND', 'Задача не найдена'); return structuredClone(found); });
   api.patchTask.mockImplementation(async (view: TaskView, patch: TaskPatch) => { const updated = { ...view, etag: 'card-saved', task: { ...view.task, ...patch, revision: view.task.revision + 1 } } as TaskView; taskViews = taskViews.map(item => item.task.id === view.task.id ? updated : item); return structuredClone(updated); });
+  api.moveTaskToProject.mockImplementation(async (view: TaskView, target: string) => {
+    const moved = { ...view, etag: 'moved', task: { ...view.task, project_id: target, parent_task_id: null, revision: view.task.revision + 1 } };
+    taskViews = taskViews.map(item => item.task.id === view.task.id ? moved : item);
+    return structuredClone(moved);
+  });
   api.updateTask.mockImplementation(async (view: TaskView, done: boolean) => { const updated: TaskView = { ...view, etag: 'etag-two', task: { ...view.task, status: done ? 'done' : 'todo', completed_at: done ? timestamp : null, revision: 2 } }; taskViews = taskViews.map(item => item.task.id === view.task.id ? updated : item); return structuredClone(updated); });
   api.chooseProjectFolder.mockResolvedValue(null);
+});
+
+describe('moving tasks between projects', () => {
+  async function openMoveCard(owner = personalId) {
+    taskViews = [task('Перенос между проектами', owner)];
+    const client = createQueryClient();
+    mount(client);
+    await userEvent.click(await screen.findByRole('button', { name: owner === personalId ? 'Личное' : 'PaintIt' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Перенос между проектами' }));
+    const selector = screen.getByRole('combobox', { name: 'Перенести в проект' });
+    await userEvent.selectOptions(selector, owner === personalId ? projectId : personalId);
+    return { client, description: screen.getByRole('textbox', { name: 'Описание' }), move: screen.getByRole('button', { name: 'Перенести задачу' }) };
+  }
+  it('flushes the card, locks edits, and opens it under the destination from the receipt', async () => {
+    const { client, description, move } = await openMoveCard(projectId);
+    fireEvent.change(description, { target: { value: 'Сохранить перед переносом' } });
+    const persistMove = api.moveTaskToProject.getMockImplementation()!;
+    let finish!: () => void;
+    api.moveTaskToProject.mockImplementationOnce((...args) => new Promise(resolve => {
+      finish = () => resolve(persistMove(...args));
+    }));
+    move.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(api.moveTaskToProject).toHaveBeenCalledOnce());
+    expect(api.moveTaskToProject.mock.calls[0]).toEqual([
+      expect.objectContaining({ etag: 'card-saved', task: expect.objectContaining({ project_id: projectId, description: 'Сохранить перед переносом' }) }),
+      personalId, expect.any(String),
+    ]);
+    expect(description.closest('[inert]')).not.toBeNull();
+    fireEvent.change(description, { target: { value: 'Не должно сохраниться' } });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(description).toHaveValue('Сохранить перед переносом');
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await act(async () => finish());
+    const reopened = screen.getByRole('textbox', { name: 'Описание' });
+    expect(reopened).not.toBe(description);
+    expect(reopened).toHaveValue('Сохранить перед переносом');
+    expect(screen.getByRole('button', { name: 'Личное' })).toHaveAttribute('aria-current', 'page');
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: ['tasks', projectId], exact: true }], [{ queryKey: ['tasks', personalId], exact: true }], [{ queryKey: ['dashboard'] }],
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Назад к проекту' }));
+    await userEvent.click(screen.getByRole('button', { name: 'PaintIt' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Перенос между проектами' })).not.toBeInTheDocument());
+  });
+  it('preserves the draft when saving fails and keeps the saved source when moving fails', async () => {
+    const { description, move } = await openMoveCard();
+    fireEvent.change(description, { target: { value: 'Мой черновик' } });
+    api.patchTask.mockRejectedValueOnce(apiError('IO_ERROR', 'Диск недоступен'));
+    fireEvent.click(move);
+    expect(await screen.findByText('Диск недоступен')).toBeVisible();
+    expect(api.moveTaskToProject).not.toHaveBeenCalled();
+    expect(description).toHaveValue('Мой черновик');
+    api.moveTaskToProject.mockRejectedValueOnce(apiError('IO_ERROR', 'Проект временно недоступен'));
+    await waitFor(() => expect(move).toBeEnabled());
+    fireEvent.click(move);
+    expect(await screen.findByText('Проект временно недоступен')).toBeVisible();
+    expect(description.closest('[inert]')).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toBe(description);
+    expect(taskViews[0].task).toMatchObject({ project_id: personalId, description: 'Мой черновик' });
+    const failed = api.moveTaskToProject.mock.calls[0];
+    fireEvent.click(move);
+    await waitFor(() => expect(api.moveTaskToProject).toHaveBeenCalledTimes(2));
+    expect(api.moveTaskToProject.mock.calls[1]).toEqual(failed);
+  });
+  it('keeps unsaved text in the source card when the same task moves remotely', async () => {
+    const { client, description, move } = await openMoveCard();
+    const source = taskViews[0];
+    fireEvent.change(description, { target: { value: 'Сохранить этот текст' } });
+    api.getTask.mockRejectedValue(apiError('NOT_FOUND', 'Задача больше не в этом проекте'));
+    await act(async () => { await client.refetchQueries({ queryKey: ['task', personalId, source.task.id] }); });
+    expect(await screen.findByText('Задача больше не в этом проекте')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Описание' })).toBe(description);
+    expect(description).toHaveValue('Сохранить этот текст');
+    expect(move).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'PaintIt' }));
+    expect(screen.getByRole('heading', { name: 'Перенос между проектами' })).toBeVisible();
+    expect(description).toHaveValue('Сохранить этот текст');
+  });
+  it('keeps edits added after a lost move reply when the old address refuses to save', async () => {
+    const { description, move } = await openMoveCard();
+    const persistMove = api.moveTaskToProject.getMockImplementation()!;
+    api.moveTaskToProject.mockImplementationOnce(async (...args) => {
+      await persistMove(...args);
+      throw apiError('IO_ERROR', 'Ответ переноса потерян');
+    });
+    fireEvent.click(move);
+    expect(await screen.findByText('Ответ переноса потерян')).toBeVisible();
+    expect(taskViews[0].task.project_id).toBe(projectId);
+    fireEvent.change(description, { target: { value: 'Текст после переноса' } });
+    api.patchTask.mockRejectedValueOnce(apiError('NOT_FOUND', 'Исходная задача больше недоступна'));
+    fireEvent.click(move);
+    expect(await screen.findByText('Исходная задача больше недоступна')).toBeVisible();
+    expect(description).toHaveValue('Текст после переноса');
+    expect(api.moveTaskToProject).toHaveBeenCalledOnce();
+  });
+  it('moves an internal row to a writable sidebar project and ignores external and same-project drops', async () => {
+    const readOnly = project(crypto.randomUUID(), 'Только чтение');
+    readOnly.availability = 'read_only';
+    readOnly.canonical_path = '/tmp/projects/PaintIt/readonly';
+    projectViews.push(readOnly);
+    taskViews = [task('Перетащить в проект')];
+    mount();
+    await ready();
+    await userEvent.click(screen.getByRole('button', { name: 'Развернуть проект: PaintIt' }));
+    const row = (await screen.findByRole('button', { name: 'Перетащить в проект' })).closest('li')!;
+    const target = screen.getByRole('button', { name: 'PaintIt' });
+    const dataTransfer = { setData: vi.fn(), getData: vi.fn(() => taskViews[0].task.id), effectAllowed: '', dropEffect: '' };
+    fireEvent.drop(target, { dataTransfer });
+    fireEvent.dragStart(row, { dataTransfer });
+    fireEvent.drop(screen.getByRole('button', { name: 'Личное' }), { dataTransfer });
+    fireEvent.drop(screen.getByRole('button', { name: 'Только чтение' }), { dataTransfer });
+    expect(api.moveTaskToProject).not.toHaveBeenCalled();
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    await screen.findByRole('heading', { name: 'Перетащить в проект' });
+    expect(api.moveTaskToProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ etag: 'etag-one' }), projectId, expect.any(String));
+    expect(dataTransfer.getData).not.toHaveBeenCalled();
+    expect(api.reorderTask).not.toHaveBeenCalled();
+    expect(api.patchTask).not.toHaveBeenCalled();
+  });
 });
 
 describe('P02 task interface', () => {
