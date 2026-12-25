@@ -84,6 +84,8 @@ class SessionTest(unittest.TestCase):
         self.assertNotIn("LLAMA_ARG_FIT_TARGET", session.subprocess.Popen.call_args.kwargs["env"])
         self.assertNotIn("prompt_cache_mib", self.read_state())
         self.assertNotIn("backend_fit_target_mib", self.read_state())
+        self.assertNotIn("pressure_source", self.read_state())
+        self.assertNotIn("resource_sample", self.read_state())
         self.assertEqual(self.read_state()["server_pid"], 999)
         self.assertEqual(self.read_state()["version"], "test-version")
         self.assertEqual(self.http.call_args_list, [
@@ -142,8 +144,12 @@ class SessionTest(unittest.TestCase):
         )
         self.supervisor.request = self.http
         self.replace("shutil.which", return_value="/usr/bin/ollama")
+        self.watch = Mock(membership="/firefox.service")
+        self.supervisor.browser_watch = self.watch
+        self.discover = self.replace("FirefoxWatch.discover", return_value=self.watch)
         self.resources = self.replace("resource_sample", return_value={
-            "mem_available_kib": 4 * 1024**2, "memory_full_avg10": 0.1, "gpu_free_mib": 4096,
+            "mem_available_kib": 4 * 1024**2, "gpu_free_mib": 4096,
+            "global_memory_full_avg10": 0.1, "browser_memory_full_avg10": 0.1,
         })
         return self.supervisor.unit
 
@@ -165,6 +171,9 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.read_state()["unit"], unit)
         self.assertEqual(self.read_state()["prompt_cache_mib"], 0)
         self.assertEqual(self.read_state()["backend_fit_target_mib"], 3072)
+        self.assertEqual(self.read_state()["browser_cgroup"], self.watch.membership)
+        self.assertEqual(self.read_state()["pressure_source"], "browser_memory_full_avg10")
+        self.resources.assert_called_with(self.watch)
         launch = service.call_args_list[1].args
         self.assertIn(f"--unit={unit}", launch)
         self.assertIn("--property=RuntimeMaxSec=600s", launch)
@@ -199,6 +208,44 @@ class SessionTest(unittest.TestCase):
         service.assert_not_called()
         self.docker.assert_not_called()
 
+    def test_browser_mode_refuses_unavailable_watch_before_docker(self):
+        self.browser_mode()
+        self.replace("systemd", return_value=Mock(returncode=0))
+        self.discover.side_effect = FileNotFoundError()
+        with self.assertRaisesRegex(RuntimeError, "Firefox cgroup telemetry is unavailable"):
+            self.supervisor.run()
+        self.docker.assert_not_called()
+        session.inspect.assert_not_called()
+        self.resources.assert_not_called()
+        self.assertFalse((self.out / "session.json").exists())
+
+    def test_browser_loss_during_docker_stop_restores_without_serving(self):
+        self.browser_mode()
+        service = self.replace("systemd", return_value=Mock(returncode=0))
+
+        def stop_then_lose_browser(command, *args, **kwargs):
+            self.docker_command(command, *args, **kwargs)
+            if command == "stop":
+                self.resources.side_effect = RuntimeError("watched Firefox process was replaced")
+
+        self.docker.side_effect = stop_then_lose_browser
+        self.assertEqual(self.supervisor.run(), 1)
+        self.assert_restored("resource_monitor_error")
+        service.assert_called_once()
+        self.assertIn("--wait", service.call_args.args)
+        self.http.assert_not_called()
+
+    def test_browser_loss_during_monitoring_stops_own_unit_and_restores(self):
+        unit = self.browser_mode()
+        self.resources.side_effect = [self.resources.return_value, FileNotFoundError()]
+        ticks = self.replace("time.monotonic", return_value=0)
+        session.time.sleep.side_effect = lambda _: setattr(ticks, "return_value", 5)
+        service = self.replace("systemd", return_value=Mock(returncode=0, stdout="1234"))
+
+        self.assertEqual(self.supervisor.run(), 1)
+        self.assert_restored("resource_monitor_error")
+        self.assertEqual(service.call_args.args[-2:], ("stop", unit))
+
     def test_browser_mode_restores_even_if_unit_leader_died(self):
         unit = self.browser_mode()
         service = self.replace("systemd", return_value=Mock(returncode=0, stdout="0"))
@@ -212,8 +259,11 @@ class SessionTest(unittest.TestCase):
                               ("gpu_free_mib", 2047)):
             with self.subTest(metric=metric):
                 unit = self.browser_mode()
-                self.resources.return_value[metric] = value
-                service = self.replace("systemd", return_value=Mock(returncode=0))
+                self.resources.side_effect = [self.resources.return_value,
+                                              self.resources.return_value | {metric: value}]
+                ticks = self.replace("time.monotonic", return_value=0)
+                session.time.sleep.side_effect = lambda _: setattr(ticks, "return_value", 5)
+                service = self.replace("systemd", return_value=Mock(returncode=0, stdout="1234"))
                 self.assertEqual(self.supervisor.run(), 0)
                 self.assert_restored("resource_pressure")
                 self.assertEqual(self.read_state()["resource_sample"][metric], value)
@@ -227,15 +277,30 @@ class SessionTest(unittest.TestCase):
         ticks = self.replace("time.monotonic", return_value=0)
         for seconds, level in ((0, 1.47), (5, 1), (10, 1.47), (15, 0.9), (40, 0.5)):
             ticks.return_value = seconds
-            self.resources.return_value["memory_full_avg10"] = level
+            self.resources.return_value["browser_memory_full_avg10"] = level
             self.assertIsNone(self.supervisor.stop_reason(monitor=True))
             state = self.read_state()
             self.assertEqual(state["pressure_seconds"], 0)
             self.assertEqual(state["pressure_since"], self.clock.isoformat() if level > 1 else None)
 
+    def test_global_psi_alone_does_not_start_browser_timer(self):
+        self.browser_mode()
+        levels = {"global_memory_full_avg10": 7.17, "browser_memory_full_avg10": 0.29}
+        self.resources.return_value.update(levels)
+        ticks = self.replace("time.monotonic", return_value=0)
+
+        for seconds in range(0, 40, 5):
+            ticks.return_value = seconds
+            self.assertIsNone(self.supervisor.stop_reason(monitor=True))
+        state = self.read_state()
+        self.assertEqual(state["pressure_seconds"], 0)
+        self.assertIsNone(state["pressure_since"])
+        for field, value in levels.items():
+            self.assertEqual(state["resource_sample"][field], value)
+
     def test_browser_mode_restores_after_thirty_seconds_of_sustained_pressure(self):
         unit = self.browser_mode()
-        self.resources.return_value["memory_full_avg10"] = 1.47
+        self.resources.return_value.update(global_memory_full_avg10=0.29, browser_memory_full_avg10=7.17)
         ticks = self.replace("time.monotonic", return_value=0)
 
         def commands(*args, **kwargs):
@@ -252,6 +317,135 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.read_state()["pressure_seconds"], 30)
         self.assertEqual(self.read_state()["pressure_since"], self.clock.isoformat())
         self.assertEqual(service.call_args.args[-2:], ("stop", unit))
+
+
+class FirefoxWatchTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.proc = root / "proc"
+        self.cgroup = root / "cgroup"
+        self.uid = session.os.getuid()
+        self.unit = "app-firefox@instance.service"
+        self.pid = 123
+        self.process = self.proc / str(self.pid)
+        self.process.mkdir(parents=True)
+        (self.process / "comm").write_text("firefox\n")
+        self.write_stat()
+        self.listing = f"{self.unit} loaded active running Firefox\n"
+        self.use_cgroup(self.uid)
+        for target, value in (("PROC_ROOT", self.proc), ("CGROUP_ROOT", self.cgroup)):
+            patcher = patch.object(session, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(session, "systemd", side_effect=self.systemd)
+        self.systemctl = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write_stat(self, state="S", start_ticks=123456):
+        fields = " ".join([state, *(["0"] * 18), str(start_ticks), "0"])
+        (self.process / "stat").write_text(f"{self.pid} (firefox test)) {fields}\n")
+
+    def use_cgroup(self, uid):
+        self.membership = f"/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/{self.unit}"
+        self.directory = self.cgroup / self.membership.lstrip("/")
+        self.directory.mkdir(parents=True)
+        self.pressure = self.directory / "memory.pressure"
+        self.pressure.write_text("some avg10=6.01 avg60=2.00 total=88\nfull avg10=0.29 avg60=0.16 total=32\n")
+        (self.process / "cgroup").write_text(f"0::{self.membership}\n")
+
+    def systemd(self, *args, **kwargs):
+        if "list-units" in args:
+            return Mock(returncode=0, stdout=self.listing)
+        return Mock(returncode=0, stdout=f"ControlGroup={self.membership}\nMainPID={self.pid}\n")
+
+    def test_discovers_once_and_samples_host_and_browser_independently(self):
+        watch = session.FirefoxWatch.discover()
+        self.assertEqual(watch.membership, self.membership)
+        (self.proc / "meminfo").write_text("MemAvailable: 4012345 kB\n")
+        (self.proc / "pressure").mkdir()
+        (self.proc / "pressure" / "memory").write_text("full avg60=0.16 avg10=7.17 total=42\n")
+        with patch.object(session.subprocess, "run", return_value=Mock(stdout="4096\n3072\n")):
+            self.assertEqual(session.resource_sample(watch), {
+                "mem_available_kib": 4012345, "gpu_free_mib": 3072,
+                "global_memory_full_avg10": 7.17, "browser_memory_full_avg10": 0.29,
+            })
+        self.assertEqual(self.systemctl.call_count, 2)
+
+    def test_rejects_missing_or_ambiguous_units(self):
+        valid_listing = self.listing
+        for listing in ("", valid_listing + "app-firefox@other.service loaded active running Extra\n"):
+            with self.subTest(listing=listing):
+                self.listing = listing
+                with self.assertRaisesRegex(RuntimeError, "requires one running Firefox"):
+                    session.FirefoxWatch.discover()
+
+    def test_rejects_broad_or_unsupported_cgroup(self):
+        for membership in (f"/user.slice/user-{self.uid}.slice/user@{self.uid}.service",
+                           f"/system.slice/{self.unit}", f"/user.slice/../{self.unit}"):
+            with self.subTest(membership=membership):
+                self.membership = membership
+                with self.assertRaisesRegex(RuntimeError, "no valid MainPID or dedicated user cgroup"):
+                    session.FirefoxWatch.discover()
+
+    def test_rejects_main_pid_of_other_user(self):
+        other_uid = self.uid + 1
+        self.use_cgroup(other_uid)
+        with patch.object(session.os, "getuid", return_value=other_uid):
+            with self.assertRaisesRegex(RuntimeError, "does not belong"):
+                session.FirefoxWatch.discover()
+
+    def test_rejects_main_pid_with_wrong_command(self):
+        (self.process / "comm").write_text("other\n")
+        with self.assertRaisesRegex(RuntimeError, "does not belong"):
+            session.FirefoxWatch.discover()
+
+    def test_rejects_missing_or_malformed_psi(self):
+        for reading in ("", "some avg10=1\n", "full avg60=1\n", "full avg10\n", "full avg10=abc\n",
+                        "full avg10=nan\n", "full avg10=inf\n", "full avg10=-1\n", "full avg10=101\n",
+                        "full avg10=1 avg10=2\n", "full avg10=1\nfull avg10=2\n"):
+            with self.subTest(reading=reading):
+                self.pressure.write_text(reading)
+                with self.assertRaisesRegex(RuntimeError, "telemetry is unavailable or invalid"):
+                    session.FirefoxWatch.discover()
+        self.pressure.unlink()
+        with self.assertRaisesRegex(RuntimeError, "telemetry is unavailable or invalid"):
+            session.FirefoxWatch.discover()
+
+    def test_rejects_process_restart_in_persistent_cgroup_during_read(self):
+        watch = session.FirefoxWatch.discover()
+
+        def restart_while_reading(_):
+            self.write_stat(start_ticks=654321)
+            return 0.0
+
+        with patch.object(session, "read_full_avg10", side_effect=restart_while_reading):
+            with self.assertRaisesRegex(RuntimeError, "process or cgroup was replaced"):
+                watch.full_avg10()
+        self.assertEqual(self.systemctl.call_count, 2)
+
+    def test_rejects_zombie_and_exited_process(self):
+        watch = session.FirefoxWatch.discover()
+        self.write_stat(state="Z")
+        with self.assertRaisesRegex(RuntimeError, "is not live"):
+            watch.full_avg10()
+        self.process.rename(self.proc / "exited")
+        with self.assertRaisesRegex(RuntimeError, "telemetry is unavailable or invalid"):
+            watch.full_avg10()
+
+    def test_rejects_moved_process(self):
+        watch = session.FirefoxWatch.discover()
+        (self.process / "cgroup").write_text("0::/different.service\n")
+        with self.assertRaisesRegex(RuntimeError, "does not belong"):
+            watch.full_avg10()
+
+    def test_rejects_replaced_cgroup_directory(self):
+        watch = session.FirefoxWatch.discover()
+        self.directory.rename(self.directory.with_name("old.service"))
+        self.use_cgroup(self.uid)
+        with self.assertRaisesRegex(RuntimeError, "process or cgroup was replaced"):
+            watch.full_avg10()
 
 
 class InspectTest(unittest.TestCase):

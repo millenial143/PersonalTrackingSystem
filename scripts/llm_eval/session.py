@@ -2,15 +2,18 @@
 """Supervise a local Ollama process and restore the GPU services afterward."""
 
 import argparse
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import fcntl
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -35,6 +38,10 @@ BROWSER_LIMITS = (
     "KillMode=control-group", "TimeoutStopSec=8s",
 )
 BROWSER_BACKEND_FIT_TARGET_MIB = 3072
+FIREFOX_SERVICE = re.compile(r"app-[A-Za-z0-9._@-]*firefox[A-Za-z0-9._@-]*\.service")
+FIREFOX_NAMES = {"firefox", "firefox-bin", "firefox-esr"}
+PROC_ROOT = Path("/proc")
+CGROUP_ROOT = Path("/sys/fs/cgroup")
 CGROUP_PROBE = """
 import os
 from pathlib import Path
@@ -127,22 +134,107 @@ def stop_unit(unit):
             raise RuntimeError("could not stop dedicated Ollama user service")
 
 
-def resource_sample():
+def read_full_avg10(path):
+    full, = [fields[1:] for fields in map(str.split, path.read_text().splitlines())
+             if fields[:1] == ["full"]]
+    value, = [value for key, _, value in (field.partition("=") for field in full) if key == "avg10"]
+    pressure = float(value)
+    if not 0 <= pressure <= 100:
+        raise ValueError("full avg10 outside 0–100 percent")
+    return pressure
+
+
+def firefox_start_ticks(process, uid, membership):
+    if (process.stat().st_uid != uid
+            or (process / "comm").read_text().strip() not in FIREFOX_NAMES
+            or f"0::{membership}" not in (process / "cgroup").read_text().splitlines()):
+        raise RuntimeError("Firefox MainPID does not belong to the watched user cgroup")
+    # The comm field in /proc/PID/stat can contain spaces and closing parentheses.
+    header, _, tail = (process / "stat").read_text().rpartition(") ")
+    fields = tail.split()
+    if not header.startswith(f"{process.name} (") or len(fields) <= 19 or fields[0] not in {
+        "R", "S", "D", "T", "t", "I", "P", "W",
+    }:
+        raise RuntimeError("Firefox MainPID is not live")
+    return int(fields[19])
+
+
+def cgroup_identity(directory):
+    info = directory.stat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise RuntimeError("Firefox cgroup is not a directory")
+    return info.st_dev, info.st_ino
+
+
+@dataclass(frozen=True)
+class FirefoxWatch:
+    process: Path
+    uid: int
+    membership: str
+    directory: Path
+    start_ticks: int
+    directory_identity: tuple[int, int]
+
+    @classmethod
+    def discover(cls):
+        command = ("systemctl", "--user", "--no-ask-password")
+        listed = systemd(
+            *command, "list-units", "--type=service", "--state=running", "--plain",
+            "--no-legend", "--no-pager", "app-*firefox*.service", timeout=3,
+        )
+        units = [fields[0] for fields in map(str.split, listed.stdout.splitlines())
+                 if fields and FIREFOX_SERVICE.fullmatch(fields[0])]
+        if listed.returncode or len(units) != 1:
+            raise RuntimeError("browser-friendly mode requires one running Firefox application service")
+        unit, = units
+        shown = systemd(*command, "show", "--property=MainPID,ControlGroup", "--", unit, timeout=3)
+        properties = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+        pid, membership = properties.get("MainPID", ""), properties.get("ControlGroup", "")
+        uid = os.getuid()
+        parts = membership.split("/")
+        prefix = ["", "user.slice", f"user-{uid}.slice", f"user@{uid}.service"]
+        if (shown.returncode or not pid.isascii() or not pid.isdecimal() or int(pid) <= 0
+                or parts[:4] != prefix or parts[-1] != unit or any(
+                    part in {"", ".", ".."} for part in parts[4:]
+                )):
+            raise RuntimeError("Firefox service has no valid MainPID or dedicated user cgroup")
+        directory = CGROUP_ROOT.joinpath(*parts[1:])
+        if directory.resolve(strict=True) != directory:
+            raise RuntimeError("Firefox cgroup path is not canonical")
+        process = PROC_ROOT / pid
+        watch = cls(process, uid, membership, directory, firefox_start_ticks(process, uid, membership),
+                    cgroup_identity(directory))
+        watch.full_avg10()
+        return watch
+
+    def verify_identity(self):
+        if (firefox_start_ticks(self.process, self.uid, self.membership) != self.start_ticks
+                or cgroup_identity(self.directory) != self.directory_identity):
+            raise RuntimeError("watched Firefox process or cgroup was replaced")
+
+    def full_avg10(self):
+        try:
+            self.verify_identity()
+            pressure = read_full_avg10(self.directory / "memory.pressure")
+            self.verify_identity()
+        except (OSError, ValueError) as error:
+            raise RuntimeError("watched Firefox cgroup telemetry is unavailable or invalid") from error
+        return pressure
+
+
+def resource_sample(watch):
     available = next(
-        int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
+        int(line.split()[1]) for line in (PROC_ROOT / "meminfo").read_text().splitlines()
         if line.startswith("MemAvailable:")
     )
-    pressure = next(
-        float(line.split()[1].removeprefix("avg10="))
-        for line in Path("/proc/pressure/memory").read_text().splitlines()
-        if line.startswith("full ")
-    )
+    global_pressure = read_full_avg10(PROC_ROOT / "pressure" / "memory")
     gpu = subprocess.run(
         ("nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"),
         capture_output=True, text=True, timeout=3, check=True,
     )
     return {
-        "mem_available_kib": available, "memory_full_avg10": pressure,
+        "mem_available_kib": available, "global_memory_full_avg10": global_pressure,
+        "browser_memory_full_avg10": watch.full_avg10(),
         "gpu_free_mib": min(map(int, gpu.stdout.splitlines())),
     }
 
@@ -158,6 +250,7 @@ class Session:
         self.unit = None
         self.unit_started = False
         self.ollama_executable = None
+        self.browser_watch = None
         self.next_resource_check = 0
         self.pressure_started = None
         self.stop_requested = False
@@ -184,12 +277,12 @@ class Session:
         if monitor and self.unit and (sample_at := time.monotonic()) >= self.next_resource_check:
             self.next_resource_check = sample_at + 5
             try:
-                sample = resource_sample()
-            except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as error:
+                sample = resource_sample(self.browser_watch)
+            except (OSError, ValueError, RuntimeError, StopIteration, subprocess.SubprocessError) as error:
                 self.record_error("resource monitor", error)
                 return "resource_monitor_error"
             sampled_at = now().isoformat()
-            if sample["memory_full_avg10"] > 1:
+            if sample["browser_memory_full_avg10"] > 1:
                 if self.pressure_started is None:
                     self.pressure_started = sample_at
                     self.state["pressure_since"] = sampled_at
@@ -261,6 +354,12 @@ class Session:
             raise RuntimeError("systemd user resource preflight timed out") from None
         if result.returncode:
             raise RuntimeError("systemd user resource limits could not be verified")
+        try:
+            self.browser_watch = FirefoxWatch.discover()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise RuntimeError("Firefox cgroup telemetry is unavailable or invalid") from error
+        self.state.update(browser_cgroup=self.browser_watch.membership,
+                          pressure_source="browser_memory_full_avg10")
 
     def server_pid(self):
         if self.unit:
@@ -385,7 +484,7 @@ class Session:
                     break
                 if original["running"] and self.same_container(name, original)["running"]:
                     docker("stop", "--time", "60", original["id"], timeout=75)
-            reason = self.stop_reason()
+            reason = self.stop_reason(monitor=True)
             if reason is None:
                 self.serve()
                 reason = self.supervise()
