@@ -17,7 +17,7 @@ class OriginalFunctionsTest(unittest.TestCase):
 
         def invoke(messages):
             calls.append(messages)
-            return {"messages": [SimpleNamespace(response_metadata={
+            return {"messages": [SimpleNamespace(content="Сырой ответ", response_metadata={
                 "eval_count": 3, "total_duration": 42, "unused": "ignored",
             })]}
 
@@ -59,7 +59,7 @@ class OriginalFunctionsTest(unittest.TestCase):
                 "class Agent:\n"
                 "    def invoke(self, value):\n"
                 "        from types import SimpleNamespace\n"
-                "        return {'messages': [SimpleNamespace(response_metadata={})]}\n"
+                "        return {'messages': [SimpleNamespace(content=value, response_metadata={})]}\n"
                 "agent = Agent()\n"
                 "def fix_note(value):\n"
                 "    agent.invoke(value)\n"
@@ -82,6 +82,75 @@ class OriginalFunctionsTest(unittest.TestCase):
                 source.write_text("changed", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "source SHA-256"):
                     actuarius.worker(folder)
+
+    def test_job_status_preserves_original_results_and_raw_stage_responses(self):
+        config = {"input_id": "test", "category": "idea", "model": "phi4",
+                  "variant": "actuarius-original", "theme_mode": "known"}
+        stopped = {"done": True, "done_reason": "stop"}
+        cases = (
+            (stopped, ["Тема"], 3, "passed"),
+            ({"done": True, "done_reason": "length"}, ["Тема"], 3, "error"),
+            ({"done": False, "done_reason": "stop"}, ["Тема"], 3, "error"),
+            ({"done": True}, ["Тема"], 3, "error"),
+            (stopped, [], 3, "error"),
+            (stopped, ["Тема"], 0, "error"),
+            (stopped, ["Тема"], 2, "error"),
+        )
+        for metadata, themes, stage_count, expected_status in cases:
+            with self.subTest(metadata=metadata, themes=themes, stage_count=stage_count), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                module = SimpleNamespace()
+                replies = iter([
+                    ("Исправленный текст.", {"done": True, "done_reason": "stop"}),
+                    ("<theme>Тема</theme>" if themes else "", {"done": True, "done_reason": "stop"}),
+                    ("Заголовок", metadata),
+                ])
+
+                def invoke(_value):
+                    content, response_metadata = next(replies)
+                    return {"messages": [SimpleNamespace(content=content, response_metadata=response_metadata)]}
+
+                def invoke_content(value):
+                    return module.agent.invoke(value)["messages"][-1].content
+
+                def identify_themes(note, _known):
+                    content = invoke_content(note)
+                    return [content.removeprefix("<theme>").removesuffix("</theme>")] if content else []
+
+                def run_worker(folder, _base_url, _deadline):
+                    stages = []
+                    stage_path = folder / "stages.json"
+                    result = actuarius.invoke_original(module, "Вход", "idea", [], stages, stage_path)
+                    actuarius.write_json(folder / "result.json", result)
+                    if stage_count == 0:
+                        stage_path.unlink()
+                    elif stage_count < len(stages):
+                        actuarius.write_json(stage_path, stages[:stage_count])
+                    return 0
+
+                module.agent = SimpleNamespace(invoke=invoke)
+                module.fix_note, module.indentify_themes, module.generate_name = (
+                    invoke_content, identify_themes, invoke_content,
+                )
+                with patch.object(actuarius, "source_text", return_value="Вход"), \
+                        patch.object(actuarius, "run_worker", side_effect=run_worker):
+                    record = actuarius.run_job(out, config, [], "http://127.0.0.1:11435", time.monotonic() + 10)
+
+                folder = out / "jobs" / record["job_id"] / record["attempt_id"]
+                self.assertEqual(record["status"], expected_status)
+                self.assertEqual(len(record["stages"]), stage_count)
+                if stage_count < len(actuarius.FUNCTIONS):
+                    self.assertIn("stage records are missing", record["error"])
+                self.assertEqual(record["output_cap_reached"], metadata.get("done_reason") == "length")
+                self.assertEqual(record["legacy_empty_themes"], not themes)
+                self.assertEqual(actuarius.read_json(folder / "job.json"), record)
+                self.assertEqual(actuarius.read_json(folder / "result.json")["themes"], themes)
+                report = (folder / "result.md").read_text(encoding="utf-8")
+                self.assertIn(f"Статус — {expected_status}", report)
+                self.assertIn("Исправленный текст.", report)
+                for stage in record["stages"]:
+                    self.assertIn(stage["output_markdown"], report)
+                self.assertEqual((folder / "generate_name.output.md").read_text(encoding="utf-8"), "Заголовок")
 
 
 class GuardsTest(unittest.TestCase):

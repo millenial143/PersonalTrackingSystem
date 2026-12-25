@@ -31,7 +31,7 @@ AGENT_FILE = Path.home() / "HDD/Files/projects/personal/agents/Actuarius/src/mod
 PACKAGES = ("langchain", "langchain-core", "langchain-ollama", "langgraph", "langsmith", "ollama")
 COUNTS = ("prompt_eval_count", "eval_count")
 FUNCTIONS = ("fix_note", "indentify_themes", "generate_name")
-TELEMETRY = COUNTS + ("done_reason", "model", "total_duration", "load_duration",
+TELEMETRY = COUNTS + ("done", "done_reason", "model", "total_duration", "load_duration",
                       "prompt_eval_duration", "eval_duration")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -111,10 +111,15 @@ def invoke_original(module, text, category, known_themes, stages, stage_path):
     def observe(*args, **kwargs):
         started = time.monotonic()
         result = original_invoke(*args, **kwargs)
-        metadata = result["messages"][-1].response_metadata
+        message = result["messages"][-1]
+        metadata = message.response_metadata
         stage = {"name": FUNCTIONS[len(stages)],
                  "wall_seconds": time.monotonic() - started}
         stage.update({key: metadata[key] for key in TELEMETRY if key in metadata})
+        if isinstance(message.content, str):
+            output = stage_path.with_name(f"{stage['name']}.output.md")
+            output.write_text(message.content, encoding="utf-8")
+            stage["output_markdown"] = output.name
         stages.append(stage)
         write_json(stage_path, stages)
         return result
@@ -182,7 +187,7 @@ def run_job(out, config, themes, base_url, deadline):
         if status:
             raise ValueError(f"legacy worker exited with code {status}; see trace.log")
         result = read_json(folder / "result.json")
-        record.update(status="passed", output=text_metrics(result["text"]), theme_count=len(result["themes"]),
+        record.update(output=text_metrics(result["text"]), theme_count=len(result["themes"]),
                       char_retention=len(result["text"]) / record["source"]["chars"],
                       legacy_empty_themes=not result["themes"])
     except TimeoutError:
@@ -200,6 +205,20 @@ def run_job(out, config, themes, base_url, deadline):
             values = [stage[key] for stage in record["stages"] if type(stage.get(key)) is int]
             record[key] = sum(values) if values else None
         record["output_cap_reached"] = any(stage.get("done_reason") == "length" for stage in record["stages"])
+        if record["status"] == "running":
+            stage_names = tuple(stage.get("name") for stage in record["stages"])
+            unfinished = [
+                stage.get("name") for stage in record["stages"]
+                if stage.get("done_reason") != "stop" or stage.get("done") is False
+            ]
+            if stage_names != FUNCTIONS:
+                record.update(status="error", error="legacy stage records are missing or out of order")
+            elif unfinished:
+                record.update(status="error", error=f"legacy stages did not stop naturally: {', '.join(unfinished)}")
+            elif not any(theme.strip() for theme in result["themes"]):
+                record.update(status="error", error="legacy result has no nonempty themes")
+            else:
+                record["status"] = "passed"
         write_report(folder, record, result)
         write_json(folder / "job.json", record)
         with (out / "metrics.jsonl").open("ab") as metrics:
