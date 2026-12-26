@@ -9,12 +9,77 @@ from pts_processor.chain import TaskChain, render_diary_prompt
 
 
 def diary(**changes):
+    changes.setdefault("prompts", {"correct": "Correct {text}", "themes": "Themes {text} {themes}", "title": "Title {text}"})
     return payload(mode="diary", diary_type="custom", known_themes=["Память"], **changes)
 
 
 def fixture_reply(request, stage):
     return response(request, ["Полный исправленный текст. 12 файлов не удалять.",
                               "<theme>Память</theme>", "Не удалять файлы"][stage])
+
+
+def test_default_diary_edits_then_requests_structured_metadata():
+    async def run():
+        sent = []
+
+        def handler(request):
+            sent.append(json.loads(request.content))
+            content = "  Исправленная запись о чтении.\n" if len(sent) == 1 else '{"title":"Чтение","themes":["Книги"]}'
+            return response(request, content)
+
+        config = settings()
+        chain = TaskChain(config, httpx.MockTransport(handler))
+        body = diary(prompts=None, text="Сырая запись {category} {themes}")
+        body["known_themes"] = ["Память", "Книги"]
+        result = await post(config, chain, body)
+        assert result.status_code == 200
+        assert result.json()["text"] == "Исправленная запись о чтении."
+        assert result.json()["title"] == "Чтение" and result.json()["themes"] == ["Книги"]
+        assert len(sent) == 2 and sent[0]["request_id"] != sent[1]["request_id"]
+        correct, metadata = sent
+        assert "response_format" not in correct
+        assert correct["messages"][0]["role"] == metadata["messages"][0]["role"] == "user"
+        assert "«custom»" in correct["messages"][0]["content"]
+        assert body["text"] in correct["messages"][0]["content"]
+        assert "Память" not in correct["messages"][0]["content"]
+        assert "Память\nКниги\nЗаметка:\nИсправленная запись о чтении." in metadata["messages"][0]["content"]
+        assert body["text"] not in metadata["messages"][0]["content"]
+        assert metadata["response_format"]["required"] == ["title", "themes"]
+        assert metadata["response_format"]["additionalProperties"] is False
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("bad", [
+    '{"title":"a","title":"b","themes":["x"]}',
+    '{"title":"a","themes":["x"],"text":"not allowed"}',
+    '{"title":"a/b","themes":["x"]}',
+    '{"title":"a","themes":[]}',
+    '{"title":"a","themes":["<theme>x</theme>"]}',
+    '{"title":"a","themes":["x"," x "]}',
+    '```json\n{"title":"a","themes":["x"]}\n```',
+])
+def test_fidelity_rejects_malformed_metadata_and_retries_only_metadata(bad):
+    async def run():
+        sent = []
+
+        def handler(request):
+            sent.append(json.loads(request.content))
+            return response(request, "Correction" if len(sent) == 1 else bad)
+
+        config = settings()
+        chain = TaskChain(config, httpx.MockTransport(handler))
+        result = await post(config, chain, diary(prompts={
+            "correct": "Fix {category}: {text}",
+            "metadata": "Name {category}: {text}\n{themes}",
+        }))
+        assert result.status_code == 502
+        assert result.json()["error"]["code"] == "INVALID_MODEL_OUTPUT"
+        assert result.json()["error"]["retryable"] is True
+        assert len(sent) == 4 and len({request["request_id"] for request in sent}) == 4
+        assert all(request["messages"][0]["content"] == "Name custom: Correction\nПамять" for request in sent[1:])
+
+    asyncio.run(run())
 
 
 def test_diary_three_calls_plain_outputs_actuarius_order_and_safe_logs(capsys):

@@ -8,6 +8,12 @@ use uuid::Uuid;
 
 mod paths;
 
+const LEGACY_CORRECTION: &str = include_str!("../processor/prompts/correct.txt");
+const LEGACY_THEMES: &str = include_str!("../processor/prompts/themes.txt");
+const LEGACY_TITLE: &str = include_str!("../processor/prompts/title.txt");
+const FIDELITY_CORRECTION: &str = include_str!("../processor/prompts/fidelity-correct.txt");
+const FIDELITY_METADATA: &str = include_str!("../processor/prompts/fidelity-metadata.txt");
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiaryType {
@@ -18,6 +24,8 @@ pub struct DiaryType {
     pub correct_prompt: String,
     pub themes_prompt: String,
     pub title_prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_prompt: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,9 +50,10 @@ pub fn defaults() -> Config {
             name: name.into(),
             enabled: true,
             append_date: id == "diary",
-            correct_prompt: include_str!("../processor/prompts/correct.txt").into(),
-            themes_prompt: include_str!("../processor/prompts/themes.txt").into(),
-            title_prompt: include_str!("../processor/prompts/title.txt").into(),
+            correct_prompt: FIDELITY_CORRECTION.into(),
+            themes_prompt: LEGACY_THEMES.into(),
+            title_prompt: LEGACY_TITLE.into(),
+            metadata_prompt: Some(FIDELITY_METADATA.into()),
         })
         .collect(),
     }
@@ -120,7 +129,8 @@ fn migrate_config(state: &State) -> Result<()> {
     let raw = store::meta(&tx, "processing_config")?
         .ok_or_else(|| Error::bad("Missing processing settings"))?;
     let mut value: Value = serde_json::from_str(&raw)?;
-    if value["schema_version"] == 1 {
+    let was_v1 = value["schema_version"] == 1;
+    if was_v1 {
         tx.execute(
             "INSERT OR IGNORE INTO meta(key,value) VALUES('processing_config_v1_backup',?1)",
             [&raw],
@@ -133,30 +143,34 @@ fn migrate_config(state: &State) -> Result<()> {
                 .as_object_mut()
                 .ok_or_else(|| Error::bad("Invalid old diary type"))?;
             object.remove("metadata_prompt");
-            object.insert(
-                "correct_prompt".into(),
-                json!(include_str!("../processor/prompts/correct.txt")),
-            );
-            object.insert(
-                "themes_prompt".into(),
-                json!(include_str!("../processor/prompts/themes.txt")),
-            );
-            object.insert(
-                "title_prompt".into(),
-                json!(include_str!("../processor/prompts/title.txt")),
-            );
+            object.insert("correct_prompt".into(), json!(LEGACY_CORRECTION));
+            object.insert("themes_prompt".into(), json!(LEGACY_THEMES));
+            object.insert("title_prompt".into(), json!(LEGACY_TITLE));
         }
-        let count = types.len();
         value["schema_version"] = json!(2);
-        let migrated: Config = serde_json::from_value(value)?;
-        validate(&migrated)?;
+    }
+    let mut config: Config = serde_json::from_value(value)?;
+    let mut updated = 0;
+    for kind in &mut config.diary_types {
+        if kind.metadata_prompt.is_none()
+            && kind.correct_prompt == LEGACY_CORRECTION
+            && kind.themes_prompt == LEGACY_THEMES
+            && kind.title_prompt == LEGACY_TITLE
+        {
+            kind.correct_prompt = FIDELITY_CORRECTION.into();
+            kind.metadata_prompt = Some(FIDELITY_METADATA.into());
+            updated += 1;
+        }
+    }
+    if was_v1 || updated > 0 {
+        validate(&config)?;
         tx.execute(
             "UPDATE meta SET value=?1 WHERE key='processing_config'",
-            [serde_json::to_string(&migrated)?],
+            [serde_json::to_string(&config)?],
         )?;
         tx.commit()?;
         crate::logging::write(
-            json!({"timestamp":now(),"event":"processing_config_migrated","from_version":1,"to_version":2,"diary_type_count":count,"backup_key":"processing_config_v1_backup"}),
+            json!({"timestamp":now(),"event":"processing_config_migrated","from_version":if was_v1 {1} else {2},"to_version":2,"diary_type_count":config.diary_types.len(),"fidelity_type_count":updated,"backup_key":was_v1.then_some("processing_config_v1_backup")}),
         );
     }
     Ok(())
@@ -212,6 +226,9 @@ pub fn validate(config: &Config) -> Result<()> {
             || !prompt(&t.correct_prompt)
             || !prompt(&t.themes_prompt)
             || !prompt(&t.title_prompt)
+            || t.metadata_prompt
+                .as_deref()
+                .is_some_and(|s| !prompt(s) || !s.contains("{text}"))
             || [&t.correct_prompt, &t.themes_prompt, &t.title_prompt]
                 .iter()
                 .any(|value| !value.contains("{text}"))
@@ -239,11 +256,23 @@ pub fn set_config(
             mirror_config(state)?;
             return Ok(old);
         }
-        let old = envelope(&config(&tx)?)?;
+        let current = config(&tx)?;
+        let old = envelope(&current)?;
         if old["etag"] != expected {
             let mut e = Error::conflict("CONFIG_CONFLICT", "Processing settings changed");
             e.current = Some(old);
             return Err(e);
+        }
+        if new.diary_types.iter().any(|kind| {
+            kind.metadata_prompt.is_none()
+                && current
+                    .diary_types
+                    .iter()
+                    .any(|old| old.id == kind.id && old.metadata_prompt.is_some())
+        }) {
+            return Err(Error::bad(
+                "Retain metadata_prompt for two-stage diary types",
+            ));
         }
         let used: Vec<String> = tx
             .prepare(
@@ -292,6 +321,9 @@ pub fn mirror_config(state: &State) -> Result<()> {
         store::atomic_file(&dir.join("correct.txt"), t.correct_prompt.as_bytes())?;
         store::atomic_file(&dir.join("themes.txt"), t.themes_prompt.as_bytes())?;
         store::atomic_file(&dir.join("title.txt"), t.title_prompt.as_bytes())?;
+        if let Some(prompt) = &t.metadata_prompt {
+            store::atomic_file(&dir.join("metadata.txt"), prompt.as_bytes())?;
+        }
     }
     Ok(())
 }

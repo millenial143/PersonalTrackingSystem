@@ -13,3 +13,5 @@ Desktop и MCP обращаются к одной локальной служб�
 Для голосовой записи путь длиннее: sync принимает аудио, Whisper занимается распознаванием, а встроенный processor обращается к LLM gateway для обработки текста. Компоненты запускаются отдельно; отсутствие обработчика оставляет записи ждать соответствующего этапа. Сам статус HTTP API не доказывает готовность модели или доступ GPU из контейнера.
 
 Технические детали обмена находятся в [HTTP-контракте](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/docs/SYNC_API.md), а правила обработки — в [описании записей](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/docs/RECORDING_PROCESSING.md). Актуальные границы реализации стоит сверять со [статусом проекта](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/docs/IMPLEMENTATION_STATUS.md).
+
+По умолчанию дневник проходит два вызова Phi4. Первый правит расшифровку, второй подбирает заголовок и темы. О том, почему выбрали такой порядок, читайте в [сравнении моделей](../diary-model-evaluation.md).

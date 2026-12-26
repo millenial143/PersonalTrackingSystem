@@ -89,7 +89,7 @@ async def contract_and_auth():
         assert response.status_code == 200, response.text
         assert response.json() == {"request_id":data["request_id"],"content":"Не удалять 12 файлов.","model":"phi4","done_reason":"stop","mock":False}
         for data in (payload(extra=1), payload(request_id="bad"), payload(messages=[]), payload(messages=[{"role":"tool","content":"x"}]),
-                     payload(options={"num_ctx":8192}), payload(options={"num_predict":2048}), payload(options={"temperature":3}),
+                     payload(options={"num_ctx":32768}), payload(options={"num_predict":8192}), payload(options={"temperature":3}),
                      payload(options={"num_ctx":128,"num_predict":128}), payload(response_format=[]), payload(model="other")):
             assert (await client.post("/v1/generate", json=data)).status_code == 422
         assert (await client.post("/v2/process", json={"mode":"task"})).status_code == 404

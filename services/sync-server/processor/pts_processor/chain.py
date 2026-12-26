@@ -24,6 +24,16 @@ GATEWAY_ERRORS = {
     "INVALID_MODEL_OUTPUT": (502, True),
 }
 
+DIARY_METADATA_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string", "minLength": 1},
+        "themes": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    },
+    "required": ["title", "themes"],
+    "additionalProperties": False,
+}
+
 
 def strict_json(raw):
     def pairs(items):
@@ -147,8 +157,7 @@ class TaskChain:
             raise ServiceError("INVALID_MODEL_OUTPUT", 502) from None
         return parsed, result.model
 
-    async def _diary_stage(self, instructions, payload, stage, parse):
-        # Actuarius uses a user prompt without a system message or JSON schema.
+    async def _diary_stage(self, instructions, payload, stage, parse, schema=None):
         # Completed earlier stages remain in this request while only malformed
         # output is retried. Transport/configuration errors belong to sync's queue.
         template = ChatPromptTemplate.from_messages([("human", "{instructions}")])
@@ -160,11 +169,11 @@ class TaskChain:
             try:
                 result = await pipeline.ainvoke({"instructions": instructions}, config={"configurable": {
                     "request_id": gateway_request_id, "recording_id": payload.recording_id,
-                    "schema": None, "stage": stage}, "callbacks": []})
+                    "schema": schema, "stage": stage}, "callbacks": []})
                 if result.done_reason != "stop":
                     raise ValueError("unfinished output")
                 parsed = parse(result.content)
-            except (ValidationError, ValueError, UnicodeError):
+            except (ValidationError, ValueError, UnicodeError, RecursionError):
                 log("diary_stage_output_rejected", stage=stage, attempt=attempt,
                     error_code="INVALID_MODEL_OUTPUT", retry_scheduled=attempt < 3,
                     gateway_request_id=gateway_request_id,
@@ -204,20 +213,30 @@ class TaskChain:
             # Snapshot all prompts before any call. The selected type is user data,
             # never an LLM classification result. Defaults support older callers.
             prompts = dict(payload.prompts) if payload.prompts else {
-                stage: (Path(__file__).parent.parent / "prompts" / (stage + ".txt")).read_text()
-                for stage in ("correct", "themes", "title")}
+                stage: (Path(__file__).parent.parent / "prompts" / f"fidelity-{stage}.txt").read_text(encoding="utf-8")
+                for stage in ("correct", "metadata")}
             if any(not prompt.strip() or "{text}" not in prompt or len(prompt.encode()) >= TEXT_LIMIT for prompt in prompts.values()):
                 raise ServiceError("INVALID_REQUEST", 422, False)
             version = "sha256:" + hashlib.sha256(json.dumps(prompts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            fidelity = "metadata" in prompts
+            category = payload.diary_type if fidelity else None
             corrected, correction_model = await self._diary_stage(
-                render_diary_prompt(prompts["correct"], payload.text), payload, "diary_correct", parse_correction)
+                render_diary_prompt(prompts["correct"], payload.text, category=category),
+                payload, "diary_correct", parse_fidelity_correction if fidelity else parse_correction)
             known_themes = list(payload.known_themes or [])
-            themes_prompt = render_diary_prompt(prompts["themes"], corrected, known_themes)
+            metadata_template = prompts["metadata" if fidelity else "themes"]
+            metadata_prompt = render_diary_prompt(metadata_template, corrected, known_themes, category=category)
             # Suggestions are auxiliary. Never shorten the source or correction.
-            while known_themes and len(themes_prompt.encode()) > TEXT_LIMIT:
+            while known_themes and len(metadata_prompt.encode()) > TEXT_LIMIT:
                 known_themes.pop()
-                themes_prompt = render_diary_prompt(prompts["themes"], corrected, known_themes)
-            themes, themes_model = await self._diary_stage(themes_prompt, payload, "diary_themes", parse_themes)
+                metadata_prompt = render_diary_prompt(metadata_template, corrected, known_themes, category=category)
+            if fidelity:
+                metadata, model = await self._diary_stage(
+                    metadata_prompt, payload, "diary_metadata", parse_metadata, DIARY_METADATA_SCHEMA)
+                if model != correction_model:
+                    raise ServiceError("INVALID_GATEWAY_RESPONSE", 502)
+                return DiaryOutput(**metadata.model_dump(), text=corrected, model=model, prompt_version=version)
+            themes, themes_model = await self._diary_stage(metadata_prompt, payload, "diary_themes", parse_themes)
             # Old Actuarius adds the selected type before asking for a title.
             title_prompt = render_diary_prompt(prompts["title"], f"#### Type: #{payload.diary_type}\n\n" + corrected)
             title, model = await self._diary_stage(title_prompt, payload, "diary_title", parse_title)
@@ -226,11 +245,14 @@ class TaskChain:
             return DiaryOutput(title=title, themes=themes, text=corrected, model=model, prompt_version=version)
 
 
-def render_diary_prompt(template, text, themes=()):
+def render_diary_prompt(template, text, themes=(), *, category=None):
     # Replace placeholders only in the template, never in user-provided text.
     # The original Actuarius theme separator is intentionally preserved.
-    values = {"text": text, "themes": "".join(theme + ", /n" for theme in themes)}
-    return re.sub(r"\{(text|themes)\}", lambda match: values[match.group(1)], template)
+    if category is None:
+        values = {"text": text, "themes": "".join(theme + ", /n" for theme in themes)}
+    else:
+        values = {"text": text, "themes": "\n".join(themes), "category": category}
+    return re.sub(r"\{(text|themes|category)\}", lambda match: values.get(match.group(1), match.group()), template)
 
 
 def diary_rejection_reason(stage, result):
@@ -247,11 +269,25 @@ def diary_rejection_reason(stage, result):
         return "invalid_themes"
     if stage == "diary_title":
         return "invalid_title"
+    if stage == "diary_metadata":
+        return "invalid_metadata"
     return "invalid_corrected_text"
 
 
 def parse_correction(raw):
     return CorrectedText(text=raw).text
+
+
+def parse_fidelity_correction(raw):
+    return parse_correction(raw.strip())
+
+
+def parse_metadata(raw):
+    metadata = DiaryMetadata.model_validate(strict_json(raw))
+    themes = [theme.strip() for theme in metadata.themes]
+    if any("<" in theme or ">" in theme for theme in themes):
+        raise ValueError("theme contains tags")
+    return DiaryMetadata(title=parse_title(metadata.title), themes=themes)
 
 
 def parse_themes(raw):

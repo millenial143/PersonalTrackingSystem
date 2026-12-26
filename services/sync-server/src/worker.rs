@@ -646,7 +646,10 @@ async fn process(
             models,
             job,
             text,
-            json!({"correct":t.correct_prompt,"themes":t.themes_prompt,"title":t.title_prompt}),
+            match &t.metadata_prompt {
+                Some(prompt) => json!({"correct":t.correct_prompt,"metadata":prompt}),
+                None => json!({"correct":t.correct_prompt,"themes":t.themes_prompt,"title":t.title_prompt}),
+            },
             &type_id,
             known,
         )

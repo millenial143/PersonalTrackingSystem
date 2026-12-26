@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { normalizeError, syncRequest } from './bridge';
 import styles from './App.module.css';
 import syncStyles from './SyncSettings.module.css';
-export type DiaryType = { id: string; name: string; enabled: boolean; append_date: boolean; correct_prompt: string; themes_prompt: string; title_prompt: string };
+export type DiaryType = { id: string; name: string; enabled: boolean; append_date: boolean; correct_prompt: string; themes_prompt: string; title_prompt: string; metadata_prompt?: string };
 export type ProcessingConfig = { schema_version: 2; task_prompt: string; diary_types: DiaryType[] };
 type State = { server_id: string; config: ProcessingConfig | null; etag: string | null; local_hash: string; pending: boolean; conflict: { etag: string; config: ProcessingConfig } | null };
 export function ProcessingSettings({ serverId, disabled, onDirtyChange, onBusyChange }: { serverId: string; disabled: boolean; onDirtyChange: (dirty: boolean) => void; onBusyChange: (busy: boolean) => void }) {
@@ -21,7 +21,7 @@ export function ProcessingSettings({ serverId, disabled, onDirtyChange, onBusyCh
   return <section aria-label="Настройки обработки"><h4>Типы и промпты обработки</h4>
     {!state ? <button className={styles.secondary} disabled={locked} onClick={() => void run(load)}>Открыть настройки обработки</button> : <>
       <p className={styles.agentHint}>Промпты применяются к следующим попыткам обработки. Готовые заметки сохраняются. Отключённые типы доступны для уже принятых записей. Промпт — до 32 KiB UTF-8, название типа — до 100 символов.</p>
-      <p className={styles.agentHint}>Дневник обрабатывается тремя отдельными вызовами. В каждом промпте обязателен {'{text}'} для текста записи; в промпте тем можно добавить {'{themes}'} для существующих тем. Редактура возвращает текст, темы — теги &lt;theme&gt;, название — одну строку.</p>
+      <p className={styles.agentHint}>Для новых промптов дневника Phi4 сначала исправляет текст, затем возвращает заголовок и темы одним ответом JSON. Введите {'{text}'} для текста, {'{category}'} для типа записи и {'{themes}'} для каталога в промпте заголовка и тем. Сохранённые отдельные промпты тем и заголовка продолжают работать по прежнему формату.</p>
       {state.pending && <p role="status">Есть локальные настройки, ожидающие отправки на сервер.</p>}
       {state.conflict && <div role="alert"><p>Настройки на сервере изменились. Сравните версии и выберите, какую сохранить. При выборе локальных настроек новые типы с сервера и их промпты сохранятся.</p><details><summary>Сравнить настройки обработки</summary><p>Локальные</p><pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(state.config, null, 2)}</pre><p>Серверные</p><pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(state.conflict.config, null, 2)}</pre></details>
         {(['local', 'server'] as const).map(choice => <button key={choice} disabled={locked || dirty} onClick={() => void run(async () => { adopt(await syncRequest<State>('processing.resolve', { server_id: serverId, local_hash: state.local_hash, choice })); })}>{choice === 'local' ? 'Оставить локальные настройки' : 'Принять серверные настройки'}</button>)}
@@ -34,10 +34,15 @@ export function ProcessingSettings({ serverId, disabled, onDirtyChange, onBusyCh
           <label><input type="checkbox" aria-label={`Тип включён ${index + 1}`} checked={type.enabled} onChange={event => updateType(index, { enabled: event.target.checked })} />Доступен для новых записей</label>
           <label><input type="checkbox" aria-label={`Дата в названии ${index + 1}`} checked={type.append_date} onChange={event => updateType(index, { append_date: event.target.checked })} />Добавлять дату в название заметки</label>
           <label className={syncStyles.fieldLabel}>Промпт исправления текста<textarea aria-label={`Промпт исправления ${index + 1}`} className={syncStyles.textarea} rows={6} value={type.correct_prompt} onChange={event => updateType(index, { correct_prompt: event.target.value })} /></label>
+          {type.metadata_prompt !== undefined ?
+            <label className={syncStyles.fieldLabel}>Промпт заголовка и тем (JSON)<textarea aria-label={`Промпт заголовка и тем ${index + 1}`} className={syncStyles.textarea} rows={6} value={type.metadata_prompt} onChange={event => updateType(index, { metadata_prompt: event.target.value })} /></label> :
+            <>
           <label className={syncStyles.fieldLabel}>Промпт тем (&lt;theme&gt;…&lt;/theme&gt;)<textarea aria-label={`Промпт тем ${index + 1}`} className={syncStyles.textarea} rows={6} value={type.themes_prompt} onChange={event => updateType(index, { themes_prompt: event.target.value })} /></label>
           <label className={syncStyles.fieldLabel}>Промпт названия (обычный текст)<textarea aria-label={`Промпт названия ${index + 1}`} className={syncStyles.textarea} rows={6} value={type.title_prompt} onChange={event => updateType(index, { title_prompt: event.target.value })} /></label>
+            </>
+          }
         </details>)}
-        <button className={styles.secondary} disabled={draft.diary_types.length >= 64} onClick={() => edit({ ...draft, diary_types: [...draft.diary_types, { id: `type_${crypto.randomUUID().replaceAll('-', '')}`, name: 'Новый тип', enabled: true, append_date: false, correct_prompt: draft.diary_types[0].correct_prompt, themes_prompt: draft.diary_types[0].themes_prompt, title_prompt: draft.diary_types[0].title_prompt }] })}>Добавить тип</button>
+        <button className={styles.secondary} disabled={draft.diary_types.length >= 64} onClick={() => edit({ ...draft, diary_types: [...draft.diary_types, { ...(draft.diary_types.find(type => type.metadata_prompt !== undefined) ?? draft.diary_types[0]), id: `type_${crypto.randomUUID().replaceAll('-', '')}`, name: 'Новый тип', enabled: true, append_date: false }] })}>Добавить тип</button>
       </fieldset>}
       <div className={styles.databaseActions}>
         <button className={styles.secondary} disabled={locked || !dirty || Boolean(state.conflict)} onClick={() => void run(async () => { adopt(await syncRequest<State>('processing.save', { server_id: serverId, local_hash: state.local_hash, config: draft })); setNotice('Настройки сохранены на устройстве. Автосинхронизация отправит их на сервер.'); })}>Сохранить настройки обработки</button>

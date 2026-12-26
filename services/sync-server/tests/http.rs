@@ -2135,6 +2135,67 @@ async fn diary_reprocess_archives_exact_edited_file_after_success_and_survives_r
 }
 
 #[test]
+fn processing_config_upgrades_only_stock_prompts() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().into(), None).unwrap();
+    let mut old = pts_sync_server::diary::defaults();
+    for kind in &mut old.diary_types {
+        kind.correct_prompt = include_str!("../processor/prompts/correct.txt").into();
+        kind.metadata_prompt = None;
+    }
+    old.diary_types[1].correct_prompt = "Custom correction {text}".into();
+    old.diary_types[2].themes_prompt = "Custom themes {text}".into();
+    old.diary_types[3].title_prompt = "Custom title {text}".into();
+    state
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE meta SET value=?1 WHERE key='processing_config'",
+            [serde_json::to_string(&old).unwrap()],
+        )
+        .unwrap();
+    drop(state);
+
+    let reopened = State::open(dir.path().into(), None).unwrap();
+    let mut config = pts_sync_server::diary::config(&reopened.lock().unwrap()).unwrap();
+    assert_eq!(
+        config.diary_types[0].metadata_prompt.as_deref(),
+        Some(include_str!("../processor/prompts/fidelity-metadata.txt")),
+    );
+    assert_eq!(
+        config.diary_types[0].correct_prompt,
+        include_str!("../processor/prompts/fidelity-correct.txt")
+    );
+    assert_eq!(
+        serde_json::to_value(&config.diary_types[1..]).unwrap(),
+        serde_json::to_value(&old.diary_types[1..]).unwrap()
+    );
+    let revision = pts_sync_server::diary::envelope(&config).unwrap();
+    let etag = revision["etag"].as_str().unwrap();
+    config.diary_types[0].metadata_prompt = None;
+    assert!(
+        pts_sync_server::diary::set_config(
+            &reopened,
+            "fixture",
+            Uuid::new_v4(),
+            etag,
+            config.clone()
+        )
+        .is_err()
+    );
+    config.diary_types[0].metadata_prompt = Some("Custom metadata {text}".into());
+    pts_sync_server::diary::set_config(&reopened, "fixture", Uuid::new_v4(), etag, config).unwrap();
+    drop(reopened);
+
+    let again = State::open(dir.path().into(), None).unwrap();
+    let config = pts_sync_server::diary::config(&again.lock().unwrap()).unwrap();
+    assert_eq!(
+        config.diary_types[0].metadata_prompt.as_deref(),
+        Some("Custom metadata {text}")
+    );
+}
+
+#[test]
 fn processing_config_v1_migration_preserves_types_task_and_original_backup() {
     let dir = tempfile::tempdir().unwrap();
     let state = State::open(dir.path().into(), None).unwrap();

@@ -9,6 +9,7 @@
 - Работа с задачами и MCP: concise/usage/
 - Сервер и подключение устройств: concise/server/
 - Технические решения: concise/architecture/
+- Сравнение моделей и выбор промпта для дневника: diary-model-evaluation/
 - Проверки и ограничения: concise/verification/
 - Второй вариант подачи: personal/
 

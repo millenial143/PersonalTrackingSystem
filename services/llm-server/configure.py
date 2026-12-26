@@ -365,6 +365,10 @@ def generate(args):
             return
     args.project = args.project or existing_project(directory) or "pts-llm"
     args.model = args.model or previous.get("PTS_LLM_MODEL", "phi4")
+    if args.context is None:
+        args.context = int(previous.get("PTS_LLM_CONTEXT", 16384))
+    if args.output_tokens is None:
+        args.output_tokens = int(previous.get("PTS_LLM_OUTPUT_TOKENS", 1024 if args.context < 16384 else 4096))
     if args.models_directory is None:
         args.models_directory = previous.get("PTS_OLLAMA_HOST_MODELS_DIR", "")
     if not args.non_interactive:
@@ -496,7 +500,7 @@ def main():
                           ("project", None), ("model", None), ("gpu-mode", "shared"),
                           ("gpu-directory", str(Path.home()/".local/share/pts-gpu0")), ("gpu-device", "0")):
         parser.add_argument("--"+name, default=default)
-    for name, default in (("https-port",18002), ("http-port",80), ("context",4096), ("output-tokens",1024), ("timeout",1740)):
+    for name, default in (("https-port",18002), ("http-port",80), ("context",None), ("output-tokens",None), ("timeout",1740)):
         parser.add_argument("--"+name, type=int, default=default)
     try:
         generate(parser.parse_args())

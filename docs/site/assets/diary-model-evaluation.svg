@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="592" viewBox="0 0 640 592" role="img" aria-labelledby="title description">
+  <title id="title">Два вызова Phi4 для заметки</title>
+  <desc id="description">Расшифровка Whisper проходит редактуру, затем Phi4 возвращает заголовок и темы по JSON Schema. Формат прошёл проверку в восьми из восьми двухэтапных и одном из четырёх трёхэтапных прогонов.</desc>
+  <rect x="1" y="1" width="638" height="590" rx="26" fill="#141e2e" stroke="#43516a" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="34" y="42" fill="#8fe0cc" font-size="16" font-weight="700" letter-spacing="2">ГОЛОСОВОЙ ДНЕВНИК</text>
+    <text x="34" y="80" fill="#f3f6fc" font-size="32" font-weight="700">Два вызова Phi4 для заметки</text>
+    <path d="M56 133v184" stroke="#698098" stroke-width="2"/>
+    <g fill="#20354b" stroke="#698098">
+      <circle cx="56" cy="128" r="22"/>
+      <circle cx="56" cy="217" r="22"/>
+      <circle cx="56" cy="306" r="22"/>
+    </g>
+    <path d="M46 127h3l3-7 5 15 4-10h5" fill="none" stroke="#8fe0cc" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+    <g fill="#8fe0cc" font-size="22" font-weight="700" text-anchor="middle">
+      <text x="56" y="225">1</text>
+      <text x="56" y="314">2</text>
+    </g>
+    <g fill="#f3f6fc" font-size="24" font-weight="700">
+      <text x="96" y="133">Расшифровка Whisper</text>
+      <text x="96" y="222">Редактура с fidelity_v3</text>
+      <text x="96" y="311">Заголовок и темы</text>
+    </g>
+    <g fill="#c7d6e8" font-size="19">
+      <text x="96" y="159">Исходная речь становится текстом.</text>
+      <text x="96" y="248">Промпт просит сохранить смысл и тон.</text>
+      <text x="96" y="337">JSON Schema задаёт форму ответа.</text>
+    </g>
+    <path d="M34 372h572" stroke="#43516a"/>
+    <text x="34" y="409" fill="#f3f6fc" font-size="24" font-weight="700">Проверка формата на Phi4</text>
+    <g fill="#c7d6e8" font-size="19">
+      <text x="34" y="455">Два вызова</text>
+      <text x="34" y="509">Три вызова</text>
+      <text x="34" y="557">Доля прогонов, прошедших проверку формата</text>
+    </g>
+    <g fill="#8fe0cc">
+      <rect x="175" y="436" width="327" height="25" rx="6"/>
+      <rect x="175" y="490" width="78" height="25" rx="6"/>
+    </g>
+    <rect x="259" y="490" width="243" height="25" rx="6" fill="#2b3c53"/>
+    <g fill="#f3f6fc" font-size="21" font-weight="700">
+      <text x="525" y="456">8 из 8</text>
+      <text x="525" y="510">1 из 4</text>
+    </g>
+  </g>
+</svg>

@@ -26,15 +26,15 @@ class ProcessInput(StrictModel):
         if self.mode == "task":
             if self.diary_type is not None or self.known_themes is not None:
                 raise ValueError("task diary metadata forbidden")
-            expected = {"task"}
+            valid_prompt_sets = ({"task"},)
         elif self.mode == "diary":
             if self.diary_type is None or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", self.diary_type):
                 raise ValueError("explicit diary type required")
-            expected = {"correct", "themes", "title"}
+            valid_prompt_sets = ({"correct", "metadata"}, {"correct", "themes", "title"})
         else:
             return self
         if self.prompts is not None:
-            if set(self.prompts) != expected or any(not v.strip() or len(v.encode("utf-8")) >= TEXT_LIMIT for v in self.prompts.values()):
+            if set(self.prompts) not in valid_prompt_sets or any(not v.strip() or len(v.encode("utf-8")) >= TEXT_LIMIT for v in self.prompts.values()):
                 raise ValueError("invalid prompt overrides")
             if self.mode == "diary" and any("{text}" not in prompt for prompt in self.prompts.values()):
                 raise ValueError("diary prompts require {text}")

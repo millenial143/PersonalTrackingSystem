@@ -26,6 +26,9 @@ def test_standalone_configuration_and_overwrite(tmp_path):
     assert ollama["build"] == {"context": ".", "dockerfile": "Dockerfile.ollama"}
     assert "image" not in ollama and "env_file" not in ollama
     runtime = dict(line.split("=", 1) for line in (folder/"runtime.env").read_text().splitlines())
+    assert runtime["PTS_LLM_MODEL"] == "phi4"
+    assert runtime["PTS_LLM_CONTEXT"] == "16384"
+    assert runtime["PTS_LLM_OUTPUT_TOKENS"] == "4096"
     assert runtime["PTS_OLLAMA_CONTROL_URL"] == "http://ollama:11435"
     assert runtime["PTS_OLLAMA_CONTROL_KEY"] != runtime["PTS_LLM_KEY"]
     assert ollama["environment"]["PTS_OLLAMA_CONTROL_KEY"] == runtime["PTS_OLLAMA_CONTROL_KEY"]
@@ -36,6 +39,14 @@ def test_standalone_configuration_and_overwrite(tmp_path):
     assert (folder/"runtime.env").read_bytes() == original
     subprocess.run(args, input="y\n", text=True, capture_output=True, check=True)
     assert (folder/"runtime.env").read_bytes() == original
+    subprocess.run(args + ["--model", "custom", "--context", "8192", "--output-tokens", "2048"],
+                   input="y\n", text=True, capture_output=True, check=True)
+    customized = (folder/"runtime.env").read_bytes()
+    assert b"PTS_LLM_MODEL=custom\n" in customized
+    assert b"PTS_LLM_CONTEXT=8192\n" in customized
+    assert b"PTS_LLM_OUTPUT_TOKENS=2048\n" in customized
+    subprocess.run(args, input="y\n", text=True, capture_output=True, check=True)
+    assert (folder/"runtime.env").read_bytes() == customized
     if shutil.which("docker"):
         subprocess.run(["docker", "compose", "-f", str(folder/"compose.yaml"), "config", "--quiet"], capture_output=True, text=True, check=True)
 

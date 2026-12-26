@@ -31,9 +31,9 @@ TLS проверяет имя сервера и доверие сертифик�
 
 Ответ processor: `mode`, `title`, `description`, `model`, `prompt_version`, `mock:false`. Одна запись создаёт одну задачу. Название — до 300 символов без переносов, описание — непустой обычный текст до 64 КиБ UTF-8. Промпт требует сохранять смысл, отрицания, числа, имена и ограничения, исправлять орфографию и структурировать текст без выдуманных шагов или сроков. Эти требования к смыслу нуждаются в отдельной приёмке на настоящей модели; формальная JSON-валидация не доказывает качество перефразирования.
 
-Режим `diary` выполняет три отдельных вызова Actuarius: редактуру, темы в XML-тегах и название обычным текстом; подробности ниже. Результат с `done_reason:length`, лишними полями, неверными типами, повторными JSON-ключами или превышенными лимитами отклоняется. Текст не обрезается и не дополняется автоматически. Общий предел HTTP-тела — 512 КиБ; сообщения system+user вместе — до 64 КиБ UTF-8. Фактическое окно модели проверяет gateway, который может вернуть `CONTEXT_LIMIT` раньше этого предела.
+Режим `diary` выполняет два вызова fidelity_v3: редактуру и JSON с названием и темами; подробности ниже. Результат с `done_reason:length`, лишними полями, неверными типами, повторными JSON-ключами или превышенными лимитами отклоняется. Текст не обрезается и не дополняется автоматически. Общий предел HTTP-тела — 512 КиБ; сообщения system+user вместе — до 64 КиБ UTF-8. Фактическое окно модели проверяет gateway, который может вернуть `CONTEXT_LIMIT` раньше этого предела.
 
-Исходящий запрос — только `POST /v1/generate`: отдельный UUID каждого дневникового этапа/попытки, сообщения и `options.temperature=0`. Для задач передаётся JSON Schema, для дневника `response_format` отсутствует. Модель и значения context/output остаются настройками gateway; processor не подменяет их.
+Исходящий запрос — только `POST /v1/generate`: отдельный UUID каждого дневникового этапа/попытки, сообщения и `options.temperature=0`. JSON Schema передаётся для задач и для второго этапа fidelity_v3. Модель и значения context/output остаются настройками gateway; processor не подменяет их.
 
 При deadline или отключении sync processor отменяет цепочку и закрывает фактическое HTTP-соединение с gateway. Gateway после отключения клиента останавливает свой запрос к Ollama и подтверждает выгрузку по собственному протоколу. Processor не объявляет GPU свободной и не обращается к Docker/Ollama напрямую. Обычная последовательность бюджетов: gateway `1740` секунд, processor `1770`, sync `1800`; соединение с gateway устанавливается не дольше 10 секунд.
 
@@ -57,29 +57,26 @@ accepts `mode: "diary"`, an explicit stable `diary_type` slug, and optional
 `known_themes: [string]`. The selected type is supplied by the recording client;
 the processor never classifies it or extracts a date from filenames.
 
-A diary request performs three sequential calls through the existing LLM gateway:
-1. Correction: full plain text, using Actuarius `fix_note`.
-2. Themes: one or more `<theme>Название</theme>` tags, using `indentify_themes` on
-   the corrected text and the known theme list. Text outside the tags is ignored;
-   empty themes and nested tags remain invalid.
-3. Title: a single plain-text line without slashes, using `generate_name` on
-   `#### Type: #<selected type>` followed by the corrected text, as in Actuarius.
+The default diary pipeline uses two sequential calls through the existing LLM
+gateway. First, a single user message uses `prompts/fidelity-correct.txt` to edit
+the transcript as plain text. Then `prompts/fidelity-metadata.txt` uses that
+correction and the newline-separated theme catalogue to request `title` and
+`themes` under a JSON Schema. Each call receives the selected category.
+A missing catalogue gives the model an empty list of suggestions.
 
-The packaged user prompt templates are copied verbatim from local Actuarius
-`src/modules/agent.py`. `{text}` is substituted literally and `{themes}` uses
-Actuarius's existing separator. No system message or JSON response schema is sent
-for diary calls. Model options remain the gateway/processor runtime settings;
-identical prompts do not guarantee identical generation. The result returned
-between services is still JSON `{mode,title,text,themes,model,prompt_version,mock:false}`.
-No transcript is summarized or clipped to fit a context; oversized requests fail.
-Auxiliary known themes may be removed from the end to fit the message budget.
+Optional `prompts` are a complete per-request snapshot. Tasks accept `{task}`.
+Diary requests accept `{correct, metadata}` for fidelity_v3 or the existing
+`{correct, themes, title}` for Actuarius-style processing. The latter runs
+three plain-text calls and parses themes from `<theme>…</theme>` tags. It uses
+the original theme separator and includes `#### Type: #<selected type>` in
+the title stage. Incomplete or mixed prompt sets, empty prompts, and diary
+templates without the literal `{text}` are rejected.
 
-Optional `prompts` are a complete per-request snapshot: `{task: string}` for a
-task, `{correct: string, themes: string, title: string}` for a diary. Unknown or
-missing keys, empty prompts, or diary templates missing the literal `{text}` placeholder are rejected. The optional `{themes}` placeholder inserts known theme suggestions. The version hash covers all three
-actual diary templates. Without overrides, packaged `prompts/task.txt`,
-`prompts/correct.txt`, `prompts/themes.txt`, and `prompts/title.txt` apply.
-User-selected type and recording date are never inferred by the model.
+The version hash covers all active templates. Gateway settings still select
+the model, context and output budget. The service result is
+`{mode,title,text,themes,model,prompt_version,mock:false}`. Oversized requests
+fail without clipping the transcript. The processor may remove auxiliary
+theme suggestions from the end of the catalogue to fit the message budget.
 
 Each invalid diary stage output gets up to three attempts with distinct gateway
 request UUIDs. Retries affect only that stage; a truncated `done_reason:length`
@@ -87,8 +84,9 @@ also counts as invalid output. Exhaustion returns retryable `INVALID_MODEL_OUTPU
 to the durable sync queue. The request-wide deadline still bounds all attempts.
 Cancellation closes the current gateway response and HTTP pool.
 
-Logs contain request/recording correlation, `diary_correct`, `diary_themes`, or
-`diary_title`, stage attempt counters, rejection/exhaustion, and safe error codes.
+Logs include recording correlation, stage attempt counters, rejection and exhaustion.
+The stage is `diary_correct` or `diary_metadata` for fidelity_v3. Actuarius-style
+requests also use `diary_themes` and `diary_title`.
 On `INVALID_MODEL_OUTPUT`, rejected content is logged as `model_output` with
 `reason`, `stage`, attempt and correlation IDs. The UTF-8 prefix is limited to
 64 KiB, with full observed byte count and an explicit truncation flag. An upstream
@@ -97,4 +95,4 @@ inspect gateway logs for that request. Successful output, input prompts and keys
 remain excluded. The rejected output can contain private diary text. Syntax checks do not prove
 that the model preserved the meaning of the recording.
 
-Для длинных дневников учитывайте резерв ответа gateway (`PTS_LLM_OUTPUT_TOKENS`, по умолчанию 1024): исправленный текст должен целиком поместиться в ответ и вместе с входом — в контекст модели. При необходимости увеличьте существующие параметры gateway в его конфигурации. Ответ, оборванный по лимиту, не публикуется; исходная расшифровка сохраняется, после исправления лимитов используйте retry. Разбиение длинных записей на части в эту версию не входит.
+Для длинных дневников учитывайте резерв ответа gateway (`PTS_LLM_OUTPUT_TOKENS`): исправленный текст должен целиком поместиться в ответ и вместе с входом — в контекст модели. При необходимости увеличьте существующие параметры gateway в его конфигурации. Ответ, оборванный по лимиту, не публикуется; исходная расшифровка сохраняется, после исправления лимитов используйте retry. Разбиение длинных записей на части в эту версию не входит.

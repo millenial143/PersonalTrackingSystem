@@ -84,7 +84,7 @@ fn validate(config: &Value) -> Result<()> {
     }
     let mut ids = std::collections::HashSet::new();
     for t in types {
-        let keys = [
+        let required = [
             "id",
             "name",
             "enabled",
@@ -93,9 +93,11 @@ fn validate(config: &Value) -> Result<()> {
             "themes_prompt",
             "title_prompt",
         ];
-        if t.as_object()
-            .is_none_or(|o| o.len() != keys.len() || o.keys().any(|k| !keys.contains(&k.as_str())))
-        {
+        if t.as_object().is_none_or(|o| {
+            required.iter().any(|key| !o.contains_key(*key))
+                || o.keys()
+                    .any(|k| !required.contains(&k.as_str()) && k != "metadata_prompt")
+        }) {
             return Err(fail());
         }
         let id = t["id"].as_str().ok_or_else(fail)?;
@@ -114,7 +116,16 @@ fn validate(config: &Value) -> Result<()> {
         {
             return Err(fail());
         }
-        for field in ["correct_prompt", "themes_prompt", "title_prompt"] {
+        let fields = [
+            "correct_prompt",
+            "themes_prompt",
+            "title_prompt",
+            "metadata_prompt",
+        ];
+        for field in fields {
+            if field == "metadata_prompt" && t.get(field).is_none() {
+                continue;
+            }
             if t[field].as_str().is_none_or(|s| {
                 s.trim().is_empty() || s.len() > 32768 || s.contains('\0') || !s.contains("{text}")
             }) {
@@ -253,7 +264,7 @@ pub(super) fn synchronize(root: &Path, settings: &Settings, remote: &Remote) -> 
             serde_json::from_value(remote.request(Method::GET, "/v1/processing/config", None)?)
                 .map_err(|_| error("Некорректные настройки сервера"))?;
         validate(&envelope.config)
-            .map_err(|_| error("Обновите сервер для трёхэтапной обработки дневника"))?;
+            .map_err(|_| error("Обновите сервер для настройки обработки дневника"))?;
         let pending = cache.pending.as_mut().unwrap();
         migrate_draft(&mut pending.config, &envelope.config)?;
         pending.request_id = Uuid::new_v4();
@@ -331,8 +342,15 @@ fn migrate_draft(config: &mut Value, server: &Value) -> Result<()> {
             .as_object_mut()
             .ok_or_else(|| error("Повреждён кэш типа"))?;
         fields.remove("metadata_prompt");
-        for field in ["correct_prompt", "themes_prompt", "title_prompt"] {
-            fields.insert(field.into(), source[field].clone());
+        for field in [
+            "correct_prompt",
+            "themes_prompt",
+            "title_prompt",
+            "metadata_prompt",
+        ] {
+            if let Some(value) = source.get(field) {
+                fields.insert(field.into(), value.clone());
+            }
         }
     }
     validate(config)
