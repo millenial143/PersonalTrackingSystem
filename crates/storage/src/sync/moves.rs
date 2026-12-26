@@ -41,7 +41,13 @@ fn schema(conn: &Connection) -> Result<()> {
 
 fn protect(conn: &Connection) -> Result<()> {
     schema(conn)?;
-    conn.pragma_update(None, "user_version", 2).map_err(sql)
+    let version: u32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(sql)?;
+    if version < 2 {
+        conn.pragma_update(None, "user_version", 2).map_err(sql)?;
+    }
+    Ok(())
 }
 
 fn frames(conn: &Connection) -> Result<Vec<Frame>> {
@@ -353,12 +359,24 @@ pub(super) fn check_upgrade(conn: &Connection, snapshot: &Snapshot) -> Result<()
     let version: u32 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(sql)?;
-    if version >= 2 && !snapshot.supports_moves() {
+    let has_moves = if version == 3 {
+        schema(conn)?;
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM move_outbox UNION SELECT 1 FROM move_retired
+            UNION SELECT 1 FROM move_cursors WHERE seq>0 UNION SELECT 1 FROM move_superseded)",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(sql)?
+    } else {
+        version == 2
+    };
+    if has_moves && !snapshot.supports_moves() {
         return Err(bad(
             "Обновите сервер синхронизации: эта база содержит перемещения задач",
         ));
     }
-    if version >= 2 {
+    if has_moves {
         schema(conn)?;
         let sid = snapshot.server_id.to_string();
         let superseded: bool = conn

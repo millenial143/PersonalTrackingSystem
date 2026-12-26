@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 use uuid::Uuid;
+mod instruction_modules;
 mod recurrence;
 mod task_move;
 pub use task_move::MoveRequest;
@@ -46,6 +47,19 @@ pub struct SyncRequest {
     pub accepted_move_seq: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_v1: Option<MoveRequest>,
+    #[serde(
+        default,
+        deserialize_with = "instruction_modules::deserialize_floor",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub requires_instruction_modules: Option<bool>,
+}
+
+#[derive(Default)]
+pub struct ClientCapabilities {
+    pub recurrence: bool,
+    pub task_move: bool,
+    pub instruction_modules: bool,
 }
 
 pub fn open(root: PathBuf, models: Option<Models>) -> Result<Shared> {
@@ -163,7 +177,7 @@ pub fn bump(conn: &Connection) -> Result<u64> {
 }
 pub fn info(conn: &Connection) -> Result<Value> {
     Ok(
-        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"recurrence_fence_v1":true,"task_move_v1":true,"diary_reprocess":true,"diary_types":true,"diary_assets":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
+        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"recurrence_fence_v1":true,"task_move_v1":true,"instruction_modules_v1":true,"diary_reprocess":true,"diary_types":true,"diary_assets":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
     )
 }
 pub fn record(conn: &Connection, kind: &str, id: &str) -> Result<Option<Record>> {
@@ -222,17 +236,23 @@ pub fn snapshot(conn: &Connection) -> Result<Value> {
 }
 pub fn client_snapshot(
     conn: &mut Connection,
-    accepts_move: bool,
+    client: ClientCapabilities,
     after: Option<u64>,
 ) -> Result<Value> {
     let tx = conn.transaction()?;
-    task_move::check_capability(accepts_move, task_move::sequence(&tx)?)?;
+    task_move::check_capability(client.task_move, task_move::sequence(&tx)?)?;
+    instruction_modules::check_capability(
+        client.instruction_modules,
+        instruction_modules::required(&tx)?,
+    )?;
     snapshot_since(&tx, after)
 }
 fn snapshot_since(conn: &Connection, after: Option<u64>) -> Result<Value> {
     let mut out = info(conn)?;
     out.as_object_mut().unwrap().remove("api_version");
-    out["capabilities"] = json!({"recurrence_fence_v1":true,"task_move_v1":true});
+    out["capabilities"] =
+        json!({"recurrence_fence_v1":true,"task_move_v1":true,"instruction_modules_v1":true});
+    out["requires_instruction_modules"] = json!(instruction_modules::required(conn)?);
     out["revision"] = json!(revision(conn)?);
     let values = records(conn)?;
     if values.len() > RECORD_LIMIT {
@@ -363,11 +383,7 @@ fn validate_change(c: &Change) -> Result<()> {
                 return Err(Error::bad("Invalid task order"));
             }
         }
-        "template" => {
-            if c.value["text"].as_str().is_none_or(|s| s.len() > 65536) {
-                return Err(Error::bad("Invalid instruction template"));
-            }
-        }
+        "template" => instruction_modules::validate(c)?,
         _ => unreachable!(),
     }
     Ok(())
@@ -468,14 +484,21 @@ pub fn sync(
     input: SyncRequest,
     accepts_recurrence: bool,
 ) -> Result<Value> {
-    client_sync(conn, device, input, accepts_recurrence, false)
+    client_sync(
+        conn,
+        device,
+        input,
+        ClientCapabilities {
+            recurrence: accepts_recurrence,
+            ..Default::default()
+        },
+    )
 }
 pub fn client_sync(
     conn: &mut Connection,
     device: &str,
     input: SyncRequest,
-    accepts_recurrence: bool,
-    accepts_move: bool,
+    client: ClientCapabilities,
 ) -> Result<Value> {
     if input.changes.len() > RECORD_LIMIT || input.recurrence_bases.len() > RECORD_LIMIT {
         return Err(Error::new(
@@ -487,11 +510,21 @@ pub fn client_sync(
     let payload = serde_json::to_value(&input)?;
     let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(v) = receipt(&tx, device, "sync", &input.request_id, &payload)? {
+        instruction_modules::check_capability(
+            client.instruction_modules,
+            v["requires_instruction_modules"] == true
+                || input.requires_instruction_modules == Some(true),
+        )?;
         return Ok(v);
     }
     let move_seq = task_move::sequence(&tx)?;
-    task_move::check_capability(accepts_move, move_seq)?;
-    task_move::check_capability(accepts_move, u64::from(input.move_v1.is_some()))?;
+    task_move::check_capability(client.task_move, move_seq)?;
+    task_move::check_capability(client.task_move, u64::from(input.move_v1.is_some()))?;
+    let requires_modules = input.requires_instruction_modules == Some(true);
+    instruction_modules::check_capability(
+        client.instruction_modules,
+        requires_modules || instruction_modules::required(&tx)?,
+    )?;
     let database_id = input.database_id.to_string();
     let personal_id = input.personal_project_id.to_string();
     let needs_binding = match meta(&tx, "database_id")? {
@@ -548,11 +581,13 @@ pub fn client_sync(
         return Ok(response);
     }
     validate_changes(&input.changes)?;
+    instruction_modules::validate_floor(&input)?;
     if input
         .changes
         .iter()
         .any(|change| task_move::references_retired(change, &retired))
     {
+        instruction_modules::activate(&tx, requires_modules)?;
         let mut response = snapshot_since(&tx, Some(move_seq))?;
         response["applied"] = json!([]);
         response["conflicts"] = json!(
@@ -576,8 +611,7 @@ pub fn client_sync(
     let families = recurrence::Families::new(&stored);
     let (mut rejected, mut recurrence_conflicts, mut family_hints) =
         families.rejected(&input.changes, &input.recurrence_bases, false);
-    if !recurrence_conflicts.is_empty() && !accepts_recurrence && input.recurrence_bases.is_empty()
-    {
+    if !recurrence_conflicts.is_empty() && !client.recurrence && input.recurrence_bases.is_empty() {
         return Err(Error::conflict(
             "RECURRENCE_UPGRADE_REQUIRED",
             "Update the desktop client to synchronize recurring tasks",
@@ -604,7 +638,7 @@ pub fn client_sync(
         let rev = old.map_or(0, |r| r.revision);
         if old.is_some_and(|r| r.value == c.value) {
             applied.insert(index, rev);
-        } else if rev != c.base_revision {
+        } else if rev != c.base_revision || instruction_modules::is_downgrade(c, old) {
             conflicts.push(refused_change(c, old));
         } else {
             effective.push(index);
@@ -637,6 +671,7 @@ pub fn client_sync(
             }
         }
     }
+    instruction_modules::activate(&tx, requires_modules)?;
     family_hints.append(&mut conflicts);
     let mut response = snapshot_since(&tx, Some(move_seq))?;
     response["applied"] = json!(

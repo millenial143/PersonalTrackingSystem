@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InstructionSettingsV2",
+  "type": "object",
+  "properties": {
+    "builtins": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BuiltinInstruction"
+      }
+    },
+    "etag": {
+      "type": "string"
+    },
+    "global": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GlobalInstructionBook"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "project_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "value": {
+      "$ref": "#/$defs/InstructionValue"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "builtins",
+    "etag",
+    "global",
+    "project_id",
+    "value"
+  ],
+  "$defs": {
+    "BuiltinInstruction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "text"
+      ]
+    },
+    "GlobalInstructionBook": {
+      "type": "object",
+      "properties": {
+        "book": {
+          "$ref": "#/$defs/InstructionBook"
+        },
+        "etag": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "book",
+        "etag"
+      ]
+    },
+    "InstructionBook": {
+      "type": "object",
+      "properties": {
+        "modules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InstructionModule"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "modules"
+      ]
+    },
+    "InstructionMode": {
+      "type": "string",
+      "enum": [
+        "inherit",
+        "own"
+      ]
+    },
+    "InstructionModule": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "builtin"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "enabled"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "kind": {
+              "type": "string",
+              "const": "custom"
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "enabled",
+            "title",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "legacy"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "enabled",
+            "text"
+          ]
+        }
+      ]
+    },
+    "InstructionValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "book": {
+              "$ref": "#/$defs/InstructionBook"
+            },
+            "scope": {
+              "type": "string",
+              "const": "global"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "scope",
+            "book"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "$ref": "#/$defs/InstructionMode"
+            },
+            "own": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InstructionBook"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "protected": {
+              "type": "boolean"
+            },
+            "scope": {
+              "type": "string",
+              "const": "project"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "scope",
+            "mode",
+            "protected"
+          ]
+        }
+      ]
+    }
+  }
+}

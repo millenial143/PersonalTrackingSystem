@@ -23,8 +23,11 @@ fn move_seed_is_pristine_idempotent_and_protects_retired_addresses() {
             conn,
             device,
             serde_json::from_value(body.clone()).unwrap(),
-            true,
-            true,
+            store::ClientCapabilities {
+                recurrence: true,
+                task_move: true,
+                ..Default::default()
+            },
         )
         .unwrap()
     };
@@ -38,8 +41,16 @@ fn move_seed_is_pristine_idempotent_and_protects_retired_addresses() {
     let row = store::record(&conn, "task", &retired_id).unwrap().unwrap();
     assert!(row.deleted);
     assert!(row.revision > 0);
-    assert!(store::client_snapshot(&mut conn, false, None).is_err());
-    let restored = store::client_snapshot(&mut conn, true, None).unwrap();
+    assert!(store::client_snapshot(&mut conn, Default::default(), None).is_err());
+    let restored = store::client_snapshot(
+        &mut conn,
+        store::ClientCapabilities {
+            task_move: true,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
     assert_eq!(restored["moves"], json!([]));
     assert_eq!(restored["move_seq"], 1);
     assert_eq!(restored["retired_task_keys"], json!([retired_key]));

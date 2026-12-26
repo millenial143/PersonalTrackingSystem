@@ -165,7 +165,9 @@ impl Remote {
             request = request.header("x-pts-recurrence-fence", "1");
         }
         if task_exchange {
-            request = request.header("x-pts-task-move", "1");
+            request = request
+                .header("x-pts-task-move", "1")
+                .header("x-pts-instruction-modules", "1");
         }
         if let Some(value) = payload {
             if serde_json::to_vec(value).unwrap().len() > storage::LIMIT {
@@ -262,6 +264,7 @@ impl Remote {
                 return Err(conflict("Изменился ID сервера"));
             }
             if !snapshot.supports_moves()
+                && !snapshot.supports_instruction_modules()
                 && (result.revision < snapshot.revision
                     || result.revision == snapshot.revision
                         && snapshot.supports_recurrence()
@@ -282,13 +285,14 @@ impl Remote {
             }
             received += outcome["received"].as_u64().unwrap_or_default();
             outcome["received"] = json!(received);
-            let more = snapshot.supports_moves()
-                && (outcome["more_moves"] == true
-                    || result.revision < snapshot.revision
-                    || matches!(
-                        result.move_result["status"].as_str(),
-                        Some("applied" | "stale")
-                    ));
+            let more = outcome["more_modules"] == true
+                || (snapshot.supports_moves() || snapshot.supports_instruction_modules())
+                    && (outcome["more_moves"] == true
+                        || result.revision < snapshot.revision
+                        || matches!(
+                            result.move_result["status"].as_str(),
+                            Some("applied" | "stale")
+                        ));
             if !more {
                 return Ok(outcome);
             }

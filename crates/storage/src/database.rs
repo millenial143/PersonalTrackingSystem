@@ -384,11 +384,15 @@ fn verify(conn: &Connection, path: &Path) -> Result<Locator> {
             "Это не база Personal Tracking System",
         ));
     }
-    if !matches!(version, 1 | 2) {
+    if !matches!(version, 1..=3) {
         return Err(ApiError::new(
             ErrorCode::UnsupportedSchema,
             "Версия базы не поддерживается",
         ));
+    }
+    if version == 3 {
+        conn.prepare("SELECT scope,document FROM instruction_books LIMIT 0")
+            .map_err(sql)?;
     }
     let health: String = conn
         .query_row("PRAGMA quick_check", [], |r| r.get(0))

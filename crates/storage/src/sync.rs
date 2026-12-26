@@ -1,5 +1,7 @@
 //! Owner-only record synchronization. Network I/O is deliberately outside these locks.
+use super::agent_instructions::v2 as instructions;
 use super::*;
+use pts_domain::instruction_modules::{self as instruction_modules, TemplateRecord};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod moves;
@@ -49,10 +51,15 @@ pub struct Snapshot {
     pub retired_task_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub move_result: Value,
+    #[serde(default)]
+    pub requires_instruction_modules: bool,
 }
 impl Snapshot {
     pub fn supports_recurrence(&self) -> bool {
         self.capabilities["recurrence_fence_v1"] == true
+    }
+    pub fn supports_instruction_modules(&self) -> bool {
+        self.capabilities["instruction_modules_v1"] == true
     }
     pub fn supports_moves(&self) -> bool {
         self.capabilities["task_move_v1"] == true
@@ -207,6 +214,9 @@ fn export_local(conn: &Connection) -> Result<BTreeMap<String, Value>> {
             records.insert(format!("{kind}:{id}"), json!({field:value}));
         }
     }
+    for (scope, value) in instructions::books(conn)? {
+        records.insert(format!("template:{scope}"), value);
+    }
     Ok(records)
 }
 
@@ -229,6 +239,9 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
     }
     let sid = remote.server_id.to_string();
     moves::check_upgrade(&tx, remote)?;
+    if instructions::active(&tx)? && !remote.supports_instruction_modules() {
+        return Err(bad("Обновите сервер: база содержит модули инструкций"));
+    }
     if let Some(raw) = tx
         .query_row(
             "SELECT json FROM sync_pending WHERE server=?1",
@@ -251,6 +264,9 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
             }
         }
         return Ok(pending);
+    }
+    if remote.requires_instruction_modules {
+        instructions::activate(&tx)?;
     }
     let received_moves = moves::receive(&tx, &sid, remote)?;
     let captured = export(&tx)?;
@@ -308,6 +324,9 @@ pub fn prepare(root: &Path, expected: &str, remote: &Snapshot) -> Result<Pending
     if remote.supports_moves() {
         request["accepted_move_seq"] = json!(moves::cursor(&tx, &sid)?);
         moves::prepare(&tx, &sid, remote, &captured, &baselines, &mut request)?;
+    }
+    if instructions::active(&tx)? {
+        request["requires_instruction_modules"] = json!(true);
     }
     let seed_frames = if request["move_v1"]["kind"] == "seed" {
         moves::seed_frames(&tx)?
@@ -487,12 +506,9 @@ fn validate_record(record: &Record) -> Result<()> {
                 let _: Uuid =
                     Uuid::parse_str(&record.id).map_err(|_| bad("Некорректный шаблон"))?;
             }
-            if !record.deleted
-                && record.value["text"]
-                    .as_str()
-                    .is_none_or(|s| s.len() > 65536)
-            {
-                return Err(bad("Некорректный шаблон"));
+            if !record.deleted {
+                let doc: TemplateRecord = decode(record.value.clone())?;
+                instruction_modules::validate_for_scope(&record.id, &doc)?;
             }
         }
         _ => return Err(bad("Неизвестный тип записи")),
@@ -517,6 +533,15 @@ pub fn validate_snapshot(snapshot: &Snapshot) -> Result<()> {
         if !keys.insert(record.key()) {
             return Err(bad("Повторяющийся ID записи"));
         }
+    }
+    if snapshot.requires_instruction_modules && !snapshot.supports_instruction_modules()
+        || !snapshot.requires_instruction_modules
+            && snapshot
+                .records
+                .iter()
+                .any(|r| r.kind == "template" && !r.deleted && modular(Some(&r.value)))
+    {
+        return Err(bad("Некорректная версия синхронизации модулей инструкций"));
     }
     if let Some(personal) = snapshot.personal_project_id {
         let records = snapshot
@@ -637,10 +662,7 @@ fn remove_record(conn: &Connection, kind: &str, id: &str) -> Result<()> {
             conn.execute("DELETE FROM orders WHERE project_id=?1", [id])
                 .map_err(sql)?;
         }
-        "template" => {
-            conn.execute("DELETE FROM instruction_templates WHERE scope=?1", [id])
-                .map_err(sql)?;
-        }
+        "template" => instructions::remove(conn, id)?,
         _ => return Err(bad("Неизвестный тип записи")),
     }
     Ok(())
@@ -664,9 +686,7 @@ fn apply_record(conn: &Connection, record: &Record) -> Result<()> {
         "order" => {
             conn.execute("INSERT INTO orders(project_id,ids) VALUES(?1,?2) ON CONFLICT(project_id) DO UPDATE SET ids=excluded.ids",params![record.id,encode(&record.value["ids"])?]).map_err(sql)?;
         }
-        "template" => {
-            conn.execute("INSERT INTO instruction_templates(scope,text) VALUES(?1,?2) ON CONFLICT(scope) DO UPDATE SET text=excluded.text",params![record.id,record.value["text"].as_str().unwrap()]).map_err(sql)?;
-        }
+        "template" => instructions::import(conn, &record.id, &decode(record.value.clone())?)?,
         _ => unreachable!(),
     }
     Ok(())
@@ -728,6 +748,10 @@ fn record_conflict(
     })
 }
 
+fn modular(value: Option<&Value>) -> bool {
+    value.is_some_and(|value| value["format"] == "modules/1")
+}
+
 pub fn finish(
     root: &Path,
     expected: &str,
@@ -759,6 +783,17 @@ pub fn finish(
     if saved.request != pending.request {
         return Err(bad("Незавершённый запрос изменился"));
     }
+    if snapshot.requires_instruction_modules {
+        instructions::activate(&tx)?;
+    } else if saved.request["requires_instruction_modules"] == true
+        && !matches!(
+            snapshot.move_result["status"].as_str(),
+            Some("stale" | "conflict")
+        )
+    {
+        return Err(bad("Сервер не подтвердил версию синхронизации инструкций"));
+    }
+    let mut more_modules = instructions::active(&tx)? && !snapshot.requires_instruction_modules;
     if let Some(received) = moves::finish_special(&tx, &sid, &saved, snapshot)? {
         tx.execute("DELETE FROM sync_pending WHERE server=?1", [&sid])
             .map_err(sql)?;
@@ -767,7 +802,7 @@ pub fn finish(
         tx.commit().map_err(sql)?;
         return Ok(
             json!({"received":received+saved.received_moves,"conflicts":count,"revision":snapshot.revision,
-                "more_moves":more_moves}),
+                "more_moves":more_moves,"more_modules":more_modules}),
         );
     }
     let captured = &saved.captured;
@@ -797,6 +832,15 @@ pub fn finish(
     let mut actions = vec![];
     let mut merged = current.clone();
     let mut group_actions = Vec::new();
+    if instructions::active(&tx)?
+        && current.iter().any(|(key, value)| {
+            key.starts_with("template:")
+                && captured.get(key) != Some(value)
+                && !remote_records.contains_key(key)
+        })
+    {
+        more_modules = true;
+    }
     for (id, keys) in &families.0 {
         if keys.iter().any(|key| protected.contains(key)) {
             continue;
@@ -903,7 +947,21 @@ pub fn finish(
         if record.is_none() {
             record_baseline(&tx, &sid, kind, id, None)?;
         }
-        if local != remote && (refusal.is_some() || prior.is_some() || local != sent) {
+        if kind == "template"
+            && instructions::active(&tx)?
+            && refusal.is_none()
+            && prior.is_none()
+            && local != sent
+            && (remote == sent || remote == base_values.get(key))
+        {
+            more_modules = true;
+            continue;
+        }
+        let template_downgrade =
+            kind == "template" && modular(local) && remote.is_some() && !modular(remote);
+        if local != remote
+            && (template_downgrade || refusal.is_some() || prior.is_some() || local != sent)
+        {
             let archived_sent = if refusal.is_some() {
                 sent
             } else {
@@ -991,7 +1049,7 @@ pub fn finish(
     tx.commit().map_err(sql)?;
     Ok(
         json!({"received":changed+saved.received_moves,"conflicts":count,"revision":snapshot.revision,
-            "more_moves":more_moves}),
+            "more_moves":more_moves,"more_modules":more_modules}),
     )
 }
 pub fn conflicts(root: &Path, expected: &str, server: Uuid) -> Result<Vec<Value>> {
@@ -1289,13 +1347,38 @@ pub fn resolve_with_confirmation(
     let personal = identity(&tx, "personal_project_id")?;
     match choice {
         "server" => {
-            if let Some(record) = remote.as_ref().filter(|r| !r.deleted) {
+            let mut selected = remote.clone();
+            if let Some(record) = selected.as_mut().filter(|record| {
+                kind == "template"
+                    && !record.deleted
+                    && modular(current.get(&key))
+                    && !modular(Some(&record.value))
+            }) {
+                let TemplateRecord::Legacy { text } = decode(record.value.clone())? else {
+                    return Err(bad("Некорректный прежний шаблон"));
+                };
+                let book = instruction_modules::InstructionBook::from_legacy(Some(text));
+                let value = if id == "global" {
+                    instruction_modules::InstructionValue::Global { book }
+                } else {
+                    instruction_modules::InstructionValue::Project {
+                        mode: instruction_modules::InstructionMode::Own,
+                        own: Some(book),
+                        protected: false,
+                    }
+                };
+                record.value = json!(TemplateRecord::Structured {
+                    format: instruction_modules::InstructionFormat::ModulesV1,
+                    value,
+                });
+            }
+            if let Some(record) = selected.as_ref().filter(|r| !r.deleted) {
                 current.insert(key, record.value.clone());
             } else {
                 current.remove(&key);
             }
             validate_graph(&current, personal)?;
-            if let Some(record) = &remote {
+            if let Some(record) = &selected {
                 apply_record(&tx, record)?;
             } else {
                 remove_record(&tx, kind, id)?;
@@ -1326,6 +1409,9 @@ pub fn restore_file(root: &Path, expected: &str, path: &Path, snapshot: &Snapsho
         .ok_or_else(|| bad("Сервер не вернул личный проект"))?;
     database::restore_from_records(path, db, personal, |conn| {
         schema(conn)?;
+        if snapshot.requires_instruction_modules {
+            instructions::activate(conn)?;
+        }
         let mut records = snapshot.records.clone();
         records.sort_by_key(|r| match r.kind.as_str() {
             "project" => 0,
@@ -1541,6 +1627,273 @@ mod tests {
         }];
         move_capability(&mut after);
         after
+    }
+
+    #[test]
+    fn instruction_modules_offline_authoring_refuses_an_incapable_server() {
+        let f = Fixture::new();
+        let initial = f.store.request("instructions.v2.get", json!({})).unwrap();
+        f.store.request("instructions.v2.save",json!({
+            "expected_etag":initial["etag"],"request_id":Uuid::new_v4(),"value":initial["value"]
+        })).unwrap();
+        let mut server = f.empty();
+        assert!(prepare(f.dir.path(), &f.context, &server).is_err());
+        let (conn, _) = database::selected(f.dir.path()).unwrap();
+        assert!(instructions::active(&conn).unwrap());
+        let pending_table: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_pending')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if pending_table {
+            let count: i64 = conn
+                .query_row("SELECT count(*) FROM sync_pending", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, 0);
+        }
+        server.capabilities["instruction_modules_v1"] = json!(true);
+        let pending = prepare(f.dir.path(), &f.context, &server).unwrap();
+        assert_eq!(pending.request["requires_instruction_modules"], true);
+        assert!(
+            pending.request["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|change| change["value"]["format"] == "modules/1")
+        );
+    }
+
+    #[test]
+    fn instruction_modules_held_conflict_activates_format_without_overwriting_local_text() {
+        let f = Fixture::new();
+        let legacy = f.store.request("instructions.get", json!({})).unwrap();
+        f.store
+            .request(
+                "instructions.update",
+                json!({"expected_etag":legacy["etag"],
+            "request_id":Uuid::new_v4(),"text":"Старый текст"}),
+            )
+            .unwrap();
+        let mut acknowledged = f.baseline();
+        acknowledged.capabilities["instruction_modules_v1"] = json!(true);
+        let pending = prepare(f.dir.path(), &f.context, &acknowledged).unwrap();
+        let legacy = f.store.request("instructions.get", json!({})).unwrap();
+        f.store
+            .request(
+                "instructions.update",
+                json!({"expected_etag":legacy["etag"],
+            "request_id":Uuid::new_v4(),"text":"Локальный текст"}),
+            )
+            .unwrap();
+        let mut remote = acknowledged;
+        remote.requires_instruction_modules = true;
+        remote.revision += 1;
+        let record = remote
+            .records
+            .iter_mut()
+            .find(|r| r.kind == "template")
+            .unwrap();
+        record.revision = remote.revision;
+        record.value = json!({"format":"modules/1","value":{"scope":"global",
+            "book": instruction_modules::InstructionBook::from_legacy(Some("Серверный текст".into()))}});
+        let result = finish(f.dir.path(), &f.context, &pending, &remote).unwrap();
+        assert_eq!(result["conflicts"], 1);
+        let (conn, _) = database::selected(f.dir.path()).unwrap();
+        assert!(instructions::active(&conn).unwrap());
+        assert_eq!(
+            export(&conn).unwrap()["template:global"]["text"],
+            "Локальный текст"
+        );
+        let retained = conflicts(f.dir.path(), &f.context, f.server).unwrap();
+        assert_eq!(retained[0]["remote"]["value"]["format"], "modules/1");
+    }
+
+    #[test]
+    fn instruction_modules_conflict_choices_keep_structured_scope_and_retry_against_remote_revision()
+     {
+        for (choice, chosen) in [
+            ("local", "Локальный исходник"),
+            ("server", "Другой текст\r\n"),
+        ] {
+            let f = Fixture::new();
+            let legacy = f.store.request("instructions.get", json!({})).unwrap();
+            f.store
+                .request(
+                    "instructions.update",
+                    json!({"expected_etag":legacy["etag"],
+                "request_id":Uuid::new_v4(),"text":"Локальный исходник"}),
+                )
+                .unwrap();
+            let mut remote = f.baseline();
+            remote.capabilities["instruction_modules_v1"] = json!(true);
+            let cfg = f.store.request("instructions.v2.get", json!({})).unwrap();
+            f.store
+                .request(
+                    "instructions.v2.save",
+                    json!({"expected_etag":cfg["etag"],
+                "request_id":Uuid::new_v4(),"value":cfg["value"]}),
+                )
+                .unwrap();
+            let pending = prepare(f.dir.path(), &f.context, &remote).unwrap();
+            remote.revision += 1;
+            remote.requires_instruction_modules = true;
+            let record = remote
+                .records
+                .iter_mut()
+                .find(|r| r.kind == "template")
+                .unwrap();
+            record.revision = remote.revision;
+            record.value = json!({"text":"Другой текст\r\n"});
+            remote.conflicts = vec![json!({"kind":"template","id":"global","reason":"changed"})];
+            finish(f.dir.path(), &f.context, &pending, &remote).unwrap();
+            let conflict = conflicts(f.dir.path(), &f.context, f.server)
+                .unwrap()
+                .pop()
+                .unwrap();
+            resolve_with_confirmation(
+                f.dir.path(),
+                &f.context,
+                f.server,
+                "template",
+                "global",
+                &conflict_hash(&conflict),
+                choice,
+                false,
+            )
+            .unwrap();
+            assert!(
+                conflicts(f.dir.path(), &f.context, f.server)
+                    .unwrap()
+                    .is_empty()
+            );
+            let next = prepare(f.dir.path(), &f.context, &remote).unwrap();
+            let update = next.request["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["kind"] == "template")
+                .unwrap();
+            assert_eq!(update["base_revision"], remote.revision);
+            let doc: TemplateRecord = decode(update["value"].clone()).unwrap();
+            let TemplateRecord::Structured {
+                value: instruction_modules::InstructionValue::Global { book },
+                ..
+            } = doc
+            else {
+                panic!("expected structured book")
+            };
+            assert_eq!(book.render().unwrap(), chosen);
+        }
+    }
+
+    #[test]
+    fn instruction_modules_floor_restores_without_books_and_move_never_lowers_it() {
+        let f = Fixture::new();
+        let target = f.project();
+        let task = f.task(f.personal, "Перенос");
+        let mut snapshot = f.baseline();
+        snapshot.capabilities["instruction_modules_v1"] = json!(true);
+        snapshot.requires_instruction_modules = true;
+        assert!(
+            snapshot
+                .records
+                .iter()
+                .all(|record| record.kind != "template")
+        );
+        let peer = Fixture::new();
+        let restored = peer.dir.path().join("modules.sqlite3");
+        restore_file(peer.dir.path(), &peer.context, &restored, &snapshot).unwrap();
+        let info = peer
+            .store
+            .request(
+                "database.open",
+                json!({
+                    "path":restored,"request_id":Uuid::new_v4(),"expected_database":peer.context
+                }),
+            )
+            .unwrap();
+        let context = info["context"].as_str().unwrap();
+        let saved: TaskView = decode(
+            peer.store
+                .request(
+                    "tasks.get",
+                    json!({"project_id":f.personal,"task_id":task.task.id}),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        peer.store
+            .request("tasks.move", move_input(&saved, target))
+            .unwrap();
+        let (conn, _) = database::selected(peer.dir.path()).unwrap();
+        assert_eq!(
+            conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+                .unwrap(),
+            3
+        );
+        drop(conn);
+        let mut pristine = f.empty();
+        pristine.server_id = Uuid::new_v4();
+        pristine.capabilities["instruction_modules_v1"] = json!(true);
+        pristine.capabilities["task_move_v1"] = json!(true);
+        let pending = prepare(peer.dir.path(), context, &pristine).unwrap();
+        assert_eq!(pending.request["requires_instruction_modules"], true);
+        pristine
+            .capabilities
+            .as_object_mut()
+            .unwrap()
+            .remove("instruction_modules_v1");
+        assert!(prepare(peer.dir.path(), context, &pristine).is_err());
+    }
+
+    #[test]
+    fn instruction_modules_saved_after_pending_legacy_template_are_sent_after_exact_ack() {
+        let f = Fixture::new();
+        let initial = f.store.request("instructions.get", json!({})).unwrap();
+        f.store.request("instructions.update",json!({
+            "text":"Ранее сохранённый общий текст","expected_etag":initial["etag"],"request_id":Uuid::new_v4()
+        })).unwrap();
+        let mut empty = f.empty();
+        empty.capabilities["instruction_modules_v1"] = json!(true);
+        let pending = prepare(f.dir.path(), &f.context, &empty).unwrap();
+        assert_eq!(
+            pending.request["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["kind"] == "template")
+                .unwrap()["value"]["text"],
+            "Ранее сохранённый общий текст"
+        );
+        let legacy_ack = f.snapshot();
+        let cfg = f.store.request("instructions.v2.get", json!({})).unwrap();
+        f.store
+            .request(
+                "instructions.v2.save",
+                json!({"value":cfg["value"],"expected_etag":cfg["etag"],
+            "request_id":Uuid::new_v4()}),
+            )
+            .unwrap();
+        assert_eq!(
+            prepare(f.dir.path(), &f.context, &empty).unwrap().request,
+            pending.request
+        );
+        let outcome = finish(f.dir.path(), &f.context, &pending, &legacy_ack).unwrap();
+        assert_eq!(outcome["more_modules"], true);
+        assert_eq!(outcome["conflicts"], 0);
+        let mut current = legacy_ack;
+        current.capabilities["instruction_modules_v1"] = json!(true);
+        let next = prepare(f.dir.path(), &f.context, &current).unwrap();
+        assert_eq!(next.request["requires_instruction_modules"], true);
+        assert!(
+            next.request["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["kind"] == "template" && row["value"]["format"] == "modules/1")
+        );
     }
 
     #[test]

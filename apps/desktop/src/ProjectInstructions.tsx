@@ -1,109 +1,253 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { FileText, X } from 'lucide-react';
-import type { InstructionsSettings, InstructionsStatus } from '../../../packages/contracts';
-import { applyInstructions, getInstructions, getInstructionsStatus, normalizeError, saveInstructions } from './bridge';
+import type { InstructionBook, InstructionInspection, InstructionSettingsV2, InstructionValue } from '../../../packages/contracts';
+import { applyInstructions, getInstructions, getInstructionsStatus, normalizeError, previewInstructions, saveInstructions } from './bridge';
+import type { InstructionPublishRequest, InstructionSaveRequest } from './bridge';
 import styles from './App.module.css';
+import modules from './InstructionModules.module.css';
 import { BulkInstructionsDialog } from './BulkInstructionsDialog';
+import { CopyGlobalInstruction, InstructionModuleEditor } from './InstructionModuleEditor';
+import { SettingsLeaveContext } from './settingsLeave';
 
-export const instructionStates: Record<InstructionsStatus['status'], string> = {
-  missing: 'Инструкции не добавлены', current: 'Инструкции добавлены', outdated: 'Есть новая версия инструкций',
-  conflict: 'Файл изменён вручную', unavailable: 'Папка недоступна', read_only: 'Файл только для чтения',
+export const instructionStates: Record<InstructionInspection['status'], string> = {
+  missing: 'Инструкции не добавлены', current: 'Инструкции актуальны', outdated: 'Есть новая версия инструкций',
+  conflict: 'Файл требует проверки', unavailable: 'Папка недоступна', read_only: 'Файл только для чтения', excluded: 'Обновление недоступно',
 };
+
+type Draft = { value: InstructionValue; sourceEtag: string | null };
 
 export function DiscardDialog({ open, onStay, onDiscard }: { open: boolean; onStay: () => void; onDiscard: () => void }) {
   return <Dialog.Root open={open} onOpenChange={next => { if (!next) onStay(); }}><Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog} role="alertdialog">
-    <Dialog.Title className={styles.dialogTitle}>Есть несохранённый текст</Dialog.Title>
-    <Dialog.Description className={styles.dialogDescription}>Можно остаться и сохранить текст или продолжить без сохранения.</Dialog.Description>
+    <Dialog.Title className={styles.dialogTitle}>Есть несохранённые изменения</Dialog.Title>
+    <Dialog.Description className={styles.dialogDescription}>Можно остаться и сохранить изменения или продолжить без сохранения.</Dialog.Description>
     <div className={styles.dialogActions}><button type="button" className={styles.secondary} onClick={onStay}>Остаться</button><button type="button" className={styles.primary} onClick={onDiscard}>Продолжить без сохранения</button></div>
   </Dialog.Content></Dialog.Portal></Dialog.Root>;
+}
+
+function InstructionPreview({ book }: { book: InstructionBook }) {
+  const [snapshot, setSnapshot] = useState(book);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSnapshot(book), 180);
+    return () => window.clearTimeout(timer);
+  }, [book]);
+  const preview = useQuery({ queryKey: ['instructions-preview', snapshot], queryFn: () => previewInstructions(snapshot),
+    enabled: snapshot === book, gcTime: 0, staleTime: Infinity, retry: false });
+  const pending = snapshot !== book || preview.isPending;
+  const error = !pending && (preview.error ? normalizeError(preview.error).message : preview.data?.error);
+  return <section aria-label="Предпросмотр инструкций">
+    <h4>Предпросмотр инструкций</h4>
+    {pending ? <p role="status">Обновляем предпросмотр…</p>
+      : error ? <p className={styles.error} role="alert">{error} Отключите или исправьте модуль, чтобы применить шаблон.</p>
+      : preview.data?.text === '' ? <p className={styles.agentHint}>Модули не выбраны. Применение очистит управляемый блок. Другие части AGENTS.md сохранятся.</p>
+      : <pre className={modules.preview} aria-label="Текст предпросмотра">{preview.data?.text}</pre>}
+  </section>;
 }
 
 export function InstructionsEditor({ projectId, disabled = false, onDirtyChange, onBusyChange }: {
   projectId?: string; disabled?: boolean; onDirtyChange?: (dirty: boolean) => void; onBusyChange?: (busy: boolean) => void;
 }) {
   const client = useQueryClient();
-  const query = useQuery({ queryKey: ['instructions', projectId ?? 'global'], queryFn: () => getInstructions(projectId), refetchInterval: 2000, refetchIntervalInBackground: false });
-  const [base, setBase] = useState<InstructionsSettings | null>(null);
-  const [text, setText] = useState('');
-  const [inherited, setInherited] = useState(Boolean(projectId));
-  const global = useQuery({ queryKey: ['instructions', 'global'], queryFn: () => getInstructions(), enabled: Boolean(projectId && inherited), refetchInterval: projectId && inherited ? 2000 : false, refetchIntervalInBackground: false });
+  const key = ['instructions', projectId ?? 'global'];
+  const query = useQuery({ queryKey: key, queryFn: () => getInstructions(projectId), refetchInterval: 2000, refetchIntervalInBackground: false });
+  const [base, setBase] = useState<InstructionSettingsV2 | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [notice, setNotice] = useState('');
-  const [bulkTemplate, setBulkTemplate] = useState<InstructionsSettings | null>(null);
-  const attempts = useRef(new Map<string, string>());
-  const dirty = Boolean(base && (projectId && inherited ? !base.inherited : (projectId && base.inherited) || text !== base.effective_text));
-  function accept(value: InstructionsSettings) { setBase(value); setText(value.effective_text); setInherited(Boolean(projectId && value.inherited)); }
+  const [bulkTemplate, setBulkTemplate] = useState<InstructionSettingsV2 | null>(null);
+  const attempt = useRef<InstructionSaveRequest | null>(null);
+  const dirty = Boolean(base && draft && JSON.stringify(base.value) !== JSON.stringify(draft.value));
+  const remoteChanged = Boolean(base && query.data?.etag && query.data.etag !== base.etag);
+  const currentGlobal = query.data?.global ?? base?.global;
+  const value = draft?.value;
+  const inherited = value?.scope === 'project' && value.mode === 'inherit';
+  const book = value?.scope === 'global' ? value.book : inherited ? currentGlobal?.book : value?.own;
+
+  function accept(settings: InstructionSettingsV2) {
+    setBase(settings);
+    setDraft({ value: settings.value, sourceEtag: null });
+    attempt.current = null;
+  }
+
   const save = useMutation({
-    mutationFn: async () => {
-      if (!base) throw new Error('Настройки ещё не загружены');
-      const request = { ...(projectId ? { project_id: projectId } : {}), text: projectId && inherited ? null : text, expected_etag: base.etag };
-      const key = JSON.stringify(request); const id = attempts.current.get(key) ?? crypto.randomUUID(); attempts.current.set(key, id);
-      const result = await saveInstructions({ ...request, request_id: id }); attempts.current.delete(key); return result;
+    mutationFn: (request: InstructionSaveRequest) => saveInstructions(request),
+    onSuccess: async settings => {
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, settings);
+      accept(settings);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['instructions'] }),
+        client.invalidateQueries({ queryKey: ['instructions-status'] }),
+      ]);
+      setNotice('Шаблон сохранён.');
     },
-    onSuccess: async value => { accept(value); setNotice('Шаблон сохранён.'); await client.invalidateQueries({ queryKey: ['instructions'] }); await client.invalidateQueries({ queryKey: ['instructions-status'] }); },
+    onError: cause => { if (!normalizeError(cause).retryable) attempt.current = null; },
   });
-  useEffect(() => { if (query.data && !dirty && !save.isPending && !bulkTemplate && query.data.etag !== base?.etag) accept(query.data); }, [query.data, dirty, save.isPending, base?.etag, bulkTemplate]);
+  const locked = disabled || save.isPending || Boolean(bulkTemplate);
+  useEffect(() => {
+    if (query.data && !dirty && !save.isPending && !bulkTemplate && query.data.etag !== base?.etag) accept(query.data);
+  }, [query.data, dirty, save.isPending, base?.etag, bulkTemplate]);
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => { onBusyChange?.(save.isPending || Boolean(bulkTemplate)); }, [save.isPending, bulkTemplate, onBusyChange]);
+
+  function change(next: InstructionValue, sourceEtag = draft?.sourceEtag ?? null) {
+    setDraft({ value: next, sourceEtag });
+    setNotice('');
+    attempt.current = null;
+    save.reset();
+  }
+
+  function updateBook(next: InstructionBook) {
+    if (value?.scope === 'global') change({ ...value, book: next });
+    if (value?.scope === 'project') change({ ...value, own: next });
+  }
+
+  function submit() {
+    if (!base || !draft || !dirty || locked || (remoteChanged && !attempt.current)) return;
+    const request = attempt.current ?? {
+      ...(projectId ? { project_id: projectId } : {}),
+      value: draft.value, expected_etag: base.etag, request_id: crypto.randomUUID(),
+      ...(draft.sourceEtag ? { source_global_etag: draft.sourceEtag } : {}),
+    };
+    attempt.current = request;
+    save.mutate(request);
+  }
+
+  async function reload(keepDraft: boolean) {
+    const updated = await query.refetch();
+    if (updated.error || !updated.data) return;
+    if (keepDraft) {
+      if (!attempt.current) setBase(updated.data);
+    } else accept(updated.data);
+    save.reset();
+  }
+
   const error = save.error ?? query.error;
-  const id = `instructions-text-${projectId ?? 'global'}`;
+  const showReload = Boolean(error || (dirty && remoteChanged));
   return <section className={styles.instructionsEditor}>
-    <h3>{projectId ? 'Текст для этого проекта' : 'Общие инструкции для агентов'}</h3>
-    <p className={styles.agentHint}>{projectId ? 'По умолчанию используется общий шаблон. Сохранение шаблона не меняет AGENTS.md — примените его отдельной кнопкой ниже.' : 'Этот текст используется в проектах без собственного шаблона. Изменение не переписывает уже созданные AGENTS.md.'}</p>
+    <h3>{projectId ? 'Модули для этого проекта' : 'Общие инструкции для агентов'}</h3>
+    <p className={styles.agentHint}>{projectId ? 'Сохраните настройки и отдельно примените их к AGENTS.md.' : 'Общий шаблон используется в проектах, которые его наследуют. Сохранение не меняет AGENTS.md.'}</p>
     {query.isPending && <p>Загружаем инструкции…</p>}
-    {base && <form onSubmit={event => { event.preventDefault(); if (dirty && !disabled && !save.isPending && !bulkTemplate) save.mutate(); }}>
-      {projectId && <label className={styles.agentCheckbox}><input type="checkbox" checked={inherited} disabled={disabled || save.isPending || Boolean(bulkTemplate)} onChange={event => { if (!event.target.checked && inherited) setText(global.data?.effective_text ?? text); setInherited(event.target.checked); setNotice(''); save.reset(); }} />Использовать общий шаблон</label>}
-      <label htmlFor={id}>{projectId && inherited ? 'Общий шаблон' : 'Текст инструкций'}</label>
-      <textarea id={id} className={`${styles.agentInput} ${styles.instructionsText}`} value={inherited ? global.data?.effective_text ?? query.data?.effective_text ?? text : text} readOnly={inherited} disabled={disabled || save.isPending || Boolean(bulkTemplate)} onChange={event => { setText(event.target.value); setNotice(''); save.reset(); }} />
-      {query.data && query.data.etag !== base.etag && dirty && <p className={styles.warning}>Шаблон изменился в другом окне. Ваш текст сохранён в редакторе.</p>}
-      <button type="submit" className={styles.secondary} disabled={!dirty || disabled || save.isPending || Boolean(bulkTemplate) || (!inherited && !text.trim())}>{save.isPending ? 'Сохраняем…' : 'Сохранить шаблон'}</button>
+    {base && value && <form onSubmit={event => { event.preventDefault(); submit(); }}>
+      <fieldset className={modules.fieldset} disabled={locked}>
+        {value.scope === 'project' && <>
+          <label className={styles.agentCheckbox}>
+            <input type="checkbox" checked={inherited} disabled={inherited && !value.own && !currentGlobal}
+              onChange={event => {
+                if (event.target.checked) change({ ...value, mode: 'inherit' });
+                else if (value.own) change({ ...value, mode: 'own' });
+                else if (currentGlobal) change({ ...value, mode: 'own', own: currentGlobal.book }, currentGlobal.etag);
+              }} />Использовать общий шаблон
+          </label>
+          <p className={styles.agentHint}>{inherited ? 'При переходе на свой шаблон в проекте сохранится копия. Если у проекта уже есть своя копия, откроется она.' : 'Свой шаблон — независимая копия. Последующие изменения общего шаблона применяются только к наследующим проектам.'}</p>
+          <label className={styles.agentCheckbox}>
+            <input type="checkbox" checked={value.protected} onChange={event => change({ ...value, protected: event.target.checked })} />
+            Защитить проект от общего обновления
+          </label>
+        </>}
+        {book && <InstructionModuleEditor key={inherited ? 'inherit' : 'editable'} book={book} builtins={base.builtins} readOnly={inherited} onChange={updateBook} />}
+        {value.scope === 'project' && !inherited && book && currentGlobal && <CopyGlobalInstruction
+          global={currentGlobal} book={book} builtins={base.builtins} disabled={locked} sourceEtag={draft?.sourceEtag ?? null}
+          onCopy={(module, etag) => change({ ...value, own: { modules: book.modules.some(item => item.id === module.id)
+            ? book.modules.map(item => item.id === module.id ? module : item) : [...book.modules, module] } }, etag)} />}
+        {book && <InstructionPreview book={book} />}
+        {remoteChanged && dirty && <p className={styles.warning}>Шаблон изменился в другом окне. Черновик остался в редакторе.</p>}
+        <button type="submit" className={styles.secondary} disabled={!dirty || locked || (remoteChanged && !attempt.current)}>
+          {save.isPending ? 'Сохраняем…' : attempt.current ? 'Повторить сохранение' : 'Сохранить шаблон'}
+        </button>
+      </fieldset>
     </form>}
     {!projectId && <>
-      <button type="button" className={styles.secondary} disabled={disabled || dirty || save.isPending || !base || Boolean(bulkTemplate)} onClick={() => base && setBulkTemplate(base)}>Обновить в проектах</button>
+      <button type="button" className={styles.secondary} disabled={locked || dirty || !base} onClick={() => base && setBulkTemplate(base)}>Обновить в проектах</button>
       {dirty && <p className={styles.agentHint}>Сначала сохраните общий шаблон, затем обновите его в проектах.</p>}
-      {bulkTemplate && <BulkInstructionsDialog template={bulkTemplate} onClose={() => setBulkTemplate(null)} />}
+      {bulkTemplate && <BulkInstructionsDialog template={bulkTemplate} disabled={disabled} onClose={() => setBulkTemplate(null)} />}
     </>}
-    {error && <div role="alert" className={styles.error}><p>{normalizeError(error).message}</p><button type="button" className={styles.textButton} disabled={save.isPending} onClick={async () => { const updated = await query.refetch(); if (updated.data) { if (dirty) setBase(updated.data); else accept(updated.data); save.reset(); } }}>Обновить версию, сохранив мой текст</button></div>}
-    {notice && <p className={styles.notice}>{notice}</p>}
+    {showReload && <div role={error ? 'alert' : undefined} className={error ? styles.error : undefined}>
+      {error && <p>{normalizeError(error).message}</p>}
+      <button type="button" className={styles.textButton} disabled={locked} onClick={() => void reload(dirty)}>Перечитать версию, сохранив черновик</button>
+      {dirty && !attempt.current && <button type="button" className={styles.textButton} disabled={locked} onClick={() => void reload(false)}>Загрузить настройки без черновика</button>}
+    </div>}
+    {notice && <p className={styles.notice} role="status">{notice}</p>}
   </section>;
 }
 
-export function ProjectInstructions({ projectId, projectName, disabled = false }: { projectId: string; projectName: string; disabled?: boolean }) {
+function publishLabel(value?: InstructionInspection) {
+  if (value?.action === 'clear') return 'Очистить управляемый блок';
+  return value?.status === 'outdated' ? 'Обновить инструкции в AGENTS.md' : 'Создать / дополнить AGENTS.md';
+}
+
+export function ProjectInstructions({ projectId, projectName, disabled = false, onOpenChange }: {
+  projectId: string; projectName: string; disabled?: boolean; onOpenChange?: (open: boolean) => void;
+}) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [editorBusy, setEditorBusy] = useState(false);
-  const [discard, setDiscard] = useState(false);
+  const [discard, setDiscard] = useState<{ action: () => void } | null>(null);
   const [notice, setNotice] = useState('');
-  const attempts = useRef(new Map<string, string>());
-  const status = useQuery({ queryKey: ['instructions-status', projectId], queryFn: () => getInstructionsStatus(projectId), refetchInterval: 2000, refetchIntervalInBackground: false });
+  const [failedAttempt, setFailedAttempt] = useState<InstructionPublishRequest | null>(null);
+  const registerLeave = useContext(SettingsLeaveContext);
+  const statusKey = ['instructions-status', projectId];
+  const status = useQuery({ queryKey: statusKey, queryFn: () => getInstructionsStatus(projectId), refetchInterval: 2000, refetchIntervalInBackground: false });
   const apply = useMutation({
-    mutationFn: async () => {
-      const snapshot = status.data; if (!snapshot) throw new Error('Состояние файла ещё не загружено');
-      const request = { project_id: projectId, expected_file_etag: snapshot.file_etag, expected_template_etag: snapshot.template_etag };
-      const key = JSON.stringify(request); const id = attempts.current.get(key) ?? crypto.randomUUID(); attempts.current.set(key, id);
-      const result = await applyInstructions({ ...request, request_id: id }); attempts.current.delete(key); return result;
+    mutationFn: (request: InstructionPublishRequest) => applyInstructions(request),
+    onSuccess: async () => {
+      setFailedAttempt(null);
+      await client.invalidateQueries({ queryKey: statusKey });
+      setNotice('Управляемый блок AGENTS.md проверен и обновлён.');
     },
-    onSuccess: async value => { client.setQueryData(['instructions-status', projectId], value); setNotice('Инструкции добавлены в AGENTS.md.'); await status.refetch(); },
+    onError: (cause, request) => setFailedAttempt(normalizeError(cause).retryable ? request : null),
   });
   const busy = editorBusy || apply.isPending;
-  function close(next: boolean) { if (busy) return; if (!next && dirty) setDiscard(true); else { setOpen(next); setNotice(''); apply.reset(); } }
-  const state = status.data?.status;
+  function show(next: boolean) { setOpen(next); setNotice(''); apply.reset(); }
+  function close(next: boolean) {
+    if (busy) return;
+    if (!next && dirty) setDiscard({ action: () => show(false) });
+    else show(next);
+  }
+  useEffect(() => {
+    if (!open) return;
+    onOpenChange?.(true);
+    return () => onOpenChange?.(false);
+  }, [open, onOpenChange]);
+  useEffect(() => {
+    if (!open || !registerLeave) return;
+    registerLeave(action => {
+      if (busy) return;
+      if (dirty) setDiscard({ action: () => { show(false); action(); } }); else action();
+    });
+    return () => registerLeave(null);
+  }, [open, registerLeave, busy, dirty]);
+
+  const inspection = status.data;
+  const state = inspection?.status;
+  const publishLocked = disabled || busy || dirty;
+  function publish() {
+    if (publishLocked) return;
+    if (failedAttempt) {
+      setNotice('');
+      apply.mutate(failedAttempt);
+    } else if (inspection?.ticket && inspection.action !== 'none') {
+      setNotice('');
+      apply.mutate({ ticket: inspection.ticket, request_id: crypto.randomUUID() });
+    }
+  }
   return <>
-    <div className={styles.projectInstructions}><button type="button" className={styles.textButton} disabled={disabled} onClick={() => setOpen(true)}><FileText size={16} />AGENTS.md</button><span>{state ? instructionStates[state] : status.error ? 'Не удалось проверить AGENTS.md' : 'Проверяем AGENTS.md…'}</span></div>
+    <div className={styles.projectInstructions}><button type="button" className={styles.textButton} disabled={disabled} onClick={() => show(true)}><FileText size={16} />AGENTS.md</button><span>{state ? instructionStates[state] : status.error ? 'Не удалось проверить AGENTS.md' : 'Проверяем AGENTS.md…'}</span></div>
     <Dialog.Root open={open} onOpenChange={close}><Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={`${styles.dialog} ${styles.settingsDialog}`}>
       <Dialog.Title className={styles.dialogTitle}>Инструкции агента · {projectName}</Dialog.Title>
-      <Dialog.Description className={styles.dialogDescription}>Добавьте правила работы с задачами через MCP в AGENTS.md проекта. Остальное содержимое файла сохраняется.</Dialog.Description>
+      <Dialog.Description className={styles.dialogDescription}>Настройте модули инструкций для проекта. Применение затрагивает только управляемый блок AGENTS.md.</Dialog.Description>
       <button type="button" className={styles.closeButton} aria-label="Закрыть инструкции проекта" disabled={busy} onClick={() => close(false)}><X size={18} /></button>
       <InstructionsEditor projectId={projectId} disabled={disabled || apply.isPending} onDirtyChange={setDirty} onBusyChange={setEditorBusy} />
-      <section className={styles.settingsSection}><h3>Файл AGENTS.md</h3><p>{state ? instructionStates[state] : 'Проверяем состояние…'}</p><p className={styles.agentHint}>{status.data?.message}</p><code className={styles.databasePath}>{status.data?.path}</code>
-        {dirty && <p className={styles.agentHint}>Сначала сохраните шаблон, затем добавьте его в файл.</p>}
-        <button type="button" className={styles.primary} disabled={disabled || busy || dirty || !status.data || !['missing', 'outdated'].includes(status.data.status)} onClick={() => { setNotice(''); apply.mutate(); }}>{apply.isPending ? 'Добавляем…' : state === 'outdated' ? 'Обновить инструкции в AGENTS.md' : 'Создать / дополнить AGENTS.md'}</button>
-        {(apply.error ?? status.error) && <div role="alert" className={styles.error}><p>{normalizeError(apply.error ?? status.error).message}</p><button type="button" className={styles.textButton} disabled={busy} onClick={() => { apply.reset(); void status.refetch(); }}>Проверить файл заново</button></div>}
-        {notice && <p className={styles.notice}>{notice}</p>}
+      <section className={styles.settingsSection}><h3>Файл AGENTS.md</h3><p>{state ? instructionStates[state] : 'Проверяем состояние…'}</p><p className={styles.agentHint}>{inspection?.message}</p><code className={styles.databasePath}>{inspection?.path}</code>
+        {dirty && <p className={styles.agentHint}>Сначала сохраните шаблон, затем примените его.</p>}
+        <button type="button" className={styles.primary} disabled={publishLocked || (!failedAttempt && (!inspection?.ticket || inspection.action === 'none' || Boolean(status.error) || Boolean(apply.error)))}
+          onClick={publish}>{apply.isPending ? 'Применяем…' : failedAttempt ? 'Повторить отправку' : publishLabel(inspection)}</button>
+        {(apply.error ?? status.error) && <div role="alert" className={styles.error}><p>{normalizeError(apply.error ?? status.error).message}</p><button type="button" className={styles.textButton}
+          disabled={busy || disabled} onClick={async () => { const updated = await status.refetch(); if (!updated.error && !failedAttempt) apply.reset(); }}>Проверить файл заново</button></div>}
+        {notice && <p className={styles.notice} role="status">{notice}</p>}
       </section>
     </Dialog.Content></Dialog.Portal></Dialog.Root>
-    <DiscardDialog open={discard} onStay={() => setDiscard(false)} onDiscard={() => { setDiscard(false); setDirty(false); setOpen(false); }} />
+    <DiscardDialog open={Boolean(discard)} onStay={() => setDiscard(null)} onDiscard={() => { const action = discard?.action; setDiscard(null); setDirty(false); action?.(); }} />
   </>;
 }

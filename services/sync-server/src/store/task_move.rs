@@ -226,6 +226,7 @@ fn apply_proposal(
     move_seq: u64,
 ) -> Result<Value> {
     validate_changes(&input.changes)?;
+    instruction_modules::validate_floor(input)?;
     let id = operation.id();
     let seen: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM task_moves WHERE id=?1)",
@@ -246,6 +247,11 @@ fn apply_proposal(
         let key = format!("{}:{}", change.kind, change.id);
         if revision_at(&key) != change.base_revision {
             return Err(Error::bad("A pre-move record revision changed"));
+        }
+        if instruction_modules::is_downgrade(change, prior.get(&key).copied()) {
+            return Err(Error::bad(
+                "Pre-move changes cannot replace instruction modules with legacy text",
+            ));
         }
         if references_retired(change, retired) {
             return Err(Error::bad(
@@ -445,5 +451,6 @@ fn apply_proposal(
     {
         return Err(Error::bad("Move would leave invalid recurrence history"));
     }
+    instruction_modules::activate(conn, input.requires_instruction_modules == Some(true))?;
     append_event(conn, event, move_seq, applied)
 }

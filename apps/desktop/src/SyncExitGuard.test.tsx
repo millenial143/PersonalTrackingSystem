@@ -6,9 +6,10 @@ import { SyncExitGuard } from './SyncExitGuard';
 import { useCardWindowClose } from './cardWindowClose';
 import { ApplicationSettingsDialog } from './DatabaseSettings';
 import userEvent from '@testing-library/user-event';
+import { previewTestBook, testBook, testGlobal } from './instructionTestFixtures';
 
 const native = vi.hoisted(() => ({ isTauri: vi.fn(), onCloseRequested: vi.fn(), destroy: vi.fn(), stop: vi.fn() }));
-const api = vi.hoisted(() => ({ syncRequest: vi.fn(), getInstructions: vi.fn(), setTrayExitReady: vi.fn() }));
+const api = vi.hoisted(() => ({ syncRequest: vi.fn(), getInstructions: vi.fn(), previewInstructions: vi.fn(), setTrayExitReady: vi.fn() }));
 vi.mock('@tauri-apps/api/core', async original => ({ ...await original<typeof import('@tauri-apps/api/core')>(), isTauri: native.isTauri }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => native }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), isDesktop: true, ...api }));
@@ -18,7 +19,8 @@ beforeEach(() => {
   native.onCloseRequested.mockImplementation(async listener => { close = listener; return native.stop; });
   api.syncRequest.mockResolvedValue({ skipped: false });
   api.setTrayExitReady.mockResolvedValue(undefined);
-  api.getInstructions.mockResolvedValue({ project_id: null, text: '', effective_text: '', inherited: false, etag: 'instructions' });
+  api.getInstructions.mockResolvedValue(testGlobal());
+  api.previewInstructions.mockResolvedValue(previewTestBook(testBook));
 });
 function Card() { useCardWindowClose(action => action()); return <p>Карточка</p>; }
 function mount(requestLeave: (action: () => void) => void = action => action(), children: ReactNode = <Card />) {

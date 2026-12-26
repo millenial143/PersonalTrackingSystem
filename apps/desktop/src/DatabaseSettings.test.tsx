@@ -5,8 +5,9 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import type { DatabaseInfo, ProjectView, TaskView, TaskPatch } from '../../../packages/contracts';
 import { Tracker, createQueryClient } from './App';
 import { DatabaseSettings, DatabaseWorkspace } from './DatabaseSettings';
+import { previewTestBook, testBook, testGlobal } from './instructionTestFixtures';
 
-const api = vi.hoisted(() => ({ getDatabase: vi.fn(), adoptDatabaseContext: vi.fn(), chooseDatabaseFile: vi.fn(), changeDatabase: vi.fn(), getInstructions: vi.fn(), bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), patchTask: vi.fn(), createTask: vi.fn() }));
+const api = vi.hoisted(() => ({ getDatabase: vi.fn(), adoptDatabaseContext: vi.fn(), chooseDatabaseFile: vi.fn(), changeDatabase: vi.fn(), getInstructions: vi.fn(), previewInstructions: vi.fn(), listenProjectActivation: vi.fn(), claimProjectActivation: vi.fn(), bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), patchTask: vi.fn(), createTask: vi.fn() }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), ...api, isDesktop: true }));
 const db = (id: string): DatabaseInfo => ({ database_id: id, path: `/tmp/${id}.sqlite3`, schema_version: 1, context: `context-${id}`, available: true, message: null });
 const a = db('a'); const b = db('b');
@@ -37,7 +38,10 @@ beforeEach(() => {
     else createdTasks = createdTasks.map(item => item.task.id === view.task.id ? saved : item);
     return structuredClone(saved);
   });
-  api.getInstructions.mockResolvedValue({ project_id: null, text: 'Общие правила', effective_text: 'Общие правила', inherited: false, etag: 'instructions' });
+  api.getInstructions.mockResolvedValue(testGlobal());
+  api.previewInstructions.mockResolvedValue(previewTestBook(testBook));
+  api.listenProjectActivation.mockResolvedValue(vi.fn());
+  api.claimProjectActivation.mockResolvedValue(null);
   api.chooseDatabaseFile.mockResolvedValue('/tmp/b.sqlite3');
   api.changeDatabase.mockImplementation(async mode => { if (mode !== 'export') { active = b; stored = task('Задача базы B'); } return b; });
 });

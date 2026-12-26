@@ -113,8 +113,9 @@ export function DatabaseSettings({ database, onChanged, beforeSwitch, recovery =
   </section>;
 }
 
-export function ApplicationSettingsDialog({ open, onOpenChange, database, onChanged, beforeSwitch }: {
+export function ApplicationSettingsDialog({ open, onOpenChange, database, onChanged, beforeSwitch, instructionsDisabled = false }: {
   open: boolean; onOpenChange: (open: boolean) => void; database: DatabaseInfo; onChanged: (info: DatabaseInfo) => Promise<void>; beforeSwitch: (action: () => void) => void;
+  instructionsDisabled?: boolean;
 }) {
   const [dirty, setDirty] = useState(false);
   const [syncDirty, setSyncDirty] = useState(false);
@@ -139,7 +140,7 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
       <SyncSettings disabled={databaseBusy || editorBusy} onBusyChange={setSyncBusy} onDirtyChange={setSyncDirty} onDatabaseChanged={onChanged} beforeRestore={action => { if (dirty) setPending({ action: () => beforeSwitch(action) }); else beforeSwitch(action); }} />
       <TaskDisplaySettings disabled={busy} />
       <TooltipSettings disabled={busy} />
-      <InstructionsEditor disabled={databaseBusy || syncBusy} onDirtyChange={setDirty} onBusyChange={setEditorBusy} />
+      <InstructionsEditor disabled={databaseBusy || syncBusy || instructionsDisabled} onDirtyChange={setDirty} onBusyChange={setEditorBusy} />
     </Dialog.Content></Dialog.Portal></Dialog.Root>
     <DiscardDialog open={Boolean(pending)} onStay={() => setPending(null)} onDiscard={() => { const action = pending?.action; setPending(null); setDirty(false); setSyncDirty(false); action?.(); }} />
   </>;

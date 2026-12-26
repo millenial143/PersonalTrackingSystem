@@ -107,8 +107,13 @@ struct SnapshotQuery {
     after_move_seq: Option<u64>,
 }
 
-fn accepts_task_move(headers: &HeaderMap) -> bool {
-    headers.get("x-pts-task-move").is_some_and(|v| v == "1")
+fn sync_capabilities(headers: &HeaderMap) -> store::ClientCapabilities {
+    let accepts = |name| headers.get(name).is_some_and(|value| value == "1");
+    store::ClientCapabilities {
+        recurrence: accepts("x-pts-recurrence-fence"),
+        task_move: accepts("x-pts-task-move"),
+        instruction_modules: accepts("x-pts-instruction-modules"),
+    }
 }
 
 async fn snapshot(
@@ -118,7 +123,7 @@ async fn snapshot(
 ) -> Result<Json<Value>> {
     Ok(Json(store::client_snapshot(
         &mut *s.lock()?,
-        accepts_task_move(&headers),
+        sync_capabilities(&headers),
         query.after_move_seq,
     )?))
 }
@@ -141,15 +146,11 @@ async fn sync(
     input: std::result::Result<Json<SyncRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>> {
     let Json(input) = input.map_err(json_error)?;
-    let accepts_recurrence = headers
-        .get("x-pts-recurrence-fence")
-        .is_some_and(|v| v == "1");
     Ok(Json(store::client_sync(
         &mut *s.lock()?,
         &d.id,
         input,
-        accepts_recurrence,
-        accepts_task_move(&headers),
+        sync_capabilities(&headers),
     )?))
 }
 #[derive(Deserialize)]

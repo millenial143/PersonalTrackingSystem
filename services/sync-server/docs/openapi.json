@@ -177,6 +177,7 @@
         "description": "Full logical record snapshot, including tombstones. Maximum 64 MiB / 50000 records. Missing records do not imply deletion. Local device paths and secrets are excluded. Task move cursor, journal and retired keys describe the same snapshot.\n\nRole: desktop only.",
         "parameters": [
           { "$ref": "#/components/parameters/TaskMoveSupport" },
+          { "$ref": "#/components/parameters/InstructionModulesSupport" },
           {
             "name": "after_move_seq",
             "in": "query",
@@ -216,7 +217,7 @@
             }
           },
           "409": {
-            "description": "TASK_MOVE_UPGRADE_REQUIRED. A task move or seed already activated the desktop compatibility gate.",
+            "description": "TASK_MOVE_UPGRADE_REQUIRED or INSTRUCTION_MODULES_UPGRADE_REQUIRED. A committed feature requires compatible desktop clients.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -269,6 +270,7 @@
         "summary": "Apply record changes with CAS",
         "parameters": [
           { "$ref": "#/components/parameters/TaskMoveSupport" },
+          { "$ref": "#/components/parameters/InstructionModulesSupport" },
           {
             "name": "X-PTS-Recurrence-Fence",
             "in": "header",
@@ -313,7 +315,7 @@
             }
           },
           "409": {
-            "description": "Conflict, database identity mismatch, changed idempotency request or TASK_MOVE_UPGRADE_REQUIRED.",
+            "description": "Conflict, database identity mismatch, changed idempotency request, TASK_MOVE_UPGRADE_REQUIRED or INSTRUCTION_MODULES_UPGRADE_REQUIRED.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1814,6 +1816,13 @@
         "required": false,
         "description": "Set to 1 for task move support. Required for move or seed requests and for desktop task snapshots and sync after the first committed move or seed.",
         "schema": { "type": "string", "enum": ["1"] }
+      },
+      "InstructionModulesSupport": {
+        "name": "X-PTS-Instruction-Modules",
+        "in": "header",
+        "required": false,
+        "description": "Set to 1 for instruction module support. Required to activate the floor and thereafter for current desktop task snapshots and writes. Historical exact receipts from before the floor can still replay without this header.",
+        "schema": { "type": "string", "enum": ["1"] }
       }
     },
     "securitySchemes": {
@@ -1908,6 +1917,10 @@
               "task_move_v1": {
                 "type": "boolean",
                 "description": "Supports atomic task relocation, retired addresses and move journal cursors."
+              },
+              "instruction_modules_v1": {
+                "type": "boolean",
+                "description": "Supports structured instruction templates and the durable compatibility floor."
               },
               "recording_task_categories": {
                 "type": "array",
@@ -2407,15 +2420,105 @@
       },
       "TemplateValue": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string",
-            "description": "At most 65536 UTF-8 bytes."
+            "description": "Legacy opaque text, at most 65536 UTF-8 bytes. Text is preserved exactly."
           }
         },
         "required": [
           "text"
         ]
+      },
+      "StructuredTemplateValue": {
+        "type": "object",
+        "required": ["format", "value"],
+        "additionalProperties": false,
+        "description": "Portable module settings without rendered text or local file state. Use global scope for template:global and project scope for a project UUID.",
+        "properties": {
+          "format": { "type": "string", "enum": ["modules/1"] },
+          "value": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["scope", "book"],
+                "additionalProperties": false,
+                "properties": {
+                  "scope": { "type": "string", "enum": ["global"] },
+                  "book": { "$ref": "#/components/schemas/InstructionBook" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["scope", "mode", "protected"],
+                "additionalProperties": false,
+                "properties": {
+                  "scope": { "type": "string", "enum": ["project"] },
+                  "mode": { "type": "string", "enum": ["inherit", "own"] },
+                  "own": {
+                    "description": "Own book or null. Required in own mode and retained independently in inherit mode.",
+                    "oneOf": [
+                      { "$ref": "#/components/schemas/InstructionBook" },
+                      { "$ref": "#/components/schemas/Null" }
+                    ]
+                  },
+                  "protected": { "type": "boolean", "description": "Excluded from bulk application of global instructions." }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "InstructionBook": {
+        "type": "object",
+        "required": ["modules"],
+        "additionalProperties": false,
+        "description": "Ordered book, at most 400 KiB encoded. Contains each builtin exactly once and at most one legacy entry.",
+        "properties": {
+          "modules": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 64,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["kind", "id", "enabled"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": { "type": "string", "enum": ["builtin"] },
+                    "id": { "type": "string", "enum": ["tracker-v1", "workflow-v1", "revisions-v1", "categories-v1"] },
+                    "enabled": { "type": "boolean" }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["kind", "id", "enabled", "title", "text"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": { "type": "string", "enum": ["custom"] },
+                    "id": { "type": "string", "format": "uuid" },
+                    "enabled": { "type": "boolean" },
+                    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+                    "text": { "type": "string", "description": "At most 65536 UTF-8 bytes, without managed markers." }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["kind", "id", "enabled", "text"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": { "type": "string", "enum": ["legacy"] },
+                    "id": { "type": "string", "enum": ["legacy"] },
+                    "enabled": { "type": "boolean" },
+                    "text": { "type": "string", "description": "Opaque legacy text, at most 65536 UTF-8 bytes." }
+                  }
+                }
+              ]
+            }
+          }
+        }
       },
       "RecordValue": {
         "oneOf": [
@@ -2430,6 +2533,9 @@
           },
           {
             "$ref": "#/components/schemas/TemplateValue"
+          },
+          {
+            "$ref": "#/components/schemas/StructuredTemplateValue"
           },
           {
             "$ref": "#/components/schemas/Null"
@@ -2551,6 +2657,9 @@
               },
               "task_move_v1": {
                 "type": "boolean"
+              },
+              "instruction_modules_v1": {
+                "type": "boolean"
               }
             }
           },
@@ -2560,6 +2669,11 @@
             "items": {
               "$ref": "#/components/schemas/RecurrenceStatus"
             }
+          },
+          "requires_instruction_modules": {
+            "type": "boolean",
+            "default": false,
+            "description": "Durable compatibility floor. True after activation even if all structured templates are removed. A historical receipt can precede activation."
           },
           "move_seq": {
             "type": "integer",
@@ -2625,6 +2739,10 @@
             "format": "int64",
             "minimum": 0,
             "description": "Last task move sequence incorporated locally. Defaults to zero and must match the server cursor for a new write."
+          },
+          "requires_instruction_modules": {
+            "type": "boolean",
+            "description": "Set to true for structured template changes or to preserve the feature floor during restore or rebinding. Activation requires X-PTS-Instruction-Modules: 1. Valid ordinary sync commits the floor even when individual changes conflict and no records are written. A stale cursor or refused move does not activate the floor. False or omitted cannot clear a committed floor."
           },
           "move_v1": {
             "oneOf": [

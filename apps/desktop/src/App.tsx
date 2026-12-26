@@ -68,6 +68,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const [connectOpen, setConnectOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [projectInstructionsOpen, setProjectInstructionsOpen] = useState(false);
   const [cardBusy, setCardBusy] = useState(false);
   const [movePending, setMovePending] = useState(false);
   const [moveError, setMoveError] = useState<ApiError | null>(null);
@@ -327,7 +328,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   }
   function selectProject(id: string) { requestPageChange(() => showProject(id)); }
   const database = databaseSession?.database.context;
-  const canActivateProject = useEffectEvent(() => !navigationDisabled && !moveInFlight.current && !settingsOpen && !agentOpen && !connectOpen);
+  const canActivateProject = useEffectEvent(() => !navigationDisabled && !moveInFlight.current && !settingsOpen && !projectInstructionsOpen && !agentOpen && !connectOpen);
   const acceptActivation = useEffectEvent(async (context: string, active: () => boolean) => {
     const request = await claimProjectActivation(context);
     if (!request) return;
@@ -448,7 +449,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
         <button id="refresh-tasks-button" type="button" className={styles.iconButton} aria-label="Обновить задачи" title="Обновить задачи" disabled={writing || manualRefreshing} onClick={() => { changeOrder.reset(); void refresh(); }}><RefreshCw size={18} className={manualRefreshing ? styles.spinning : ''} /></button>
         {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={createNewTask}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : 'Добавить задачу'}</button></Tooltip>}
       </header>
-      {!overview && selected && selected.project_id !== projects.data?.personal_project_id && <ProjectInstructions key={selected.project_id} projectId={selected.project_id} projectName={selected.name} disabled={writing} />}
+      {!overview && selected && selected.project_id !== projects.data?.personal_project_id && <ProjectInstructions key={selected.project_id} projectId={selected.project_id} projectName={selected.name} disabled={writing} onOpenChange={setProjectInstructionsOpen} />}
       {projects.isPending && <p role="status" className={styles.loading}>Открываем локальные проекты…</p>}
       {projects.error && <ErrorMessage error={projects.error} retry={() => void refresh()} />}
       {!projects.isPending && !selected && <div className={styles.empty}><h3>Нет доступных проектов</h3><p>Подключите папку проекта или восстановите доступ к диску. Доступные проекты появятся автоматически.</p></div>}
@@ -515,7 +516,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       </>}
     </main>
     <AgentSettingsDialog open={agentOpen} onOpenChange={setAgentOpen} projects={projects.data?.projects ?? []} />
-    {databaseSession && <ApplicationSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} database={databaseSession.database} onChanged={databaseSession.adopt} beforeSwitch={requestDatabaseChange} />}
+    {databaseSession && <ApplicationSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} database={databaseSession.database} onChanged={databaseSession.adopt} beforeSwitch={requestDatabaseChange} instructionsDisabled={databaseBlocked} />}
     <ConnectProjectDialog open={connectOpen} onOpenChange={setConnectOpen} onConnected={connectedProject} />
     {completionToast && <div role="status" className={styles.completionToast}>Для завершения задачи, заполните итог</div>}
   </div></TaskDragProvider></SyncExitGuard>;

@@ -54,6 +54,7 @@ fn concurrent_parent_changes_return_a_receipted_dependency_conflict() {
         recurrence_bases: Default::default(),
         accepted_move_seq: None,
         move_v1: None,
+        requires_instruction_modules: None,
     };
     let x_from = task(project, x, None, "X");
     let y_from = task(project, y, None, "Y");
@@ -137,6 +138,7 @@ fn invalid_first_upload_leaves_no_binding_or_receipt() {
         recurrence_bases: Default::default(),
         accepted_move_seq: None,
         move_v1: None,
+        requires_instruction_modules: None,
     };
     let error = store::sync(&mut conn, "A", request.clone(), true).unwrap_err();
     assert_eq!(error.code, "INVALID_DATA");
@@ -168,6 +170,7 @@ fn graph_rejection_returns_compact_hints_for_new_records_and_recurrence_families
         recurrence_bases,
         accepted_move_seq: None,
         move_v1: None,
+        requires_instruction_modules: None,
     };
     let mut series = task(project, master, None, "Daily series");
     series["description"] = json!("s".repeat(65_536));

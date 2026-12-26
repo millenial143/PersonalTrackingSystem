@@ -1,0 +1,12 @@
+.book, .import { margin: 12px 0; }
+.list { list-style: none; padding: 0; margin: 0 0 8px; }
+.module { padding: 4px 0; border-bottom: 1px solid var(--line); }
+.row, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.row { justify-content: space-between; }
+.row span { min-width: 0; overflow-wrap: anywhere; }
+.actions select { flex: 1 1 13rem; min-width: 0; width: auto; }
+.fields, .confirm { display: grid; gap: 6px; margin: 8px 0; }
+.fields textarea { resize: vertical; }
+.fields button { justify-self: start; }
+.preview { border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 18rem; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }

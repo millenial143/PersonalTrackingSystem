@@ -221,6 +221,8 @@ fn is_mutation(method: &str) -> bool {
             | "tasks.reorder"
             | "instructions.update"
             | "instructions.apply"
+            | "instructions.v2.save"
+            | "instructions.v2.publish"
     )
 }
 // Preserve request replay across additive DTO fields without rewriting receipts.

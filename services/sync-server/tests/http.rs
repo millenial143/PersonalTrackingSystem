@@ -41,6 +41,7 @@ async fn harness(models: Option<Models>) -> Harness {
         recurrence_bases: Default::default(),
         accepted_move_seq: None,
         move_v1: None,
+        requires_instruction_modules: None,
         request_id: Uuid::new_v4(),
         database_id: database,
         personal_project_id: personal.id,

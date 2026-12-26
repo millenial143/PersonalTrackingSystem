@@ -30,3 +30,8 @@ Desktop storage and sync-server use this same planner for branch membership,
 recurrence history, merged orders and portable file link rewrites. The server
 uses the planner after validating ordinary pre-move changes. The repository
 commit containing this note identifies the copied module.
+
+Instruction modules compatibility backport (26 December 2026): copied
+`crates/domain/src/instruction_modules.rs` and `instruction_defaults.md` verbatim.
+The server uses the same portable template codec and scope validation as desktop
+storage. The repository commit containing this note identifies the copied files.

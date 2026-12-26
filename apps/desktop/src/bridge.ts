@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import type { AccessCreate, AccessList, AccessRevoke, AccessUpdate, ApiError, ApplyInstructions, CreateTask, DatabaseInfo, Dashboard, DashboardQuery, InstructionsSettings, InstructionsStatus, ReorderTask, TaskOrderResult, TaskPatch, ProfileView, ProjectsListResult, ProjectView, TasksListResult, TaskView, UpdateInstructions } from '../../../packages/contracts';
+import type { AccessCreate, AccessList, AccessRevoke, AccessUpdate, ApiError, CreateTask, DatabaseInfo, Dashboard, DashboardQuery, InstructionBook, InstructionInspection, InstructionIntent, InstructionPreview, InstructionSettingsV2, PublishInstructionsV2, SaveInstructionsV2, ReorderTask, TaskOrderResult, TaskPatch, ProfileView, ProjectsListResult, ProjectView, TasksListResult, TaskView } from '../../../packages/contracts';
 
 export type { ApiError, ProjectView, TaskView } from '../../../packages/contracts';
 export const isDesktop = isTauri();
@@ -77,10 +77,13 @@ export async function syncRequest<T>(method: string, params: Record<string, unkn
 }
 export function chooseDatabaseFile(mode: 'create' | 'open' | 'export'): Promise<string | null> { return invoke('choose_database_file', { mode }); }
 export function changeDatabase(mode: 'create' | 'open' | 'export', path: string, requestId: string): Promise<DatabaseInfo> { return request(`database.${mode}`, { path, request_id: requestId }); }
-export function getInstructions(projectId?: string): Promise<InstructionsSettings> { return request('instructions.get', { ...(projectId ? { project_id: projectId } : {}) }); }
-export function saveInstructions(params: UpdateInstructions): Promise<InstructionsSettings> { return request('instructions.update', params); }
-export function getInstructionsStatus(projectId: string): Promise<InstructionsStatus> { return request('instructions.status', { project_id: projectId }); }
-export function applyInstructions(params: ApplyInstructions): Promise<InstructionsStatus> { return request('instructions.apply', params); }
+export type InstructionSaveRequest = SaveInstructionsV2;
+export type InstructionPublishRequest = PublishInstructionsV2;
+export function getInstructions(projectId?: string): Promise<InstructionSettingsV2> { return request('instructions.v2.get', { ...(projectId ? { project_id: projectId } : {}) }); }
+export function previewInstructions(book: InstructionBook): Promise<InstructionPreview> { return request('instructions.v2.preview', { book }); }
+export function saveInstructions(params: InstructionSaveRequest): Promise<InstructionSettingsV2> { return request('instructions.v2.save', params); }
+export function getInstructionsStatus(projectId: string, intent: InstructionIntent = { kind: 'direct' }): Promise<InstructionInspection> { return request('instructions.v2.inspect', { project_id: projectId, intent }); }
+export function applyInstructions(params: InstructionPublishRequest): Promise<InstructionInspection> { return request('instructions.v2.publish', params); }
 export function getDashboard(query: DashboardQuery): Promise<Dashboard> { return request('dashboard.get', query); }
 export function listTasks(projectId: string, cursor?: string): Promise<TasksListResult> {
   return request('tasks.list', { project_id: projectId, include_done: true, limit: 100, ...(cursor ? { cursor } : {}) });

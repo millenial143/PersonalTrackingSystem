@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InstructionInspection",
+  "type": "object",
+  "properties": {
+    "action": {
+      "$ref": "#/$defs/InstructionAction"
+    },
+    "message": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "project_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "protected": {
+      "type": "boolean"
+    },
+    "status": {
+      "$ref": "#/$defs/InstructionInspectionStatus"
+    },
+    "ticket": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InstructionTicket"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "action",
+    "message",
+    "path",
+    "project_id",
+    "protected",
+    "status",
+    "ticket"
+  ],
+  "$defs": {
+    "InstructionAction": {
+      "type": "string",
+      "enum": [
+        "write",
+        "clear",
+        "none"
+      ]
+    },
+    "InstructionInspectionStatus": {
+      "type": "string",
+      "enum": [
+        "missing",
+        "current",
+        "outdated",
+        "conflict",
+        "unavailable",
+        "read_only",
+        "excluded"
+      ]
+    },
+    "InstructionIntent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "direct"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "global_etag": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bulk"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "global_etag"
+          ]
+        }
+      ]
+    },
+    "InstructionTicket": {
+      "type": "object",
+      "properties": {
+        "file_etag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "intent": {
+          "$ref": "#/$defs/InstructionIntent"
+        },
+        "project_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "template_etag": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file_etag",
+        "intent",
+        "project_id",
+        "template_etag"
+      ]
+    }
+  }
+}

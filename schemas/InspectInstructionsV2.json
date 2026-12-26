@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InspectInstructionsV2",
+  "type": "object",
+  "properties": {
+    "intent": {
+      "$ref": "#/$defs/InstructionIntent"
+    },
+    "project_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "project_id",
+    "intent"
+  ],
+  "$defs": {
+    "InstructionIntent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "direct"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "global_etag": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bulk"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "global_etag"
+          ]
+        }
+      ]
+    }
+  }
+}
