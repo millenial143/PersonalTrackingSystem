@@ -22,6 +22,8 @@
 
 ## Android и сервисы
 
+Начните с `./deploy.sh` и [короткого маршрута установки](docs/DEPLOYMENT_QUICKSTART.md). Помощник связывает настройку ПК, сервера, обработки и Android; отдельные инструкции ниже содержат подробности.
+
 Для Android и сервисов доступны исходный код, документация и инструменты подготовки окружения:
 
 - [Android toolchain](docs/ANDROID_TOOLCHAIN.md): SDK/JDK/NDK, Kotlin/Compose, Room, WorkManager и MP3; команды `prepare-android.sh`.
