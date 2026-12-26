@@ -52,6 +52,7 @@ describe('sync before native window exit', () => {
     const database = { database_id: 'db', context: 'ctx', path: '/tmp/db.sqlite', schema_version: 1, available: true, message: null };
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><SyncExitGuard requestLeave={action => action()}><ApplicationSettingsDialog open onOpenChange={vi.fn()} database={database} onChanged={async () => {}} beforeSwitch={action => action()} /></SyncExitGuard></QueryClientProvider>);
+    await user.click(screen.getByRole('tab', { name: 'Синхронизация' }));
     await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
     await user.click(screen.getByRole('button', { name: 'Открыть настройки обработки' }));
     await user.type(screen.getByLabelText('Промпт задач'), ' draft');
@@ -68,6 +69,15 @@ describe('sync before native window exit', () => {
     expect(screen.getByLabelText('Промпт задач')).toHaveValue('Task prompt draft');
     expect(native.destroy).not.toHaveBeenCalled();
     expect(api.syncRequest).not.toHaveBeenCalledWith('processing.save', expect.anything());
+    api.syncRequest.mockRejectedValueOnce({ code: 'INTEGRATION_UNAVAILABLE', message: 'Не удалось отправить изменения' });
+    act(() => close({ preventDefault: vi.fn() }));
+    await user.click(await screen.findByRole('button', { name: 'Продолжить без сохранения' }));
+    expect(await screen.findByText('Не удалось отправить изменения')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Вернуться в приложение' }));
+    expect(screen.getByLabelText('Промпт задач')).toHaveValue('Task prompt draft');
+    act(() => close({ preventDefault: vi.fn() }));
+    await user.click(await screen.findByRole('button', { name: 'Остаться' }));
+    expect(native.destroy).not.toHaveBeenCalled();
   });
   it('starts on window mount, flushes card first, waits for acknowledged exchange, and installs only one close listener', async () => {
     let flush!: () => void;

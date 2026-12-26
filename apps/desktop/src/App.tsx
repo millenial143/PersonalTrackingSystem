@@ -84,6 +84,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const returnTaskId = useRef<string | null>(null);
   const cardNavigation = useRef<TaskCardHandle>(null);
   const createButtonRef = useRef<HTMLButtonElement>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const createAttempts = useRef(new Map<string, string>());
   const updateAttempts = useRef(new Map<string, string>());
   const reorderAttempts = useRef(new Map<string, string>());
@@ -416,7 +417,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       </nav>
       <ProjectDropButton disabled={navigationDisabled || projects.isPending} onClick={() => requestPageChange(() => { setOpenedTask(null); setConnectOpen(true); })} onDrop={droppedProject} onError={setProjectActionError} />
       <button type="button" className={styles.connectButton} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
-      {databaseSession && <button type="button" className={styles.connectButton} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
+      {databaseSession && <button type="button" ref={settingsButtonRef} className={styles.connectButton} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
       {tray.data && <button type="button" className={styles.connectButton} disabled={writing} onClick={() => hideToTray.mutate()}><Minimize2 size={17} aria-hidden="true" />Свернуть в трей</button>}
       <div className={styles.sidebarFooter}><span className={styles.localDot} />На вашем устройстве</div>
     </aside>
@@ -516,7 +517,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       </>}
     </main>
     <AgentSettingsDialog open={agentOpen} onOpenChange={setAgentOpen} projects={projects.data?.projects ?? []} />
-    {databaseSession && <ApplicationSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} database={databaseSession.database} onChanged={databaseSession.adopt} beforeSwitch={requestDatabaseChange} instructionsDisabled={databaseBlocked} />}
+    {databaseSession && <ApplicationSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} database={databaseSession.database} onChanged={databaseSession.adopt} beforeSwitch={requestDatabaseChange} instructionsDisabled={databaseBlocked} triggerRef={settingsButtonRef} />}
     <ConnectProjectDialog open={connectOpen} onOpenChange={setConnectOpen} onConnected={connectedProject} />
     {completionToast && <div role="status" className={styles.completionToast}>Для завершения задачи, заполните итог</div>}
   </div></TaskDragProvider></SyncExitGuard>;

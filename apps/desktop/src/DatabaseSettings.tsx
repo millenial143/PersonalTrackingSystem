@@ -1,8 +1,8 @@
-import { useContext, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
-import { X } from 'lucide-react';
+import { Database, FileText, PencilLine, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
 import type { DatabaseInfo } from '../../../packages/contracts';
 import { adoptDatabaseContext, changeDatabase, chooseDatabaseFile, getDatabase, isDesktop, normalizeError } from './bridge';
 import { DiscardDialog, InstructionsEditor } from './ProjectInstructions';
@@ -11,6 +11,7 @@ import { TaskDisplaySettings } from './TaskDisplaySettings';
 import { SyncSettings } from './SyncSettings';
 import { SettingsLeaveContext } from './settingsLeave';
 import { TooltipSettings } from './TooltipSettings';
+import workspace from './SettingsWorkspace.module.css';
 
 export type DatabaseSession = { database: DatabaseInfo; observed: DatabaseInfo | null; error: unknown; adopt: (database: DatabaseInfo) => Promise<void> };
 
@@ -93,11 +94,15 @@ export function DatabaseSettings({ database, onChanged, beforeSwitch, recovery =
   });
   const busy = choosing || mutation.isPending;
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  function run(attempt: { mode: 'create' | 'open' | 'export'; path: string }) {
+    const action = () => mutation.mutate(attempt);
+    if (attempt.mode === 'export') action(); else beforeSwitch(action);
+  }
   async function choose(mode: 'create' | 'open' | 'export') {
     setChoosing(true); setPickerError(null); setNotice(''); mutation.reset();
     try {
       const path = await chooseDatabaseFile(mode);
-      if (path) { const action = () => mutation.mutate({ mode, path }); if (mode === 'export') action(); else beforeSwitch(action); }
+      if (path) run({ mode, path });
     } catch (cause) { setPickerError(cause); }
     finally { setChoosing(false); }
   }
@@ -108,40 +113,103 @@ export function DatabaseSettings({ database, onChanged, beforeSwitch, recovery =
     <p className={styles.agentHint}>Задачи, проекты и шаблоны находятся в отдельном файле SQLite. «Сохранить копию» создаёт готовый к передаче файл. Права MCP остаются на этом устройстве.</p>
     <div className={styles.databaseActions}><button type="button" className={styles.secondary} disabled={busy || disabled} onClick={() => void choose('create')}>Создать базу…</button><button type="button" className={styles.secondary} disabled={busy || disabled} onClick={() => void choose('open')}>Открыть базу…</button><button type="button" className={styles.secondary} disabled={busy || disabled || !database?.available} onClick={() => void choose('export')}>Сохранить копию…</button></div>
     {busy && <p className={styles.notice}>Выполняем операцию с базой…</p>}
-    {Boolean(error) && <div role="alert" className={styles.error}><p>{normalizeError(error).message}</p><p>Операция не подтверждена. Проверьте текущую базу или повторите запрос.</p>{mutation.variables && normalizeError(error).retryable && <button type="button" className={styles.textButton} disabled={busy} onClick={() => mutation.variables && mutation.mutate(mutation.variables)}>Повторить операцию</button>}</div>}
+    {Boolean(error) && <div role="alert" className={styles.error}><p>{normalizeError(error).message}</p><p>Операция не подтверждена. Проверьте текущую базу или повторите запрос.</p>{mutation.variables && normalizeError(error).retryable && <button type="button" className={styles.textButton} disabled={busy || disabled} onClick={() => mutation.variables && run(mutation.variables)}>Повторить операцию</button>}</div>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
   </section>;
 }
 
-export function ApplicationSettingsDialog({ open, onOpenChange, database, onChanged, beforeSwitch, instructionsDisabled = false }: {
+const sections = [
+  { id: 'database', title: 'Данные', icon: Database },
+  { id: 'sync', title: 'Синхронизация', icon: RefreshCw },
+  { id: 'interface', title: 'Интерфейс', icon: SlidersHorizontal },
+  { id: 'instructions', title: 'Инструкции', icon: FileText },
+] as const;
+type SectionId = typeof sections[number]['id'];
+
+export function ApplicationSettingsDialog({ open, onOpenChange, database, onChanged, beforeSwitch, instructionsDisabled = false, triggerRef }: {
   open: boolean; onOpenChange: (open: boolean) => void; database: DatabaseInfo; onChanged: (info: DatabaseInfo) => Promise<void>; beforeSwitch: (action: () => void) => void;
-  instructionsDisabled?: boolean;
+  instructionsDisabled?: boolean; triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
-  const [dirty, setDirty] = useState(false);
+  const instance = useId();
+  const [section, setSection] = useState<SectionId>('database');
+  const [instructionsDirty, setInstructionsDirty] = useState(false);
+  const [displayDirty, setDisplayDirty] = useState(false);
   const [syncDirty, setSyncDirty] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [editorBusy, setEditorBusy] = useState(false);
   const [databaseBusy, setDatabaseBusy] = useState(false);
   const [pending, setPending] = useState<{ action: () => void } | null>(null);
   const busy = editorBusy || databaseBusy || syncBusy;
-  function leave(action: () => void) { if (busy) return; if (dirty || syncDirty) setPending({ action }); else action(); }
+  const dirtyBySection = { database: false, sync: syncDirty, interface: displayDirty, instructions: instructionsDirty };
+  const hasDraft = instructionsDirty || syncDirty || displayDirty;
+  const confirmOrRun = useCallback((action: () => void) => {
+    if (hasDraft) setPending({ action }); else action();
+  }, [hasDraft]);
+  const leave = useCallback((action: () => void) => { if (!busy) confirmOrRun(action); }, [busy, confirmOrRun]);
+  function switchDatabase(action: () => void) { confirmOrRun(() => beforeSwitch(action)); }
+  function close() { leave(() => onOpenChange(false)); }
   const registerLeave = useContext(SettingsLeaveContext);
   useEffect(() => {
     if (!open || !registerLeave) return;
-    registerLeave(action => { if (busy) return; if (dirty || syncDirty) setPending({ action }); else action(); });
+    registerLeave(leave);
     return () => registerLeave(null);
-  }, [open, registerLeave, busy, dirty, syncDirty]);
+  }, [open, registerLeave, leave]);
+  useEffect(() => {
+    if (open) return;
+    setInstructionsDirty(false); setSyncDirty(false); setDisplayDirty(false); setPending(null);
+  }, [open]);
+  function tabId(id: SectionId) { return `${instance}-settings-tab-${id}`; }
+  function panelId(id: SectionId) { return `${instance}-settings-panel-${id}`; }
+  function navigate(event: KeyboardEvent<HTMLButtonElement>, id: SectionId) {
+    const index = sections.findIndex(item => item.id === id);
+    const relative = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (!relative && event.key !== 'Home' && event.key !== 'End') return;
+    event.preventDefault();
+    if (busy) return;
+    const next = relative ? (index + relative + sections.length) % sections.length : event.key === 'Home' ? 0 : sections.length - 1;
+    const nextId = sections[next].id;
+    setSection(nextId);
+    document.getElementById(tabId(nextId))?.focus();
+  }
+  const panels: Record<SectionId, ReactNode> = {
+    database: <DatabaseSettings database={database} onChanged={onChanged} beforeSwitch={switchDatabase} onBusyChange={setDatabaseBusy} disabled={editorBusy || syncBusy} />,
+    sync: <SyncSettings disabled={databaseBusy || editorBusy} onBusyChange={setSyncBusy} onDirtyChange={setSyncDirty} onDatabaseChanged={onChanged} beforeRestore={switchDatabase} />,
+    interface: <><TaskDisplaySettings disabled={busy} onDirtyChange={setDisplayDirty} /><TooltipSettings disabled={busy} /></>,
+    instructions: <InstructionsEditor disabled={databaseBusy || syncBusy || instructionsDisabled} onDirtyChange={setInstructionsDirty} onBusyChange={setEditorBusy} />,
+  };
   return <>
-    <Dialog.Root open={open} onOpenChange={next => { if (next) onOpenChange(true); else leave(() => onOpenChange(false)); }}><Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={`${styles.dialog} ${styles.settingsDialog}`}>
-      <Dialog.Title className={styles.dialogTitle}>Настройки приложения</Dialog.Title>
-      <Dialog.Description className={styles.dialogDescription}>Выберите отдельную базу задач и настройте общий текст для AGENTS.md.</Dialog.Description>
-      <button type="button" className={styles.closeButton} aria-label="Закрыть настройки приложения" disabled={busy} onClick={() => leave(() => onOpenChange(false))}><X size={18} /></button>
-      <DatabaseSettings database={database} onChanged={onChanged} beforeSwitch={action => { if (dirty || syncDirty) setPending({ action: () => beforeSwitch(action) }); else beforeSwitch(action); }} onBusyChange={setDatabaseBusy} disabled={editorBusy || syncBusy} />
-      <SyncSettings disabled={databaseBusy || editorBusy} onBusyChange={setSyncBusy} onDirtyChange={setSyncDirty} onDatabaseChanged={onChanged} beforeRestore={action => { if (dirty) setPending({ action: () => beforeSwitch(action) }); else beforeSwitch(action); }} />
-      <TaskDisplaySettings disabled={busy} />
-      <TooltipSettings disabled={busy} />
-      <InstructionsEditor disabled={databaseBusy || syncBusy || instructionsDisabled} onDirtyChange={setDirty} onBusyChange={setEditorBusy} />
+    <Dialog.Root open={open} onOpenChange={next => { if (next) onOpenChange(true); else close(); }}><Dialog.Portal><Dialog.Overlay className={styles.overlay} />
+      <Dialog.Content className={`${styles.dialog} ${workspace.dialog}`} aria-describedby={undefined}
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          document.getElementById(tabId(section))?.focus();
+        }} onCloseAutoFocus={event => {
+          if (!triggerRef?.current) return;
+          event.preventDefault();
+          triggerRef.current.focus();
+        }}>
+      <header className={workspace.header}>
+        <Dialog.Title className={styles.dialogTitle}>Настройки приложения</Dialog.Title>
+        <button type="button" className={styles.closeButton} aria-label="Закрыть настройки приложения" disabled={busy} onClick={close}><X size={18} /></button>
+      </header>
+      <div className={workspace.tabs} role="tablist" aria-label="Разделы настроек">
+        {sections.map(({ id, title, icon: Icon }) => {
+          const dirty = dirtyBySection[id];
+          const dirtyId = `${tabId(id)}-dirty`;
+          return <button key={id} id={tabId(id)} type="button" className={workspace.tab} role="tab"
+            aria-label={title} aria-selected={section === id} aria-controls={panelId(id)} aria-describedby={dirty ? dirtyId : undefined}
+            tabIndex={section === id ? 0 : -1} disabled={busy && section !== id}
+            onClick={() => { if (!busy) setSection(id); }} onKeyDown={event => navigate(event, id)}>
+            <Icon className={workspace.tabIcon} size={16} aria-hidden="true" />
+            {title}
+            {dirty && <><PencilLine className={workspace.dirtyIcon} size={14} aria-hidden="true" />
+              <span className={workspace.screenReader} id={dirtyId}>Есть несохранённые изменения</span></>}
+          </button>;
+        })}
+      </div>
+      {sections.map(({ id }) => <section key={id} id={panelId(id)} className={workspace.panel} role="tabpanel"
+        aria-labelledby={tabId(id)} tabIndex={0} hidden={section !== id}>{panels[id]}</section>)}
     </Dialog.Content></Dialog.Portal></Dialog.Root>
-    <DiscardDialog open={Boolean(pending)} onStay={() => setPending(null)} onDiscard={() => { const action = pending?.action; setPending(null); setDirty(false); setSyncDirty(false); action?.(); }} />
+    <DiscardDialog open={Boolean(pending)} onStay={() => setPending(null)} onDiscard={() => { const action = pending?.action; setPending(null); action?.(); }} />
   </>;
 }

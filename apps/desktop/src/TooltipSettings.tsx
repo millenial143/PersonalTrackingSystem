@@ -16,7 +16,7 @@ export function TooltipSettings({ disabled = false }: { disabled?: boolean }) {
         if (next === '' || !Number.isInteger(parsed) || parsed < 0 || parsed > 5000) { setError('Укажите целое число от 0 до 5000.'); return; }
         setError(saveTooltipDelay(parsed) ? '' : 'Не удалось сохранить настройку на этом устройстве.');
       }} />
-    <p className={styles.agentHint}>Значение от 0 до 5000 мс. По умолчанию: 500 мс.</p>
+    <p className={styles.agentHint}>От 0 до 5000 мс, по умолчанию 500 мс. Допустимое значение сохраняется сразу.</p>
     {error && <p role="alert" className={styles.fieldError}>{error}</p>}
   </section>;
 }

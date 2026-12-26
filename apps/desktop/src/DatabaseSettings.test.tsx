@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { DatabaseInfo, ProjectView, TaskView, TaskPatch } from '../../../packages/contracts';
@@ -7,7 +7,7 @@ import { Tracker, createQueryClient } from './App';
 import { DatabaseSettings, DatabaseWorkspace } from './DatabaseSettings';
 import { previewTestBook, testBook, testGlobal } from './instructionTestFixtures';
 
-const api = vi.hoisted(() => ({ getDatabase: vi.fn(), adoptDatabaseContext: vi.fn(), chooseDatabaseFile: vi.fn(), changeDatabase: vi.fn(), getInstructions: vi.fn(), previewInstructions: vi.fn(), listenProjectActivation: vi.fn(), claimProjectActivation: vi.fn(), bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), patchTask: vi.fn(), createTask: vi.fn() }));
+const api = vi.hoisted(() => ({ getDatabase: vi.fn(), adoptDatabaseContext: vi.fn(), chooseDatabaseFile: vi.fn(), changeDatabase: vi.fn(), getInstructions: vi.fn(), previewInstructions: vi.fn(), listenProjectActivation: vi.fn(), claimProjectActivation: vi.fn(), bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), patchTask: vi.fn(), createTask: vi.fn(), syncRequest: vi.fn() }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), ...api, isDesktop: true }));
 const db = (id: string): DatabaseInfo => ({ database_id: id, path: `/tmp/${id}.sqlite3`, schema_version: 1, context: `context-${id}`, available: true, message: null });
 const a = db('a'); const b = db('b');
@@ -42,6 +42,12 @@ beforeEach(() => {
   api.previewInstructions.mockResolvedValue(previewTestBook(testBook));
   api.listenProjectActivation.mockResolvedValue(vi.fn());
   api.claimProjectActivation.mockResolvedValue(null);
+  api.syncRequest.mockImplementation(async method => {
+    if (method === 'get') return { origin: 'https://example.test', has_token: true, ca_pem: '', server_id: null, diary_folder: '', allow_loopback_http: false };
+    if (method === 'conflicts') return { records: [], files: [], archive: [] };
+    if (method === 'restore') throw new Error('Восстановление не удалось');
+    return { skipped: true };
+  });
   api.chooseDatabaseFile.mockResolvedValue('/tmp/b.sqlite3');
   api.changeDatabase.mockImplementation(async mode => { if (mode !== 'export') { active = b; stored = task('Задача базы B'); } return b; });
 });
@@ -167,5 +173,107 @@ describe('portable database workspace', () => {
     render(<QueryClientProvider client={createQueryClient()}><DatabaseSettings database={a} onChanged={changed} beforeSwitch={action => action()} /></QueryClientProvider>);
     await user.click(screen.getByRole('button', { name: 'Открыть базу…' })); await screen.findByText(/Операция завершена, но в другом окне/);
     expect(changed).not.toHaveBeenCalled(); expect(screen.queryByRole('button', { name: 'Повторить операцию' })).not.toBeInTheDocument();
+  });
+});
+
+describe('application settings sections', () => {
+  async function openSettings(user: ReturnType<typeof userEvent.setup>) {
+    mountWorkspace();
+    await user.click(await screen.findByRole('button', { name: 'Настройки приложения' }));
+  }
+  function section(name: string) { return screen.getByRole('tab', { name }); }
+  function quantity() { return screen.getByRole('spinbutton', { name: 'Задачи в обзоре' }); }
+  async function enterDrafts(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(section('Интерфейс'));
+    fireEvent.change(quantity(), { target: { value: '81' } });
+    await user.click(section('Инструкции'));
+    await user.click(await screen.findByRole('checkbox', { name: 'Проект и трекер' }));
+  }
+  async function expectDrafts(user: ReturnType<typeof userEvent.setup>) {
+    expect(section('Интерфейс')).toHaveAccessibleDescription(/несохранённые изменения/i);
+    expect(section('Инструкции')).toHaveAccessibleDescription(/несохранённые изменения/i);
+    await user.click(section('Интерфейс'));
+    expect(quantity()).toHaveValue(81);
+    await user.click(section('Инструкции'));
+    expect(screen.getByRole('checkbox', { name: 'Проект и трекер' })).not.toBeChecked();
+  }
+
+  it('navigates through horizontal sections using one tab stop and hides inactive controls', async () => {
+    const user = userEvent.setup(); await openSettings(user);
+    const tabs = screen.getByRole('tablist');
+    expect(within(tabs).getAllByRole('tab')).toHaveLength(4);
+    expect(section('Данные')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('spinbutton', { name: 'Задачи в обзоре' })).not.toBeInTheDocument();
+    section('Данные').focus();
+    await user.keyboard('{ArrowRight}');
+    expect(section('Синхронизация')).toHaveFocus();
+    expect(section('Синхронизация')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Синхронизация' })).toBeVisible();
+    await user.keyboard('{End}');
+    expect(section('Инструкции')).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(section('Инструкции')).toHaveFocus();
+    await user.keyboard('{Home}{ArrowLeft}');
+    expect(section('Инструкции')).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(section('Данные')).toHaveFocus();
+    expect(within(tabs).getAllByRole('tab').filter(tab => tab.tabIndex === 0)).toEqual([section('Данные')]);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Настройки приложения' })).toHaveFocus();
+  });
+
+  it('keeps interface and instruction drafts across sections and after a confirmed database switch fails', async () => {
+    const user = userEvent.setup(); await openSettings(user);
+    await enterDrafts(user);
+    await expectDrafts(user);
+    await user.click(section('Данные'));
+    await user.click(screen.getByRole('button', { name: 'Сохранить копию…' }));
+    expect(await screen.findByText(/Копия сохранена/)).toBeVisible();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+
+    api.changeDatabase.mockRejectedValueOnce({ code: 'IO_ERROR', message: 'Не удалось переключить базу', retryable: false });
+    await user.click(screen.getByRole('button', { name: 'Открыть базу…' }));
+    await user.click(await screen.findByRole('button', { name: 'Продолжить без сохранения' }));
+    expect(await screen.findByText('Не удалось переключить базу')).toBeVisible();
+    expect(api.adoptDatabaseContext).toHaveBeenLastCalledWith('context-a');
+    await user.click(screen.getByRole('button', { name: 'Закрыть настройки приложения' }));
+    await user.click(await screen.findByRole('button', { name: 'Остаться' }));
+    await expectDrafts(user);
+  });
+
+  it('continues guarding both drafts after a cancelled restore picker or a failed restore', async () => {
+    const user = userEvent.setup(); await openSettings(user);
+    await enterDrafts(user);
+    await user.click(section('Синхронизация'));
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+
+    api.chooseDatabaseFile.mockResolvedValueOnce(null);
+    await user.click(await screen.findByRole('button', { name: 'Создать базу с сервера…' }));
+    await user.click(await screen.findByRole('button', { name: 'Продолжить без сохранения' }));
+    await waitFor(() => expect(api.chooseDatabaseFile).toHaveBeenCalledWith('create'));
+    expect(api.syncRequest).not.toHaveBeenCalledWith('restore', expect.anything());
+    await expectDrafts(user);
+
+    await user.click(section('Синхронизация'));
+    await user.click(screen.getByRole('button', { name: 'Создать базу с сервера…' }));
+    await user.click(await screen.findByRole('button', { name: 'Продолжить без сохранения' }));
+    expect(await screen.findByText('Восстановление не удалось')).toBeVisible();
+    await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: 'Остаться' }));
+    await expectDrafts(user);
+    expect(api.changeDatabase).not.toHaveBeenCalled();
+  });
+
+  it('does not keep discarded settings or their dirty badges after closing and reopening', async () => {
+    const user = userEvent.setup(); await openSettings(user);
+    await enterDrafts(user);
+    await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: 'Продолжить без сохранения' }));
+    await user.click(screen.getByRole('button', { name: 'Настройки приложения' }));
+    expect(section('Интерфейс')).not.toHaveAccessibleDescription();
+    expect(section('Инструкции')).not.toHaveAccessibleDescription();
+    await user.click(section('Интерфейс'));
+    expect(quantity()).not.toHaveValue(81);
   });
 });
