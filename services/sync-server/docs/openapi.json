@@ -82,6 +82,28 @@
                   },
                   "diary_type": {
                     "type": "string"
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "description": "Historical metadata keyed by canonical recording UUID. Requires info.capabilities.diary_transcript_import_metadata. A pair with a different audio digest is skipped.",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "audio_sha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "diary_type": {
+                          "type": "string"
+                        },
+                        "diary_date": {
+                          "type": "string",
+                          "format": "date"
+                        }
+                      },
+                      "required": ["audio_sha256", "diary_type"]
+                    }
                   }
                 },
                 "required": [
@@ -2006,6 +2028,9 @@
                 "type": "boolean"
               },
               "diary_transcript_import": {
+                "type": "boolean"
+              },
+              "diary_transcript_import_metadata": {
                 "type": "boolean"
               },
               "recurrence_fence_v1": {

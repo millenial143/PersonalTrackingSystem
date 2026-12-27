@@ -135,4 +135,6 @@ JSON-операции изменения используют `request_id` UUID.
 
 `GET /v1/backup` возвращает TAR с `Content-Type: application/x-tar` и `Content-Length`. Сохраняйте ответ потоком. Дождитесь окончания передачи перед использованием архива. Функция объявляется в `/v1/info` флагом `server_backup`.
 
-`POST /v1/diary/import-transcripts` принимает `{"request_id":"<UUID>","diary_type":"diary"}`. Нужен активный тип из `GET /v1/diary/types`. Ответ содержит счётчики `queued` и `skipped`. При потере ответа повторите запрос с тем же UUID и тем же типом. Функция объявляется флагом `diary_transcript_import`. Оба метода требуют ключ десктопа.
+`POST /v1/diary/import-transcripts` принимает `{"request_id":"<UUID>","diary_type":"diary"}`. Нужен активный тип из `GET /v1/diary/types`. Ответ содержит счётчики `queued` и `skipped`. При потере ответа повторите запрос с тем же UUID и тем же телом. Функция объявляется флагом `diary_transcript_import`. Оба метода требуют ключ десктопа.
+
+При наличии флага `diary_transcript_import_metadata` необязательное поле `metadata` сопоставляет UUID записи с объектом `{"audio_sha256":"<SHA-256 в нижнем регистре>","diary_type":"thought","diary_date":"2026-02-28"}`. Оно восстанавливает известные тип и дату записи. Дату можно опустить. Для пар без метаданных применяется общий `diary_type`. Если контрольная сумма аудио отличается, пара пропускается.

@@ -1,7 +1,8 @@
 use crate::{AUDIO_LIMIT, Error, Result, State, TEXT_LIMIT, diary, hash, store};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fs;
 use uuid::Uuid;
 
@@ -10,6 +11,16 @@ use uuid::Uuid;
 pub(crate) struct ImportRequest {
     request_id: Uuid,
     diary_type: String,
+    #[serde(default)]
+    metadata: BTreeMap<String, ImportMetadata>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ImportMetadata {
+    audio_sha256: String,
+    diary_type: String,
+    diary_date: Option<String>,
 }
 
 struct Asset {
@@ -72,7 +83,10 @@ impl Asset {
 }
 
 pub(crate) fn import(state: &State, device: &str, request: ImportRequest) -> Result<Value> {
-    let payload = json!({"diary_type":request.diary_type});
+    let mut payload = json!({"diary_type":request.diary_type});
+    if !request.metadata.is_empty() {
+        payload["metadata"] = json!(request.metadata);
+    }
     let response = {
         let mut db = state.lock()?;
         let tx = db.transaction()?;
@@ -85,12 +99,29 @@ pub(crate) fn import(state: &State, device: &str, request: ImportRequest) -> Res
         )? {
             response
         } else {
-            if !diary::config(&tx)?
-                .diary_types
-                .iter()
-                .any(|t| t.id == request.diary_type && t.enabled)
-            {
+            let config = diary::config(&tx)?;
+            let enabled = |id: &str| config.diary_types.iter().any(|t| t.id == id && t.enabled);
+            if !enabled(&request.diary_type) {
                 return Err(Error::bad("Choose an enabled diary type"));
+            }
+            for (id, metadata) in &request.metadata {
+                if !Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == *id)
+                    || metadata.audio_sha256.len() != 64
+                    || !metadata
+                        .audio_sha256
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                {
+                    return Err(Error::bad("Invalid diary import metadata identity"));
+                }
+                if !enabled(&metadata.diary_type) {
+                    return Err(Error::bad("Choose an enabled diary type"));
+                }
+                if metadata.diary_date.as_ref().is_some_and(|date| {
+                    date.len() != 10 || chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err()
+                }) {
+                    return Err(Error::bad("Invalid diary date"));
+                }
             }
             let paths = tx.prepare(
                 "SELECT path FROM diary_assets WHERE kind='text' AND deleted=0 AND path GLOB 'Texts/*.txt' ORDER BY updated_at,path"
@@ -150,12 +181,14 @@ fn import_pair(
     let Some(audio) = Asset::at(db, &format!("Recordings/{id}.mp3"), "audio")? else {
         return Ok(false);
     };
+    let metadata = request.metadata.get(id);
     if text.recording_id.is_some()
         || audio.recording_id.is_some()
         || text.bytes <= 0
         || text.bytes > TEXT_LIMIT as i64
         || audio.bytes <= 0
         || audio.bytes > AUDIO_LIMIT as i64
+        || metadata.is_some_and(|metadata| metadata.audio_sha256 != audio.sha)
     {
         return Ok(false);
     }
@@ -179,10 +212,12 @@ fn import_pair(
         }
         Err(e) => return Err(e.into()),
     }
+    let diary_type = metadata.map_or(request.diary_type.as_str(), |m| m.diary_type.as_str());
+    let diary_date = metadata.and_then(|m| m.diary_date.as_deref());
     db.execute(
-        "INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript,diary_type,queue_order)
-         VALUES(?1,'diary',?2,?3,?4,'transcribed','llm',?5,?6,(SELECT COALESCE(MAX(queue_order),0)+1 FROM recordings))",
-        params![id,audio.uploaded_at,audio.sha,audio.bytes,transcript,request.diary_type],
+        "INSERT INTO recordings(id,kind,created_at,audio_sha256,audio_bytes,state,stage,transcript,diary_type,diary_date,queue_order)
+         VALUES(?1,'diary',?2,?3,?4,'transcribed','llm',?5,?6,?7,(SELECT COALESCE(MAX(queue_order),0)+1 FROM recordings))",
+        params![id,audio.uploaded_at,audio.sha,audio.bytes,transcript,diary_type,diary_date],
     )?;
     db.execute(
         "INSERT INTO diary_reprocess(recording_id,request_id) VALUES(?1,?2)",

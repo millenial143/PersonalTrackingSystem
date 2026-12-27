@@ -158,3 +158,74 @@ async fn desktop_import_adopts_files_and_preserves_receipt_on_restart() {
     assert!(new_note.contains("Processed transcript"));
     assert!(new_note.contains(&format!("Text File name: {id}.txt")));
 }
+
+#[tokio::test]
+async fn import_restores_metadata_only_for_the_matching_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().into(), None).unwrap();
+    let id = Uuid::new_v4().to_string();
+    let audio_body = b"ID3 synthetic";
+    let key = {
+        let db = state.lock().unwrap();
+        for (path, kind, body) in [
+            (format!("Texts/{id}.txt"), "text", &b"transcript"[..]),
+            (format!("Recordings/{id}.mp3"), "audio", &audio_body[..]),
+        ] {
+            let sha = diary::store_blob(&state, body).unwrap();
+            diary::put_asset(
+                &state,
+                &db,
+                &Uuid::new_v4().to_string(),
+                &path,
+                &sha,
+                body.len() as u64,
+                kind,
+                None,
+                false,
+            )
+            .unwrap();
+        }
+        store::issue_key(&db, "desk", "desktop").unwrap().1
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/v1/diary/import-transcripts",
+        listener.local_addr().unwrap()
+    );
+    let server = tokio::spawn(axum::serve(listener, api::router(state.clone())).into_future());
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let send = |body: &Value| client.post(&url).bearer_auth(&key).json(body).send();
+    let request = |sha: String, date: &str| {
+        json!({
+            "request_id": Uuid::new_v4(),
+            "diary_type": "diary",
+            "metadata": {
+                (&id): {"audio_sha256": sha, "diary_type": "thought", "diary_date": date}
+            }
+        })
+    };
+
+    let bad_date = request(pts_sync_server::hash(audio_body), "2026-02-30");
+    assert_eq!(send(&bad_date).await.unwrap().status(), 422);
+    let bad_sha = request("0".repeat(64), "2026-02-28");
+    assert_eq!(
+        send(&bad_sha).await.unwrap().json::<Value>().await.unwrap(),
+        json!({"queued": 0, "skipped": 1})
+    );
+    let good = request(pts_sync_server::hash(audio_body), "2026-02-28");
+    for _ in 0..2 {
+        assert_eq!(
+            send(&good).await.unwrap().json::<Value>().await.unwrap(),
+            json!({"queued": 1, "skipped": 0})
+        );
+    }
+    let mut conflicting = good.clone();
+    conflicting["metadata"][&id]["diary_date"] = json!("2026-03-01");
+    assert_eq!(send(&conflicting).await.unwrap().status(), 409);
+
+    let db = state.lock().unwrap();
+    let row = store::recording(&db, &id).unwrap().unwrap();
+    assert_eq!(row["diary_type"], "thought");
+    assert_eq!(row["diary_date"], "2026-02-28");
+    server.abort();
+}
