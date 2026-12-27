@@ -347,15 +347,27 @@ async fn choose_database_file(
     app: tauri::AppHandle,
     mode: String,
 ) -> Result<Option<String>, String> {
-    if !matches!(mode.as_str(), "create" | "open" | "export") {
+    if !matches!(
+        mode.as_str(),
+        "create" | "open" | "export" | "server-backup"
+    ) {
         return Err("Неизвестный режим выбора базы".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let picker = app.dialog().file().add_filter(
-            "База Personal Tracking System",
-            &["sqlite3", "sqlite", "db"],
-        );
+        let backup = mode == "server-backup";
+        let picker = if backup {
+            app.dialog().file().add_filter("Архив PTS", &["tar"])
+        } else {
+            app.dialog().file().add_filter(
+                "База Personal Tracking System",
+                &["sqlite3", "sqlite", "db"],
+            )
+        };
         let selected = match mode.as_str() {
+            "server-backup" => picker
+                .set_title("Сохранить резервную копию сервера")
+                .set_file_name("pts-server-backup.tar")
+                .blocking_save_file(),
             "open" => picker.set_title("Открыть базу задач").blocking_pick_file(),
             "create" => picker
                 .set_title("Создать базу задач")

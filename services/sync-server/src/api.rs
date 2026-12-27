@@ -56,6 +56,10 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/info", get(info))
         .route("/v1/projects", get(projects))
         .route("/v1/snapshot", get(snapshot))
+        .route(
+            "/v1/backup",
+            get(crate::backup::download).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+        )
         .route("/v1/sync", post(sync))
         .route("/v1/recordings/{id}", put(upload).get(recording))
         .route("/v1/recordings/{id}/retry", post(retry))
@@ -65,6 +69,7 @@ pub fn router(state: Shared) -> Router {
             get(processing_config).put(processing_put),
         )
         .route("/v1/diary/types", get(diary_types))
+        .route("/v1/diary/import-transcripts", post(import_transcripts))
         .route("/v1/diary/assets", get(assets_list))
         .route("/v1/diary/assets/{id}", get(asset_get).put(asset_put))
         .route("/v1/diary/files", get(diary_list))
@@ -94,6 +99,18 @@ async fn openapi() -> impl axum::response::IntoResponse {
         )],
         include_str!("../docs/openapi.json"),
     )
+}
+
+async fn import_transcripts(
+    State(state): State<Shared>,
+    Extension(device): Extension<Device>,
+    input: std::result::Result<Json<crate::diary_import::ImportRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>> {
+    let Json(input) = input.map_err(json_error)?;
+    let response = tokio::task::spawn_blocking(move || crate::diary_import::import(&state, &device.id, input))
+        .await
+        .map_err(|_| Error::new(StatusCode::SERVICE_UNAVAILABLE, "IMPORT_UNAVAILABLE", "Transcript import interrupted"))??;
+    Ok(Json(response))
 }
 
 async fn info(State(s): State<Shared>) -> Result<Json<Value>> {

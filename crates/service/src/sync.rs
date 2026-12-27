@@ -2,6 +2,7 @@
 mod assets;
 pub(crate) mod automatic;
 mod diary;
+mod maintenance;
 mod processing;
 mod reprocess;
 use super::{atomic_write, safe_open};
@@ -127,13 +128,17 @@ pub(super) struct Remote {
     settings: Settings,
 }
 impl Remote {
-    fn new(mut settings: Settings) -> Result<Self> {
+    fn new(settings: Settings) -> Result<Self> {
+        Self::with_timeout(settings, Duration::from_secs(60))
+    }
+
+    fn with_timeout(mut settings: Settings, timeout: Duration) -> Result<Self> {
         validate(&mut settings)?;
         let mut builder = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60));
+            .timeout(timeout);
         if !settings.ca_pem.trim().is_empty() {
             builder = builder.add_root_certificate(
                 reqwest::Certificate::from_pem(settings.ca_pem.as_bytes())
@@ -374,6 +379,9 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
             settings.automatic_paused = false;
             write_json(&root.join("sync-settings.json"), &settings)?;
             Ok(exposed(&settings))
+        }
+        "server.backup" | "diary.import.types" | "diary.import" => {
+            maintenance::run(root, expected, settings, method, &params)
         }
         "processing.get" | "processing.save" | "processing.resolve" => {
             processing::local(root, &settings, method, &params)

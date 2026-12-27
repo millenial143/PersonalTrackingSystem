@@ -34,6 +34,98 @@
     }
   ],
   "paths": {
+    "/v1/backup": {
+      "get": {
+        "tags": [
+          "Database"
+        ],
+        "summary": "Download a recoverable sync data backup",
+        "description": "Desktop device only. Streams an uncompressed tar containing a consistent SQLite snapshot, recording audio and referenced diary blobs. Requires info.capabilities.server_backup.",
+        "responses": {
+          "200": {
+            "description": "Complete archive",
+            "content": {
+              "application/x-tar": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid device key"
+          },
+          "403": {
+            "description": "Desktop role required"
+          }
+        }
+      }
+    },
+    "/v1/diary/import-transcripts": {
+      "post": {
+        "tags": [
+          "Diary"
+        ],
+        "summary": "Queue existing audio and transcript pairs for diary processing",
+        "description": "Desktop device only. Pairs active Texts/<UUID>.txt and Recordings/<UUID>.mp3 files. An existing recording is not queued again. Requires info.capabilities.diary_transcript_import.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "diary_type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "diary_type"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Import counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "queued": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "skipped": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "queued",
+                    "skipped"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid device key"
+          },
+          "403": {
+            "description": "Desktop role required"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -1910,6 +2002,12 @@
           "capabilities": {
             "type": "object",
             "properties": {
+              "server_backup": {
+                "type": "boolean"
+              },
+              "diary_transcript_import": {
+                "type": "boolean"
+              },
               "recurrence_fence_v1": {
                 "type": "boolean",
                 "description": "Supports atomic synchronization of recurring series and their history."

@@ -177,7 +177,7 @@ pub fn bump(conn: &Connection) -> Result<u64> {
 }
 pub fn info(conn: &Connection) -> Result<Value> {
     Ok(
-        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"recurrence_fence_v1":true,"task_move_v1":true,"instruction_modules_v1":true,"diary_reprocess":true,"diary_types":true,"diary_assets":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
+        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"recurrence_fence_v1":true,"task_move_v1":true,"instruction_modules_v1":true,"diary_reprocess":true,"diary_transcript_import":true,"diary_types":true,"diary_assets":true,"server_backup":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
     )
 }
 pub fn record(conn: &Connection, kind: &str, id: &str) -> Result<Option<Record>> {
@@ -910,6 +910,9 @@ pub fn serve_lock(state: &State) -> Result<File> {
             "Another server is already using this data root",
         )
     })?;
+    if crate::backup::clean_stale_snapshots(&state.root).is_err() {
+        crate::logging::write(json!({"event":"backup_staging_cleanup_failed","timestamp":now()}));
+    }
     state.lock()?.execute("UPDATE recordings SET state=CASE WHEN stage='asr' THEN 'accepted' ELSE 'transcribed' END WHERE state IN ('transcribing','processing')",[])?;
     reconcile_diary(state)?;
     Ok(lock)

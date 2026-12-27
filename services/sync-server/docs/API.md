@@ -23,6 +23,8 @@
 | `PUT /v1/recordings/{id}`, `GET /v1/recordings/{id}` | Да | Да |
 | `POST /v1/recordings/{id}/retry` | Да | Да |
 | `POST /v1/recordings/{id}/reprocess` | Да | Нет |
+| `POST /v1/diary/import-transcripts` | Да | Нет |
+| `GET /v1/backup` | Да | Нет |
 | `GET /v1/diary/files`, `GET/PUT /v1/diary/files/{id}` | Да | Нет |
 
 Во внешней сети используйте HTTPS с проверкой имени и цепочки сертификата. Ключи не передаются в URL. Ни база, ни каталог аудио/дневника напрямую не раздаются.
@@ -127,3 +129,10 @@ JSON-операции изменения используют `request_id` UUID.
 ## Совместимость имён
 
 Сервис называется Personal Tracking System (PTS). Префикс маршрутов `/v1` и формат записей не меняются. Новые ключи имеют префикс `pts_`; ранее выданные `ltt_` остаются действительными до отзыва. Новые Markdown-записи используют `pts_file_id`, `pts_recording_id`, `pts_kind`. При обновлении существующего файла принимается и прежний единственный `ltt_file_id`; смешанные/дублированные ID не принимаются.
+
+
+### Резервная копия и импорт существующих текстов
+
+`GET /v1/backup` возвращает TAR с `Content-Type: application/x-tar` и `Content-Length`. Сохраняйте ответ потоком. Дождитесь окончания передачи перед использованием архива. Функция объявляется в `/v1/info` флагом `server_backup`.
+
+`POST /v1/diary/import-transcripts` принимает `{"request_id":"<UUID>","diary_type":"diary"}`. Нужен активный тип из `GET /v1/diary/types`. Ответ содержит счётчики `queued` и `skipped`. При потере ответа повторите запрос с тем же UUID и тем же типом. Функция объявляется флагом `diary_transcript_import`. Оба метода требуют ключ десктопа.

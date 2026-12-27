@@ -69,6 +69,9 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
   const [error, setError] = useState<unknown>(null);
   const [conflicts, setConflicts] = useState<ConflictList>({ records: [], files: [] });
   const [deletions, setDeletions] = useState<DiaryResult['deletions']>([]);
+  const [importOptions, setImportOptions] = useState<{ serverId: string; types: { id: string; name: string }[]; pending_diary_type?: string } | null>(null);
+  const [importType, setImportType] = useState('');
+  const [savingBackup, setSavingBackup] = useState(false);
   const [resetBindingOpen, setResetBindingOpen] = useState(false);
   const [confirmMove, setConfirmMove] = useState<RecordConflict | null>(null);
   function changed(next: Settings) { setSettings(next); setDirty(true); onDirtyChange(true); setNotice(''); }
@@ -120,6 +123,30 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
     setDeletions(result.deletions); await refreshConflicts();
     setNotice(`Дневник: отправлено ${result.sent}, получено ${result.received}, конфликтов ${result.conflicts}.`);
   }
+  async function saveServerBackup(serverId: string) {
+    const path = await chooseDatabaseFile('server-backup');
+    if (!path) return;
+    setSavingBackup(true);
+    try {
+      await syncRequest('server.backup', { server_id: serverId, path });
+      setNotice('Резервная копия сервера сохранена.');
+    } finally { setSavingBackup(false); }
+  }
+  async function loadImportOptions(serverId: string) {
+    const result = await syncRequest<{ types: { id: string; name: string }[]; pending_diary_type?: string }>('diary.import.types', { server_id: serverId });
+    const types = result.types;
+    if (result.pending_diary_type && !types.some(type => type.id === result.pending_diary_type)) {
+      types.push({ id: result.pending_diary_type, name: result.pending_diary_type });
+    }
+    setImportOptions({ ...result, serverId });
+    setImportType(result.pending_diary_type ?? types.find(type => type.id === 'diary')?.id ?? types[0]?.id ?? '');
+  }
+  async function importTranscripts(serverId: string) {
+    const result = await syncRequest<{ queued: number; skipped: number }>('diary.import', { server_id: serverId, diary_type: importType });
+    setImportOptions(null);
+    const queued = result.queued > 0 ? `Поставлено в очередь обработки: ${result.queued}.` : 'Новых расшифровок для обработки нет.';
+    setNotice(`${queued} Пропущено: ${result.skipped}.`);
+  }
   const locked = busy || disabled || processingBusy;
   const projects = client.getQueryData<ProjectsListResult>(['projects'])?.projects ?? [];
   function projectName(id: string) { return projects.find(project => project.project_id === id)?.name ?? id; }
@@ -143,6 +170,7 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
         <button type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token || !settings.diary_folder} onClick={() => void run(() => diary())}>Синхронизировать дневник</button>
         <button type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token} onClick={() => beforeRestore(() => void run(async () => { const path = await chooseDatabaseFile('create'); if (!path) return; await syncRequest('restore', { path }); const info = await changeDatabase('open', path, crypto.randomUUID()); await onDatabaseChanged(info); setNotice('Создана и открыта отдельная база с сервера.'); }))}>Создать базу с сервера…</button>
       </div>
+      {settings.server_id && <button type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(() => saveServerBackup(settings.server_id!))}>Сохранить резервную копию сервера…</button>}
       <button type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(refreshConflicts)}>Обновить конфликты</button>
       <button type="button" className={styles.secondary} disabled={locked || processingDirty || !settings.server_id} onClick={() => setResetBindingOpen(true)}>Сбросить привязку к серверу…</button>
       <Dialog.Root open={resetBindingOpen} onOpenChange={open => { if (!locked) setResetBindingOpen(open); }}><Dialog.Portal>
@@ -216,10 +244,24 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
             <pre style={{ whiteSpace: 'pre-wrap' }}>{display(item)}</pre>
           </details>)}
         </section>)}
+      {settings.server_id && settings.diary_folder && <section aria-label="Импорт расшифровок">
+        <h4>Импорт расшифровок</h4>
+        <p className={styles.agentHint}>Поставьте в очередь сохранённые пары TXT и MP3, у которых ещё нет записи на сервере. Обработка начнётся с готового текста.</p>
+        {importOptions?.serverId === settings.server_id ? <>
+          {importOptions.pending_diary_type && <p>Повторите отправку, чтобы получить подтверждение предыдущего импорта.</p>}
+          {importOptions.types.length === 0 ? <p>На сервере нет включённых типов записей.</p> : <label className={syncStyles.fieldLabel}>Тип для записей без категории
+            <select className={syncStyles.input} value={importType} disabled={locked || Boolean(importOptions.pending_diary_type)} onChange={event => setImportType(event.target.value)}>
+              {importOptions.types.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
+            </select>
+          </label>}
+          <button type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token || !importType} onClick={() => void run(() => importTranscripts(settings.server_id!))}>Отправить в обработку</button>
+          <button type="button" className={styles.secondary} disabled={locked} onClick={() => setImportOptions(null)}>Отмена</button>
+        </> : <button type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token} onClick={() => void run(() => loadImportOptions(settings.server_id!))}>Обработать существующие расшифровки…</button>}
+      </section>}
       {settings.server_id && <DiaryReprocess key={`reprocess-${settings.server_id}`} serverId={settings.server_id} disabled={locked || dirty || processingDirty || !settings.has_token || !settings.diary_folder} onBusyChange={next => { setProcessingBusy(next); onBusyChange(busy || next); }} />}
       {settings.server_id && <ProcessingSettings key={settings.server_id} serverId={settings.server_id} disabled={locked || dirty} onDirtyChange={next => { setProcessingDirty(next); onDirtyChange(dirty || next); }} onBusyChange={next => { setProcessingBusy(next); onBusyChange(busy || next); }} />}
     </>}
-    {busy && <p role="status">Синхронизация…</p>}
+    {busy && <p role="status">{savingBackup ? 'Сохраняем резервную копию сервера…' : 'Синхронизация…'}</p>}
     {notice && <p role="status">{notice}</p>}
     {Boolean(error) && <p role="alert" className={styles.error}>{normalizeError(error).message}</p>}
   </section>;

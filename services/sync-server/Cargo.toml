@@ -20,5 +20,5 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures-util = "0.3"
 libc = "0.2"
 
-[dev-dependencies]
+tar = { version = "=0.4.46", default-features = false }
 tempfile = "3"

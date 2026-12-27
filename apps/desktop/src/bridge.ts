@@ -75,7 +75,7 @@ export async function syncRequest<T>(method: string, params: Record<string, unkn
   try { return await invoke<T>('sync_request', { expectedDatabase: databaseContext, method, params }); }
   catch (error) { throw normalizeError(error); }
 }
-export function chooseDatabaseFile(mode: 'create' | 'open' | 'export'): Promise<string | null> { return invoke('choose_database_file', { mode }); }
+export function chooseDatabaseFile(mode: 'create' | 'open' | 'export' | 'server-backup'): Promise<string | null> { return invoke('choose_database_file', { mode }); }
 export function changeDatabase(mode: 'create' | 'open' | 'export', path: string, requestId: string): Promise<DatabaseInfo> { return request(`database.${mode}`, { path, request_id: requestId }); }
 export type InstructionSaveRequest = SaveInstructionsV2;
 export type InstructionPublishRequest = PublishInstructionsV2;

@@ -295,3 +295,36 @@ describe('device synchronization settings', () => {
     const parents = projectParents(projects); expect(parents.get('a')).toBeNull(); expect(parents.get('b')).toBe('a'); expect(parents.get('c')).toBe('b');
   });
 });
+
+describe('server backup and transcript import', () => {
+  it('downloads the server backup only after selecting a file', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    const backup = screen.getByRole('button', { name: 'Сохранить резервную копию сервера…' });
+    api.chooseDatabaseFile.mockResolvedValueOnce(null).mockResolvedValueOnce('/tmp/pts-server-backup.tar');
+    await user.click(backup);
+    expect(api.syncRequest.mock.calls.some(([method]) => method === 'server.backup')).toBe(false);
+    await user.click(backup);
+    expect(api.chooseDatabaseFile).toHaveBeenCalledWith('server-backup');
+    expect(api.syncRequest).toHaveBeenCalledWith('server.backup', { server_id: 'server', path: '/tmp/pts-server-backup.tar' });
+    expect(await screen.findByText('Резервная копия сервера сохранена.')).toBeVisible();
+  });
+
+  it('selects a fallback type and reports imported and skipped transcripts', async () => {
+    const user = userEvent.setup();
+    mount();
+    const implementation = api.syncRequest.getMockImplementation()!;
+    api.syncRequest.mockImplementation(async (method: string, ...args: unknown[]) => {
+      if (method === 'diary.import.types') return { types: [{ id: 'diary', name: 'Дневник' }, { id: 'idea', name: 'Идея' }] };
+      if (method === 'diary.import') return { queued: 77, skipped: 3 };
+      return implementation(method, ...args);
+    });
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    await user.click(screen.getByRole('button', { name: 'Обработать существующие расшифровки…' }));
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Тип для записей без категории' }), 'idea');
+    await user.click(screen.getByRole('button', { name: 'Отправить в обработку' }));
+    expect(api.syncRequest).toHaveBeenCalledWith('diary.import', { server_id: 'server', diary_type: 'idea' });
+    expect(await screen.findByText('Поставлено в очередь обработки: 77. Пропущено: 3.')).toBeVisible();
+  });
+});
