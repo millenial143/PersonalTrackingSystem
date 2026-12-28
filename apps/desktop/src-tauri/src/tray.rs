@@ -15,6 +15,7 @@ const NO_HOST: &str = "Системный трей сейчас недоступ
 struct Visibility {
     generation: AtomicUsize,
     hidden_to_tray: AtomicBool,
+    quit_requested: AtomicBool,
 }
 
 struct ExitItem(MenuItem<tauri::Wry>);
@@ -108,8 +109,14 @@ fn create_tray(app: &App) -> tauri::Result<()> {
                     .try_state::<ExitItem>()
                     .is_some_and(|item| item.0.is_enabled().unwrap_or(false)) =>
                 {
-                    show_main_window(app)
-                        .and_then(|window| window.close().map_err(|error| error.to_string()))
+                    show_main_window(app).and_then(|window| {
+                        let visibility = app.state::<Visibility>();
+                        visibility.quit_requested.store(true, Relaxed);
+                        window.close().map_err(|error| {
+                            visibility.quit_requested.store(false, Relaxed);
+                            error.to_string()
+                        })
+                    })
                 }
                 _ => return,
             };
@@ -125,6 +132,11 @@ fn create_tray(app: &App) -> tauri::Result<()> {
 #[tauri::command]
 pub(super) fn desktop_tray_available(app: AppHandle) -> bool {
     app.tray_by_id(TRAY_ID).is_some()
+}
+
+#[tauri::command]
+pub(super) fn take_tray_quit_request(app: AppHandle) -> bool {
+    app.state::<Visibility>().quit_requested.swap(false, Relaxed)
 }
 
 #[tauri::command]

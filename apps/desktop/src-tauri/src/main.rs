@@ -434,6 +434,7 @@ fn main() {
             tray::desktop_tray_available,
             tray::set_tray_exit_ready,
             tray::hide_main_to_tray,
+            tray::take_tray_quit_request,
             desktop_appearance,
             sync_request,
             tracker_bootstrap,

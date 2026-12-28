@@ -11,6 +11,7 @@ import { TaskDisplaySettings } from './TaskDisplaySettings';
 import { SyncSettings } from './SyncSettings';
 import { SettingsLeaveContext } from './settingsLeave';
 import { TooltipSettings } from './TooltipSettings';
+import { saveWindowClosePreference, useWindowClosePreference, type WindowClosePreference } from './windowClosePreference';
 import workspace from './SettingsWorkspace.module.css';
 
 export type DatabaseSession = { database: DatabaseInfo; observed: DatabaseInfo | null; error: unknown; adopt: (database: DatabaseInfo) => Promise<void> };
@@ -131,6 +132,7 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
   instructionsDisabled?: boolean; triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const instance = useId();
+  const windowClosePreference = useWindowClosePreference();
   const [section, setSection] = useState<SectionId>('database');
   const [instructionsDirty, setInstructionsDirty] = useState(false);
   const [displayDirty, setDisplayDirty] = useState(false);
@@ -174,7 +176,15 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
   const panels: Record<SectionId, ReactNode> = {
     database: <DatabaseSettings database={database} onChanged={onChanged} beforeSwitch={switchDatabase} onBusyChange={setDatabaseBusy} disabled={editorBusy || syncBusy} />,
     sync: <SyncSettings disabled={databaseBusy || editorBusy} onBusyChange={setSyncBusy} onDirtyChange={setSyncDirty} onDatabaseChanged={onChanged} beforeRestore={switchDatabase} />,
-    interface: <><TaskDisplaySettings disabled={busy} onDirtyChange={setDisplayDirty} /><TooltipSettings disabled={busy} /></>,
+    interface: <><TaskDisplaySettings disabled={busy} onDirtyChange={setDisplayDirty} /><TooltipSettings disabled={busy} />
+      {isDesktop && <label>При закрытии окна
+        <select value={windowClosePreference} disabled={busy} onChange={event => saveWindowClosePreference(event.target.value as WindowClosePreference)}>
+          <option value="ask">Спрашивать</option>
+          <option value="tray">Сворачивать в трей</option>
+          <option value="quit">Выходить из приложения</option>
+        </select>
+      </label>}
+    </>,
     instructions: <InstructionsEditor disabled={databaseBusy || syncBusy || instructionsDisabled} onDirtyChange={setInstructionsDirty} onBusyChange={setEditorBusy} />,
   };
   return <>

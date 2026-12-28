@@ -143,35 +143,12 @@ describe('desktop tray', () => {
     expect(api.hideMainToTray).not.toHaveBeenCalled();
   });
 
-  it('hides the same window and keeps the open card and its draft', async () => {
+  it('keeps the dedicated hide action out of the sidebar when the tray is available', async () => {
     api.desktopTrayAvailable.mockResolvedValue(true);
-    let hidden!: () => void;
-    api.hideMainToTray.mockReturnValue(new Promise<void>(resolve => { hidden = resolve; }));
-    taskViews.push(task('Карточка в трее'));
     mount();
     await ready();
-    await userEvent.click(await screen.findByRole('button', { name: 'Карточка в трее' }));
-    const description = screen.getByRole('textbox', { name: 'Описание' });
-    fireEvent.change(description, { target: { value: 'Сохранённый в окне черновик' } });
-    const button = screen.getByRole('button', { name: 'Свернуть в трей' });
-    fireEvent.click(button);
-    await waitFor(() => expect(button).toBeDisabled());
-    await act(async () => hidden());
-    expect(api.hideMainToTray).toHaveBeenCalledOnce();
-    expect(screen.getByRole('textbox', { name: 'Описание' })).toBe(description);
-    expect(description).toHaveValue('Сохранённый в окне черновик');
-    expect(api.patchTask).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
-  it('shows why hiding failed when the tray host is unavailable', async () => {
-    api.desktopTrayAvailable.mockResolvedValue(true);
-    api.hideMainToTray.mockRejectedValue('Системный трей сейчас недоступен. Окно осталось открытым.');
-    mount();
-    await ready();
-    await userEvent.click(await screen.findByRole('button', { name: 'Свернуть в трей' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Окно осталось открытым');
-    expect(screen.getByRole('heading', { name: 'Личное', level: 1 })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Свернуть в трей' })).not.toBeInTheDocument();
+    expect(api.hideMainToTray).not.toHaveBeenCalled();
   });
 });
 

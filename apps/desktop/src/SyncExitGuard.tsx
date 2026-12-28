@@ -1,18 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQueryClient } from '@tanstack/react-query';
-import { isDesktop, normalizeError, setTrayExitReady, syncRequest } from './bridge';
+import { hideMainToTray, isDesktop, normalizeError, setTrayExitReady, syncRequest, takeTrayQuitRequest } from './bridge';
 import { NativeCloseManagedContext, useCardWindowClose } from './cardWindowClose';
 import styles from './App.module.css';
 import { SettingsLeaveContext, type SettingsLeaveGuard } from './settingsLeave';
+import { readWindowClosePreference, saveWindowClosePreference } from './windowClosePreference';
 
 /** Wait for the acknowledged server exchange after the active card has flushed. */
-export function SyncExitGuard({ children, requestLeave, pendingWrites = false }: { children: ReactNode; requestLeave: (action: () => void) => void; pendingWrites?: boolean }) {
+export function SyncExitGuard({ children, requestLeave, pendingWrites = false, trayAvailable = false }: { children: ReactNode; requestLeave: (action: () => void) => void; pendingWrites?: boolean; trayAvailable?: boolean }) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [queuedClose, setQueuedClose] = useState<{ action: () => void } | null>(null);
+  const [closeChoice, setCloseChoice] = useState<{ action: () => void } | null>(null);
+  const [remember, setRemember] = useState(false);
+  const [hiding, setHiding] = useState(false);
+  const [hideError, setHideError] = useState('');
+  const choosing = useRef(false);
   const closeAction = useRef<(() => void) | null>(null);
   const inFlight = useRef(false);
   const settingsLeave = useRef<SettingsLeaveGuard | null>(null);
@@ -58,9 +64,33 @@ export function SyncExitGuard({ children, requestLeave, pendingWrites = false }:
       setQueuedClose(null); prepareClose(queuedClose.action);
     }
   }, [queuedClose, pendingWrites]);
-  const closeError = useCardWindowClose(action => {
+  function quit(action: () => void) {
     if (pendingWrites) setQueuedClose({ action });
     else prepareClose(action);
+  }
+  async function hide(action: () => void, save: boolean) {
+    setHiding(true); setHideError('');
+    try {
+      await hideMainToTray();
+      if (save) saveWindowClosePreference('tray');
+      setCloseChoice(null);
+    } catch (cause) {
+      setHideError(normalizeError(cause).message);
+      setCloseChoice({ action });
+    } finally { setHiding(false); }
+  }
+  const closeError = useCardWindowClose(action => {
+    if (choosing.current || closeChoice || closeAction.current || queuedClose) return;
+    if (!trayAvailable) { quit(action); return; }
+    choosing.current = true;
+    void takeTrayQuitRequest().catch(() => true).then(async forceQuit => {
+      if (!mounted.current) return;
+      const preference = readWindowClosePreference();
+      if (forceQuit || preference === 'quit') { quit(action); return; }
+      setRemember(false); setHideError('');
+      if (preference === 'tray') await hide(action, false);
+      else setCloseChoice({ action });
+    }).finally(() => { choosing.current = false; });
   }, ready => {
     void setTrayExitReady(ready).catch(() => {});
   });
@@ -71,6 +101,25 @@ export function SyncExitGuard({ children, requestLeave, pendingWrites = false }:
   return <NativeCloseManagedContext.Provider value={true}>
     <SettingsLeaveContext.Provider value={guard => { settingsLeave.current = guard; }}>{children}</SettingsLeaveContext.Provider>
     {closeError && <p role="alert" className={styles.error}>{closeError}</p>}
+    <Dialog.Root open={Boolean(closeChoice)} onOpenChange={next => { if (!next && !hiding) setCloseChoice(null); }}>
+      <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog}
+        onEscapeKeyDown={event => { if (hiding) event.preventDefault(); }}
+        onPointerDownOutside={event => event.preventDefault()}>
+        <Dialog.Title className={styles.dialogTitle}>Закрытие окна</Dialog.Title>
+        <Dialog.Description className={styles.dialogDescription}>Свернуть окно в системный трей или выйти из приложения?</Dialog.Description>
+        {hideError && <p role="alert" className={styles.error}>{hideError}</p>}
+        <label><input type="checkbox" checked={remember} disabled={hiding} onChange={event => setRemember(event.target.checked)} /> Запомнить выбор</label>
+        <div className={styles.databaseActions}>
+          <button type="button" className={styles.primary} disabled={hiding} onClick={() => { if (closeChoice) void hide(closeChoice.action, remember); }}>Свернуть в трей</button>
+          <button type="button" className={styles.secondary} disabled={hiding} onClick={() => {
+            if (!closeChoice) return;
+            if (remember) saveWindowClosePreference('quit');
+            setCloseChoice(null); quit(closeChoice.action);
+          }}>Выйти</button>
+          <button type="button" className={styles.secondary} disabled={hiding} onClick={() => setCloseChoice(null)}>Отмена</button>
+        </div>
+      </Dialog.Content></Dialog.Portal>
+    </Dialog.Root>
     <Dialog.Root open={open || Boolean(queuedClose)} onOpenChange={next => { if (!next && !queuedClose) cancel(); }}>
       <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog}
         onEscapeKeyDown={event => { if (busy || queuedClose) event.preventDefault(); }}
