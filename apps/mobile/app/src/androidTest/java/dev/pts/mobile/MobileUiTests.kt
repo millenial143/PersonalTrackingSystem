@@ -94,20 +94,31 @@ class MobileUiTests {
         val row = RecordingRow("row", "task", "project", "", "2026-12-13T00:00:00Z", "", "", "", resultText = "  ", category = TaskCategory.IDEA)
         compose.setContent {
             TrackerTheme(darkTheme = true) {
-                RecordingCard(row, false, resume = {}, pause = {}, finish = {}, retry = {}, delete = {}, reselect = {})
+                RecordingCard(row, false, resume = {}, pause = {}, retry = {}, reselect = {})
             }
         }
         compose.onNodeWithTag("recording-title-row").assertTextEquals("Голосовая задача")
         compose.onNodeWithTag("recording-category-row").assertTextEquals("Идея")
-        compose.onNodeWithTag("resume-row").assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithTag("finish-row").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("open-draft-row").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test fun pendingStopDisablesBothRecordingCommands() {
+        val row = RecordingRow("current", "task", "project", "Тест", "2026-12-13T00:00:00Z", "", "", "", status = "recording", pcmBytes = 32000)
+        compose.setContent {
+            TrackerTheme {
+                CurrentRecordingPanel(row, null, busy = false, capturing = true, stopping = true,
+                    pause = {}, resume = {}, finish = {}, newRecording = {}, delete = {})
+            }
+        }
+        compose.onNodeWithTag("pause-current").assertIsNotEnabled()
+        compose.onNodeWithTag("finish-current").assertIsNotEnabled()
     }
 
     @Test fun diaryRemainsSeparateFromTaskCategory() {
         val row = RecordingRow("diary", "diary", null, "", "2026-12-13T00:00:00Z", "", "", "")
         compose.setContent {
             TrackerTheme {
-                RecordingCard(row, false, resume = {}, pause = {}, finish = {}, retry = {}, delete = {}, reselect = {})
+                RecordingCard(row, false, resume = {}, pause = {}, retry = {}, reselect = {})
             }
         }
         compose.onNodeWithTag("recording-title-diary").assertTextEquals("Дневниковая запись")
