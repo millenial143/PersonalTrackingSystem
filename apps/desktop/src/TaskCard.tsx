@@ -41,7 +41,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const writable = !occurrence && canWrite && !projectUnavailable && current.availability === 'available' && !current.task.deleted_at && !detail.error;
   const editor = useCardAutosave(view, detail.data, writable, deleting || deleteBusy, movePending);
   const { base, draft, dirty, valid } = editor;
-  const completedAt = ['done', 'canceled'].includes(base.task.status) ? base.task.completed_at ?? base.task.updated_at : null;
+  const completedAt = ['done', 'canceled'].includes(base.task.status) ? base.task.completed_at ?? null : null;
   const { title, description, outcome, forUser, fromAgent, activity, parentId, plannedDates, recurrence } = draft;
   const recurrenceChanged = JSON.stringify(recurrence) !== JSON.stringify(recurrenceRule(base.task));
   const nextRepeatDay = recurrenceChanged ? undefined : base.task.planned_on ?? undefined;
@@ -159,6 +159,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           <header className={styles.taskCardHeader}>
             <div className={styles.taskHeading}>
               <p className={styles.eyebrow}>{projectName}{position !== undefined && <> · <span aria-label={`Номер задачи: ${position}`}>№{position}</span></>}</p>
+              {base.task.created_at && <p><time dateTime={base.task.created_at}>Создана: {new Date(base.task.created_at).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time></p>}
               {completedAt && <p><time dateTime={completedAt}>Завершена: {new Date(completedAt).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time></p>}
               <h1 id="task-page-heading" ref={headingRef} tabIndex={-1} aria-label={title.trim() || 'Без названия'}>
                 {!writable ? <span>{title.trim() || 'Без названия'}</span> : editingTitle ? <textarea ref={titleInputRef} id="card-title" aria-label="Название" rows={1} className={styles.inlineTitleEditor} value={title} disabled={!writable || createChild.isPending || deleteBusy}
@@ -182,7 +183,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
               {!occurrence && (base.task.source
                 ? <p className={styles.agentHint}>Повторение календарной задачи задаётся в календаре.</p>
                 : <RecurrenceSettings rule={recurrence} timezone={timezone} now={now} planned={plannedDates[0]}
-                    disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (completedAt !== null && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
+                    disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (base.task.status === 'canceled' && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
               <div className={styles.taskMetadataRow}>
                 {recurrence ? <NextRecurrenceDate day={nextRepeatDay} /> : <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
                   <label htmlFor="card-planned">Плановая дата (необязательно)</label>

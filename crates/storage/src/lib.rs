@@ -753,8 +753,8 @@ impl SqlStore<'_> {
         task.completed_at = None;
         task.status = TaskStatus::Todo;
         task.outcome.clear();
-        task.created_at = now();
-        task.updated_at = task.created_at.clone();
+        task.updated_at = now();
+        task.created_at = Some(task.updated_at.clone());
         task.revision = 1;
         for item in &mut task.checklist {
             item.id = Uuid::new_v4();

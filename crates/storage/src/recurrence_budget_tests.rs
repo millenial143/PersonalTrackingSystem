@@ -153,7 +153,7 @@ fn recurrence_budget_preflights_serialized_completion_size() {
     params["outcome"] = json!("");
     let base = Task::from_create(decode(params.clone()).unwrap(), Uuid::new_v4()).unwrap();
     let snapshot = base
-        .recurrence_occurrence(Uuid::new_v4(), &base.created_at)
+        .recurrence_occurrence(Uuid::new_v4(), base.created_at.as_deref().unwrap())
         .unwrap();
     let available = TASK_LIMIT - serde_json::to_vec(&snapshot).unwrap().len();
     let result = "\n".repeat(available / 2) + &"x".repeat(available % 2);

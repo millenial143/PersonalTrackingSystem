@@ -72,7 +72,7 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
           const days = plannedDates(task), nearest = nearestPlannedDate(days, today);
           const owner = projects.find(project => project.project_id === task.project_id);
           const completed = task.status === 'done' || task.status === 'canceled';
-          const completedAt = completed ? task.completed_at ?? task.updated_at : null;
+          const completedAt = completed ? task.completed_at ?? null : null;
           const writable = owner?.availability === 'available' && !owner.project?.archived_at && item.availability === 'available';
           return <li key={`${task.project_id}:${task.id}`} className={`${styles.taskRow} ${styles.dashboardRow} ${completed ? styles.taskDone : ''}`} onClick={event => { if (!disabled && !(event.target as HTMLElement).closest('button,input,a,select,textarea')) onOpen(item); }}>
             <span className={styles.taskUserMarker}><TaskBadges task={task} /></span>

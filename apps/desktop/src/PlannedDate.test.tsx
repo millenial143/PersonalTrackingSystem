@@ -165,10 +165,20 @@ it('focuses the title on any card open and moves directly to description with Ta
   expect(screen.getByRole('textbox', { name: 'Название' })).toHaveValue('Планировать подготовку ');
 });
 
-it('shows completion day without a time in the card', () => {
+it('shows creation and completion days without times in the card', () => {
+  stored.task.created_at = '2026-12-01T10:00:00Z';
   stored.task.status = 'done'; stored.task.outcome = 'Готово'; stored.task.completed_at = '2026-12-09T12:15:00Z';
   mount();
+  expect(screen.getByText('Создана: 01.12.2026')).toBeVisible();
   expect(screen.getByText('Завершена: 09.12.2026')).toBeVisible();
+});
+
+it('leaves legacy dates blank in the card when they are unknown', () => {
+  stored.task.status = 'done'; stored.task.outcome = 'Готово';
+  stored.task.created_at = null; stored.task.completed_at = null;
+  mount();
+  expect(screen.queryByText(/^Создана:/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Завершена:/)).not.toBeInTheDocument();
 });
 
 it('rebases dirty multiple dates onto an external version without erasing its other metadata', async () => {

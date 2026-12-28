@@ -251,8 +251,8 @@ impl Store {
             task.deleted_at = None;
             task.status = TaskStatus::Todo;
             task.completed_at = None;
-            task.created_at = now();
-            task.updated_at = task.created_at.clone();
+            task.updated_at = now();
+            task.created_at = Some(task.updated_at.clone());
             task.revision = 1;
             // Relative file links refer to the source folder and cannot silently point elsewhere.
             if input.project_id != input.target_project_id {

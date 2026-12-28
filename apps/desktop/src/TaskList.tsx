@@ -22,7 +22,7 @@ export function projectRootTasks(views: TaskView[], complete: boolean) {
 }
 export function completedNewestFirst(views: TaskView[]) {
   const time = (view: TaskView) => {
-    const value = Date.parse(view.task.completed_at ?? view.task.updated_at);
+    const value = Date.parse(view.task.completed_at ?? "");
     return Number.isFinite(value) ? value : 0;
   };
   return [...views].sort((a, b) => time(b) - time(a) || a.task.id.localeCompare(b.task.id));
@@ -56,7 +56,7 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
   }
   return <><ul className={styles.tasks} aria-label={label}>{views.map((view, index) => {
     const done = isCompleted(view);
-    const completedAt = done ? view.task.completed_at ?? view.task.updated_at : null;
+    const completedAt = done ? view.task.completed_at ?? null : null;
     const days = plannedDates(view.task), nearest = nearestPlannedDate(days);
     const writable = movable && !recurrenceOccurrence(view.task) && view.availability === 'available' && !view.task.deleted_at;
     return <li key={view.task.id} data-task-id={view.task.id} className={`${styles.taskRow} ${styles.clickableTaskRow} ${done ? styles.taskDone : ''} ${drag.source?.view.task.id === view.task.id ? styles.taskDragging : ''} ${hint?.id === view.task.id ? (hint.placement === 'before' ? styles.dropBefore : styles.dropAfter) : ''}`}

@@ -40,7 +40,7 @@ impl Task {
         occurrence.parent_task_id = None;
         occurrence.revision = 1;
         occurrence.status = TaskStatus::Done;
-        occurrence.created_at = completed_at.into();
+        occurrence.created_at = Some(completed_at.into());
         occurrence.updated_at = completed_at.into();
         occurrence.completed_at = Some(completed_at.into());
         occurrence.extensions.remove(RECURRENCE_KEY);

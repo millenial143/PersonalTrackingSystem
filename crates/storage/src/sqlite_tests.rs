@@ -212,6 +212,62 @@ fn migrate_legacy_exact_files_ids_deleted_order_and_receipts_once() {
     );
 }
 #[test]
+fn task_dates_preserve_unknown_legacy_values_and_record_new_transitions() {
+    let root = tempfile::tempdir().unwrap();
+    let old = legacy::Store::new(root.path()).unwrap().for_caller("owner");
+    let project = old.request("projects.list", json!({})).unwrap()["personal_project_id"].clone();
+    let request = json!({"project_id":project,"title":"Legacy dates","request_id":Uuid::new_v4()});
+    let created = old.request("tasks.create", request).unwrap();
+    assert!(created["task"]["created_at"].is_string());
+    assert!(created["task"]["completed_at"].is_null());
+    let id = created["task"]["id"].as_str().unwrap();
+    let done = old
+        .request(
+            "tasks.update",
+            json!({
+                "project_id":project,"task_id":id,"expected_etag":created["etag"],
+                "request_id":Uuid::new_v4(),"patch":{"status":"done","outcome":"Finished"}
+            }),
+        )
+        .unwrap();
+    assert!(done["task"]["completed_at"].is_string());
+    let file = root
+        .path()
+        .join("personal/.tasks/tasks")
+        .join(format!("{id}.json"));
+    let mut historical = done["task"].clone();
+    let fields = historical.as_object_mut().unwrap();
+    fields.remove("created_at");
+    fields.remove("completed_at");
+    fs::write(file, serde_json::to_vec(&historical).unwrap()).unwrap();
+
+    let migrated = Store::new(root.path()).unwrap();
+    let read = migrated
+        .request("tasks.get", json!({"project_id":project,"task_id":id}))
+        .unwrap();
+    assert_eq!(read["task"]["status"], "done");
+    assert!(read["task"]["created_at"].is_null());
+    assert!(read["task"]["completed_at"].is_null());
+    let edited = update(
+        &migrated,
+        &read,
+        json!({"description":"Edit without inventing dates"}),
+    )
+    .unwrap();
+    assert!(edited["task"]["created_at"].is_null());
+    assert!(edited["task"]["completed_at"].is_null());
+    let reopened = update(&migrated, &edited, json!({"status":"todo"})).unwrap();
+    let completed = update(
+        &migrated,
+        &reopened,
+        json!({"status":"done","outcome":"Finished again"}),
+    )
+    .unwrap();
+    assert!(completed["task"]["created_at"].is_null());
+    assert!(completed["task"]["completed_at"].is_string());
+}
+
+#[test]
 fn corrupt_legacy_aborts_without_partial_database_or_locator() {
     let root = tempfile::tempdir().unwrap();
     let old = legacy::Store::new(root.path()).unwrap().for_caller("owner");

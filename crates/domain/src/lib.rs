@@ -286,7 +286,7 @@ pub struct Task {
     pub checklist: Vec<ChecklistItem>,
     pub file_links: Vec<FileLink>,
     pub source: Option<CalendarSource>,
-    pub created_at: String,
+    pub created_at: Option<String>,
     pub updated_at: String,
     pub completed_at: Option<String>,
     pub deleted_at: Option<String>,
@@ -653,7 +653,7 @@ impl Task {
             checklist: input.checklist,
             file_links: input.file_links,
             source: None,
-            created_at: time.clone(),
+            created_at: Some(time.clone()),
             updated_at: time,
             completed_at: None,
             deleted_at: None,
@@ -719,15 +719,20 @@ impl Task {
                 "Задаче нужен UUIDv4 или календарный UUIDv5",
             ));
         }
-        timestamp(&self.created_at)?;
         timestamp(&self.updated_at)?;
-        if (self.status == TaskStatus::Done) != self.completed_at.is_some() {
+        if (self.status != TaskStatus::Done && self.completed_at.is_some())
+            || (self.extensions.contains_key(RECURRENCE_OCCURRENCE_KEY)
+                && self.completed_at.is_none())
+        {
             return Err(ApiError::field(
                 "completed_at",
-                "Статус done должен иметь completed_at",
+                "Дата завершения допустима для выполненной задачи и обязательна для экземпляра повтора",
             ));
         }
-        for v in [&self.completed_at, &self.deleted_at].into_iter().flatten() {
+        for v in [&self.created_at, &self.completed_at, &self.deleted_at]
+            .into_iter()
+            .flatten()
+        {
             timestamp(v)?;
         }
         if let Some(v) = &self.planned_on {

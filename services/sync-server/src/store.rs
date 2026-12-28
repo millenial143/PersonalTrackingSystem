@@ -945,6 +945,29 @@ mod compatibility_tests {
     use super::*;
 
     #[test]
+    fn sync_accepts_legacy_tasks_with_unknown_dates() {
+        let project_id = Uuid::new_v4();
+        let create = serde_json::from_value(json!({
+            "project_id":project_id,"request_id":Uuid::new_v4(),"title":"Historical task"
+        }))
+        .unwrap();
+        let task = pts_domain::Task::from_create(create, Uuid::new_v4()).unwrap();
+        let mut value = serde_json::to_value(&task).unwrap();
+        assert!(value["created_at"].is_string());
+        value["status"] = json!("done");
+        let fields = value.as_object_mut().unwrap();
+        fields.remove("created_at");
+        fields.remove("completed_at");
+        let change = Change {
+            kind: "task".into(),
+            id: format!("{project_id}/{}", task.id),
+            base_revision: 0,
+            value,
+        };
+        validate_change(&change).unwrap();
+    }
+
+    #[test]
     fn sync_accepts_ideas_and_rejects_ambiguous_categories() {
         let project_id = Uuid::new_v4();
         let create = serde_json::from_value(json!({
