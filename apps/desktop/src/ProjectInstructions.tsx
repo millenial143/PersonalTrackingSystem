@@ -125,8 +125,8 @@ export function InstructionsEditor({ projectId, disabled = false, onDirtyChange,
   const error = save.error ?? query.error;
   const showReload = Boolean(error || (dirty && remoteChanged));
   return <section className={styles.instructionsEditor}>
-    <h3>{projectId ? 'Модули для этого проекта' : 'Общие инструкции для агентов'}</h3>
-    <p className={styles.agentHint}>{projectId ? 'Сохраните настройки и отдельно примените их к AGENTS.md.' : 'Общий шаблон используется в проектах, которые его наследуют. Сохранение не меняет AGENTS.md.'}</p>
+    <h3>{projectId ? 'Модули для этого пространства' : 'Общие инструкции для агентов'}</h3>
+    <p className={styles.agentHint}>{projectId ? 'Сохраните настройки и отдельно примените их к AGENTS.md.' : 'Общий шаблон используется в пространствах, которые его наследуют. Сохранение не меняет AGENTS.md.'}</p>
     {query.isPending && <p>Загружаем инструкции…</p>}
     {base && value && <form onSubmit={event => { event.preventDefault(); submit(); }}>
       <fieldset className={modules.fieldset} disabled={locked}>
@@ -139,10 +139,10 @@ export function InstructionsEditor({ projectId, disabled = false, onDirtyChange,
                 else if (currentGlobal) change({ ...value, mode: 'own', own: currentGlobal.book }, currentGlobal.etag);
               }} />Использовать общий шаблон
           </label>
-          <p className={styles.agentHint}>{inherited ? 'При переходе на свой шаблон в проекте сохранится копия. Если у проекта уже есть своя копия, откроется она.' : 'Свой шаблон — независимая копия. Последующие изменения общего шаблона применяются только к наследующим проектам.'}</p>
+          <p className={styles.agentHint}>{inherited ? 'При переходе на свой шаблон в пространстве сохранится копия. Если у пространства уже есть своя копия, откроется она.' : 'Свой шаблон — независимая копия. Последующие изменения общего шаблона применяются только к наследующим пространствам.'}</p>
           <label className={styles.agentCheckbox}>
             <input type="checkbox" checked={value.protected} onChange={event => change({ ...value, protected: event.target.checked })} />
-            Защитить проект от общего обновления
+            Защитить пространство от общего обновления
           </label>
         </>}
         {book && <InstructionModuleEditor key={inherited ? 'inherit' : 'editable'} book={book} builtins={base.builtins} readOnly={inherited} onChange={updateBook} />}
@@ -158,8 +158,8 @@ export function InstructionsEditor({ projectId, disabled = false, onDirtyChange,
       </fieldset>
     </form>}
     {!projectId && <>
-      <button type="button" className={styles.secondary} disabled={locked || dirty || !base} onClick={() => base && setBulkTemplate(base)}>Обновить в проектах</button>
-      {dirty && <p className={styles.agentHint}>Сначала сохраните общий шаблон, затем обновите его в проектах.</p>}
+      <button type="button" className={styles.secondary} disabled={locked || dirty || !base} onClick={() => base && setBulkTemplate(base)}>Обновить в пространствах</button>
+      {dirty && <p className={styles.agentHint}>Сначала сохраните общий шаблон, затем обновите его в пространствах.</p>}
       {bulkTemplate && <BulkInstructionsDialog template={bulkTemplate} disabled={disabled} onClose={() => setBulkTemplate(null)} />}
     </>}
     {showReload && <div role={error ? 'alert' : undefined} className={error ? styles.error : undefined}>
@@ -236,8 +236,8 @@ export function ProjectInstructions({ projectId, projectName, disabled = false, 
     <div className={styles.projectInstructions}><button type="button" className={styles.textButton} disabled={disabled} onClick={() => show(true)}><FileText size={16} />AGENTS.md</button><span>{state ? instructionStates[state] : status.error ? 'Не удалось проверить AGENTS.md' : 'Проверяем AGENTS.md…'}</span></div>
     <Dialog.Root open={open} onOpenChange={close}><Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={`${styles.dialog} ${styles.settingsDialog}`}>
       <Dialog.Title className={styles.dialogTitle}>Инструкции агента · {projectName}</Dialog.Title>
-      <Dialog.Description className={styles.dialogDescription}>Настройте модули инструкций для проекта. Применение затрагивает только управляемый блок AGENTS.md.</Dialog.Description>
-      <button type="button" className={styles.closeButton} aria-label="Закрыть инструкции проекта" disabled={busy} onClick={() => close(false)}><X size={18} /></button>
+      <Dialog.Description className={styles.dialogDescription}>Настройте модули инструкций для пространства. Применение затрагивает только управляемый блок AGENTS.md.</Dialog.Description>
+      <button type="button" className={styles.closeButton} aria-label="Закрыть инструкции пространства" disabled={busy} onClick={() => close(false)}><X size={18} /></button>
       <InstructionsEditor projectId={projectId} disabled={disabled || apply.isPending} onDirtyChange={setDirty} onBusyChange={setEditorBusy} />
       <section className={styles.settingsSection}><h3>Файл AGENTS.md</h3><p>{state ? instructionStates[state] : 'Проверяем состояние…'}</p><p className={styles.agentHint}>{inspection?.message}</p><code className={styles.databasePath}>{inspection?.path}</code>
         {dirty && <p className={styles.agentHint}>Сначала сохраните шаблон, затем примените его.</p>}

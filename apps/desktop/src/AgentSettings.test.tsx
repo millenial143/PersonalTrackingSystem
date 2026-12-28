@@ -37,9 +37,9 @@ describe('P03 agent settings', () => {
     const user = userEvent.setup(); mount();
     expect(screen.getByRole('checkbox', { name: 'Личное' })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'PaintIt' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Автоматически разрешать новые проекты' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Автоматически разрешать новые пространства' })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Создавать и изменять задачи' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Передавать пути проектов и прикреплённых файлов' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Передавать пути пространств и прикреплённых файлов' })).not.toBeChecked();
     await user.type(screen.getByRole('textbox', { name: 'Название профиля' }), 'Читатель проекта');
     await user.click(screen.getByRole('checkbox', { name: 'PaintIt' }));
     await user.click(screen.getByRole('button', { name: 'Создать профиль' }));
@@ -72,14 +72,14 @@ describe('P03 agent settings', () => {
 
   it('saves automatic access as an explicit opt-in and preserves selected projects when disabled', async () => {
     const user = userEvent.setup(); mount();
-    const automatic = screen.getByRole('checkbox', { name: 'Автоматически разрешать новые проекты' });
+    const automatic = screen.getByRole('checkbox', { name: 'Автоматически разрешать новые пространства' });
     await user.type(screen.getByRole('textbox', { name: 'Название профиля' }), 'Новые проекты');
     await user.click(screen.getByRole('checkbox', { name: 'PaintIt' }));
     await user.click(automatic);
     expect(screen.getByRole('checkbox', { name: 'Личное' })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Создавать и изменять задачи' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Передавать пути проектов и прикреплённых файлов' })).not.toBeChecked();
-    expect(screen.getByText(/После сохранения новые подключённые проекты/)).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Передавать пути пространств и прикреплённых файлов' })).not.toBeChecked();
+    expect(screen.getByText(/После сохранения новые подключённые пространства/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Создать профиль' }));
     await screen.findByText('Настройки доступа сохранены.');
     expect(api.createAgentProfile).toHaveBeenCalledWith(expect.objectContaining({ auto_add_projects: true, project_ids: [projectId], write: false, project_context: false }));
@@ -100,7 +100,7 @@ describe('P03 agent settings', () => {
     views = [automaticProfile, legacy];
     const user = userEvent.setup(); mount();
     await user.click(await screen.findByRole('button', { name: /Помощник/ }));
-    const automatic = screen.getByRole('checkbox', { name: 'Автоматически разрешать новые проекты' });
+    const automatic = screen.getByRole('checkbox', { name: 'Автоматически разрешать новые пространства' });
     expect(automatic).toBeChecked();
     await user.click(screen.getByRole('button', { name: /Старый профиль/ }));
     expect(automatic).not.toBeChecked();
@@ -116,7 +116,7 @@ describe('P03 agent settings', () => {
     api.updateAgentProfile.mockRejectedValueOnce({ code: 'IO_ERROR', message: 'Нет ответа', field_errors: {} });
     const user = userEvent.setup(); mount();
     await user.click(await screen.findByRole('button', { name: /Помощник/ }));
-    const automatic = screen.getByRole('checkbox', { name: 'Автоматически разрешать новые проекты' });
+    const automatic = screen.getByRole('checkbox', { name: 'Автоматически разрешать новые пространства' });
     await user.click(automatic);
     const name = screen.getByRole('textbox', { name: 'Название профиля' });
     await user.clear(name); await user.type(name, 'Мой агент');

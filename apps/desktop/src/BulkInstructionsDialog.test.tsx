@@ -56,7 +56,7 @@ describe('bulk common AGENTS instructions', () => {
     expect(checkbox('Основной')).not.toBeChecked();
     expect(screen.queryByRole('checkbox', { name: 'Вложенный' })).not.toBeInTheDocument();
     await user.click(checkbox('Основной'));
-    await user.click(screen.getByRole('button', { name: 'Развернуть проект: Основной' }));
+    await user.click(screen.getByRole('button', { name: 'Развернуть пространство: Основной' }));
     expect(checkbox('Вложенный')).not.toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Выбрать все' }));
     expect(checkbox('Вложенный')).toBeChecked();
@@ -78,7 +78,7 @@ describe('bulk common AGENTS instructions', () => {
     const user = userEvent.setup(); mount(); await loaded();
     const protectedRow = checkbox('Основной');
     expect(protectedRow).toBeDisabled();
-    expect(protectedRow).toHaveAccessibleDescription('Проект защищён от общего обновления');
+    expect(protectedRow).toHaveAccessibleDescription('Пространство защищено от общего обновления');
     expect(protectedRow.closest('label')?.querySelector('svg')).toBeInTheDocument();
     expect(screen.queryByText('Папка недоступна')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Выбрать все' }));
@@ -100,7 +100,7 @@ describe('bulk common AGENTS instructions', () => {
     await user.click(screen.getByRole('button', { name: 'Проверить заново' }));
     await waitFor(() => expect(checkbox('Основной')).toBeDisabled());
     expect(checkbox('Основной')).not.toBeChecked();
-    expect(checkbox('Основной')).toHaveAccessibleDescription('Проект защищён от общего обновления');
+    expect(checkbox('Основной')).toHaveAccessibleDescription('Пространство защищено от общего обновления');
     await user.click(screen.getByRole('button', { name: 'Повторить отправку (1)' }));
     await screen.findByText('Обновлено: 1. Не обновлено: 0.');
     expect(api.applyInstructions.mock.calls[1][0]).toEqual(api.applyInstructions.mock.calls[0][0]);
@@ -136,7 +136,7 @@ describe('bulk common AGENTS instructions', () => {
     await user.click(screen.getByRole('button', { name: 'Выбрать все' }));
     api.getInstructions.mockResolvedValueOnce({ ...global, etag: 'new-global' });
     await user.click(screen.getByRole('button', { name: 'Обновить выбранные (2)' }));
-    await screen.findByText('Общий шаблон изменился. Закройте это окно и откройте выбор проектов заново.');
+    await screen.findByText('Общий шаблон изменился. Закройте это окно и откройте выбор пространств заново.');
     expect(api.applyInstructions).not.toHaveBeenCalled();
   });
 
@@ -144,9 +144,9 @@ describe('bulk common AGENTS instructions', () => {
     const user = userEvent.setup(); const busy = vi.fn(); mount(true, busy);
     const editor = await screen.findByRole('checkbox', { name: 'Проект и трекер' });
     await user.click(editor);
-    expect(screen.getByRole('button', { name: 'Обновить в проектах' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Обновить в пространствах' })).toBeDisabled();
     await user.click(editor);
-    await user.click(screen.getByRole('button', { name: 'Обновить в проектах' }));
+    await user.click(screen.getByRole('button', { name: 'Обновить в пространствах' }));
     await loaded(); expect(busy).toHaveBeenLastCalledWith(true); expect(editor).toBeDisabled();
     let finish!: (value: InstructionInspection) => void;
     api.applyInstructions.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

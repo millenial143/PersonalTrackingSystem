@@ -85,7 +85,7 @@ describe('task outcome and card actions', () => {
 
   it('flushes outcome drafts on navigation and enforces the UTF-8 length limit', async () => {
     const user = userEvent.setup(); const ui = mountCard(); fireEvent.change(outcome(), { target: { value: 'Не потерять' } });
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' })); await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledWith(null));
+    await user.click(screen.getByRole('button', { name: 'Назад к пространству' })); await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledWith(null));
     expect(api.patchTask.mock.calls[0][1]).toEqual({ outcome: 'Не потерять' });
     fireEvent.change(outcome(), { target: { value: 'я'.repeat(32769) } });
     expect(complete()).toBeDisabled(); expect(screen.getByRole('alert')).toHaveTextContent('до 64 КиБ');

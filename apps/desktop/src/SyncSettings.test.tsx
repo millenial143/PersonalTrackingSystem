@@ -88,7 +88,7 @@ describe('device synchronization settings', () => {
     api.syncRequest.mockClear();
     await user.click(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' }));
     const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText(/Локальные проекты, задачи, база/)).toBeVisible();
+    expect(within(dialog).getByText(/Локальные пространства, задачи, база/)).toBeVisible();
     await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));
     expect(api.syncRequest).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Сбросить привязку к серверу…' }));

@@ -113,7 +113,7 @@ export function CopyGlobalInstruction({ global, book, builtins, disabled, source
     </div>
     {sourceChanged && <p className={styles.warning}>Общий шаблон изменился после копирования. Перед новой попыткой проверьте актуальные настройки.</p>}
     {replacement && <div className={modules.confirm} role="group" aria-label="Замена модуля">
-      <p>В проекте уже есть модуль «{moduleTitle(replacement.module, builtins)}» с этим идентификатором.</p>
+      <p>В пространстве уже есть модуль «{moduleTitle(replacement.module, builtins)}» с этим идентификатором.</p>
       <div className={modules.actions}>
         <button type="button" className={styles.secondary} onClick={() => setReplacement(null)}>Отмена</button>
         <button type="button" className={styles.secondary} disabled={disabled || replacement.etag !== global.etag || sourceChanged}

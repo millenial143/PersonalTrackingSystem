@@ -21,7 +21,7 @@ export function ProjectDropButton({ disabled, onClick, onDrop, onError }: {
       const blocked = latest.current.disabled || Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
       setHovering(inside && !blocked && event.type !== 'drop');
       if (event.type !== 'drop' || !inside || blocked) return;
-      if (event.paths?.length !== 1) { latest.current.onError(new Error('Перетащите одну папку проекта')); return; }
+      if (event.paths?.length !== 1) { latest.current.onError(new Error('Перетащите одну папку пространства')); return; }
       latest.current.onDrop(event.paths[0]);
     }, error => { if (active) latest.current.onError(error); })
       .then(unlisten => { if (active) stop = unlisten; else unlisten(); })
@@ -29,5 +29,5 @@ export function ProjectDropButton({ disabled, onClick, onDrop, onError }: {
     return () => { active = false; stop?.(); };
   }, []);
   return <button id="connect-project-button" ref={button} type="button" className={`${styles.connectButton} ${hovering && !disabled ? styles.projectDropActive : ''}`}
-    disabled={disabled} onClick={onClick} title="Выберите папку или перетащите сюда одну папку проекта"><FolderPlus size={17} />Подключить проект</button>;
+    disabled={disabled} onClick={onClick} title="Выберите папку или перетащите сюда одну папку пространства"><FolderPlus size={17} />Подключить пространство</button>;
 }

@@ -65,7 +65,7 @@ describe('card autosave and concurrent editing', () => {
     expect(title).toHaveValue('  Новое название  '); expect(screen.queryByText(warning)).not.toBeInTheDocument();
     fireEvent.blur(title); fireEvent.click(screen.getByRole('button', { name: 'Редактировать название' }));
     expect(screen.getByRole('textbox', { name: 'Название' })).toHaveValue('  Новое название  ');
-    fireEvent.click(screen.getByRole('button', { name: 'Назад к проекту' })); await tick(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Назад к пространству' })); await tick(1);
     expect(api.patchTask.mock.calls[1][1]).toEqual({ title: 'Новое название' });
     expect(api.patchTask.mock.calls[1][0].task.description).toBe('Внешнее описание');
     expect(ui.onNavigate).toHaveBeenCalledExactlyOnceWith(null);
@@ -87,7 +87,7 @@ describe('card autosave and concurrent editing', () => {
     const ui = await mount(true); const title = screen.getByRole('textbox', { name: 'Название' });
     for (const value of [' '.repeat(5), ` ${'😀'.repeat(299)} `]) {
       fireEvent.change(title, { target: { value } }); await tick();
-      fireEvent.click(screen.getByRole('button', { name: 'Назад к проекту' })); await tick(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Назад к пространству' })); await tick(1);
       expect(api.patchTask).not.toHaveBeenCalled(); expect(ui.onNavigate).not.toHaveBeenCalled(); expect(title).toHaveValue(value);
     }
   });
@@ -96,7 +96,7 @@ describe('card autosave and concurrent editing', () => {
     const ui = await mount(true); const title = screen.getByRole('textbox', { name: 'Название' });
     fireEvent.change(title, { target: { value: 'Задача 3 ' } }); ui.poll(fresh({ title: 'Чужое название' })); await tick(1);
     expect(screen.getByText(warning)).toBeVisible(); await tick(3000); expect(api.patchTask).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Назад к проекту' })); await tick(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Назад к пространству' })); await tick(1);
     expect(ui.onNavigate).not.toHaveBeenCalled(); expect(title).toHaveValue('Задача 3 ');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить мою' })); await tick(1);
     expect(api.patchTask.mock.calls[0][1]).toEqual({ title: 'Задача 3 ' }); expect(title).toHaveValue('Задача 3 ');

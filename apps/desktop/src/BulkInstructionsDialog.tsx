@@ -16,7 +16,7 @@ const statusLabels: Record<InstructionInspection['status'], string> = {
   missing: 'Файл будет создан или дополнен', outdated: 'Инструкции будут обновлены', current: 'Уже актуально',
   conflict: 'Файл требует проверки', unavailable: 'Папка недоступна', read_only: 'Файл только для чтения', excluded: 'Обновление недоступно',
 };
-const protectedMessage = 'Проект защищён от общего обновления';
+const protectedMessage = 'Пространство защищено от общего обновления';
 
 export function BulkInstructionsDialog({ template, disabled = false, onClose }: {
   template: InstructionSettingsV2; disabled?: boolean; onClose: () => void;
@@ -92,7 +92,7 @@ export function BulkInstructionsDialog({ template, disabled = false, onClose }: 
     setBusy(true); setNotice('');
     try {
       const latest = await getInstructions();
-      if (latest.etag !== template.etag) { setNotice('Общий шаблон изменился. Закройте это окно и откройте выбор проектов заново.'); return; }
+      if (latest.etag !== template.etag) { setNotice('Общий шаблон изменился. Закройте это окно и откройте выбор пространств заново.'); return; }
       await send(selectedRows.flatMap(row => {
         const ticket = row.inspection?.ticket;
         return ticket ? [{ request: { ticket, request_id: crypto.randomUUID() }, retryable: true }] : [];
@@ -122,7 +122,7 @@ export function BulkInstructionsDialog({ template, disabled = false, onClose }: 
       const id = row.project.project_id; const nested = children.has(id); const open = expanded.has(id); const result = results[id];
       const isProtected = row.inspection?.protected;
       return <li key={id}><div className={bulk.row}>
-        {nested ? <button type="button" className={styles.treeToggle} disabled={busy} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} проект: ${row.project.name}`} onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; })}><ChevronDown size={16} className={open ? '' : styles.chevronClosed} /></button> : <span className={styles.treeSpacer} />}
+        {nested ? <button type="button" className={styles.treeToggle} disabled={busy} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} пространство: ${row.project.name}`} onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; })}><ChevronDown size={16} className={open ? '' : styles.chevronClosed} /></button> : <span className={styles.treeSpacer} />}
         <div className={bulk.details}>
           <label className={styles.agentCheckbox}>
             <input type="checkbox" checked={!isProtected && selected.has(id)} disabled={selectionLocked || !selectable(row)}
@@ -139,13 +139,13 @@ export function BulkInstructionsDialog({ template, disabled = false, onClose }: 
     })}</ul>;
   }
   return <Dialog.Root open onOpenChange={next => { if (!next && !busy) onClose(); }}><Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={`${styles.dialog} ${styles.settingsDialog}`} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
-    <Dialog.Title className={styles.dialogTitle}>Обновить AGENTS.md в проектах</Dialog.Title>
-    <Dialog.Description className={styles.dialogDescription}>Примените сохранённый общий шаблон к выбранным проектам. Подпроекты выбираются отдельно. Остальной текст файлов сохраняется.</Dialog.Description>
+    <Dialog.Title className={styles.dialogTitle}>Обновить AGENTS.md в пространствах</Dialog.Title>
+    <Dialog.Description className={styles.dialogDescription}>Примените сохранённый общий шаблон к выбранным пространствам. Вложенные пространства выбираются отдельно. Остальной текст файлов сохраняется.</Dialog.Description>
     <button type="button" className={styles.closeButton} disabled={busy} aria-label="Закрыть обновление инструкций" onClick={onClose}><X size={18} /></button>
     <div className={bulk.actions}><button type="button" className={styles.secondary} disabled={selectionLocked || !rows.some(selectable)} onClick={() => { setSelected(new Set(rows.filter(selectable).map(row => row.project.project_id))); setExpanded(new Set(rows.map(row => row.project.project_id))); }}>Выбрать все</button><button type="button" className={styles.secondary} disabled={locked || !selected.size} onClick={() => setSelected(new Set())}>Снять выбор</button><button type="button" className={styles.secondary} disabled={locked || preview.isFetching} onClick={() => void refresh()}>Проверить заново</button></div>
-    {preview.isFetching && <p role="status">Проверяем проекты и файлы…</p>}
+    {preview.isFetching && <p role="status">Проверяем пространства и файлы…</p>}
     {preview.error && <p role="alert" className={styles.error}>{normalizeError(preview.error).message}</p>}
-    {preview.data && rows.length === 0 && <p>Подключённых проектов нет.</p>}
+    {preview.data && rows.length === 0 && <p>Подключённых пространств нет.</p>}
     {renderRows(null)}
     {notice && <p role="status" className={styles.notice}>{notice}</p>}
     {retries.length > 0 && <p className={styles.agentHint}>Ответ на предыдущую отправку потерян. Повтор проверит результат той же операции.</p>}

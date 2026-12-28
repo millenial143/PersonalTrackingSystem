@@ -37,9 +37,9 @@ export function App() { return <QueryClientProvider client={client}><DatabaseWor
 function ErrorMessage({ error, retry, context = 'task' }: { error: unknown; retry?: () => void; context?: 'task' | 'project' | 'order' }) {
   const detail = normalizeError(error);
   return <div className={styles.error} role="alert">
-    <strong>{detail.code === 'CONFLICT' ? context === 'project' ? 'Конфликт подключения проекта' : context === 'order' ? 'Порядок задач уже изменился' : 'Задача уже изменилась' : 'Не удалось выполнить действие'}</strong>
+    <strong>{detail.code === 'CONFLICT' ? context === 'project' ? 'Конфликт подключения пространства' : context === 'order' ? 'Порядок задач уже изменился' : 'Задача уже изменилась' : 'Не удалось выполнить действие'}</strong>
     <p>{detail.message}</p>
-    {detail.code === 'CONFLICT' && <p>{context === 'project' ? 'Проверьте выбранную папку и путь уже подключённого проекта.' : 'Обновите список и повторите действие с актуальной версией. Ваши изменения не были записаны поверх другой версии.'}</p>}
+    {detail.code === 'CONFLICT' && <p>{context === 'project' ? 'Проверьте выбранную папку и путь уже подключённого пространства.' : 'Обновите список и повторите действие с актуальной версией. Ваши изменения не были записаны поверх другой версии.'}</p>}
     {Object.entries(detail.field_errors).map(([field, message]) => <p key={field}>{message}</p>)}
     {retry && <button type="button" className={styles.textButton} onClick={retry}>Обновить задачи</button>}
   </div>;
@@ -403,18 +403,18 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   return <SyncExitGuard requestLeave={requestPageChange} pendingWrites={operationsPending} trayAvailable={tray.data === true}>
     {movePending && <p className={styles.moveProjectStatus} role="status">Переносим задачу…</p>}
     <TaskDragProvider disabled={writing || !canWrite} onDrop={dropTask} onProjectDrop={transferTask}><div className={styles.app} inert={validatingActivation || movePending}>
-    <aside className={styles.sidebar} aria-label="Проекты">
+    <aside className={styles.sidebar} aria-label="Пространства">
       <div className={styles.brand}><span className={styles.brandMark}><Check size={20} /></span><span>Personal Tracking System</span></div>
       <nav className={styles.overviewNav} aria-label="Общие представления">
         {([['today', Sun], ['upcoming', CalendarDays], ['all', ListTodo]] as const).map(([view, Icon]) => <button key={view} type="button" className={`${styles.projectButton} ${overview === view ? styles.selected : ''}`} aria-current={overview === view ? 'page' : undefined} disabled={navigationDisabled} onClick={() => selectOverview(view)}><Icon size={18} /><span>{overviewNames[view]}</span></button>)}
       </nav>
-      <div className={styles.navHeader}><span>Мои проекты</span><span className={styles.count}>{visibleProjects.length}</span></div>
-      <nav className={styles.projectList} aria-label="Список проектов">
+      <div className={styles.navHeader}><span>Мои пространства</span><span className={styles.count}>{visibleProjects.length}</span></div>
+      <ProjectDropButton disabled={navigationDisabled || projects.isPending} onClick={() => requestPageChange(() => { setOpenedTask(null); setConnectOpen(true); })} onDrop={droppedProject} onError={setProjectActionError} />
+      <nav className={styles.projectList} aria-label="Список пространств">
         <ProjectTree projects={visibleProjects} personalId={projects.data?.personal_project_id} selectedId={openedTask?.task.project_id ?? (overview ? '' : projectId)} disabled={navigationDisabled}
           onSelect={selectProject} onOpenFolder={id => { setProjectActionError(null); requestPageChange(() => openFolder.mutate(id)); }}
           onOpenTerminal={id => { setProjectActionError(null); requestPageChange(() => openTerminal.mutate(id)); }} />
       </nav>
-      <ProjectDropButton disabled={navigationDisabled || projects.isPending} onClick={() => requestPageChange(() => { setOpenedTask(null); setConnectOpen(true); })} onDrop={droppedProject} onError={setProjectActionError} />
       <button type="button" className={styles.connectButton} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
       {databaseSession && <button type="button" ref={settingsButtonRef} className={styles.connectButton} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
       <div className={styles.sidebarFooter}><span className={styles.localDot} />На вашем устройстве</div>
@@ -425,7 +425,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       {openFolder.error && <ErrorMessage error={openFolder.error} context="project" />}
       {openTerminal.error && <ErrorMessage error={openTerminal.error} context="project" />}
       {dropConnect.error && <ErrorMessage error={dropConnect.error} context="project" />}
-      {dropConnect.isPending && <p role="status" className={styles.notice}>Подключаем папку проекта…</p>}
+      {dropConnect.isPending && <p role="status" className={styles.notice}>Подключаем пространство…</p>}
       {databaseBlocked && <div role="alert" className={styles.warning}>
         <strong>{databaseSession?.observed ? 'В другом окне выбрана другая база' : 'Выбранная база недоступна'}</strong>
         <p>Ваш открытый текст сохранён в окне. Запись приостановлена, чтобы изменения не попали в другую базу.</p>
@@ -448,11 +448,11 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
         {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={createNewTask}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : 'Добавить задачу'}</button></Tooltip>}
       </header>
       {!overview && selected && selected.project_id !== projects.data?.personal_project_id && <ProjectInstructions key={selected.project_id} projectId={selected.project_id} projectName={selected.name} disabled={writing} onOpenChange={setProjectInstructionsOpen} />}
-      {projects.isPending && <p role="status" className={styles.loading}>Открываем локальные проекты…</p>}
+      {projects.isPending && <p role="status" className={styles.loading}>Открываем локальные пространства…</p>}
       {projects.error && <ErrorMessage error={projects.error} retry={() => void refresh()} />}
-      {!projects.isPending && !selected && <div className={styles.empty}><h3>Нет доступных проектов</h3><p>Подключите папку проекта или восстановите доступ к диску. Доступные проекты появятся автоматически.</p></div>}
+      {!projects.isPending && !selected && <div className={styles.empty}><h3>Нет доступных пространств</h3><p>Подключите папку или восстановите доступ к диску. Доступные пространства появятся автоматически.</p></div>}
       {(overview || selected) && <>
-        {!overview && selected && selected.availability !== 'available' && <div className={styles.warning} role="status">{selected.availability === 'read_only' ? 'Папка проекта доступна только для чтения.' : 'Нет доступа к папке проекта. Проверьте подключение диска и обновите список.'}</div>}
+        {!overview && selected && selected.availability !== 'available' && <div className={styles.warning} role="status">{selected.availability === 'read_only' ? 'Папка пространства доступна только для чтения.' : 'Нет доступа к папке пространства. Проверьте подключение диска и обновите список.'}</div>}
         {create.error && <ErrorMessage error={create.error} />}
         {changeCategory.error && <ErrorMessage error={changeCategory.error} retry={() => { changeCategory.reset(); void refresh(); }} />}
         {changeOrder.error && <>
@@ -524,7 +524,7 @@ function OpenTaskCard({ view, initialEditTitle, project, onNavigate, navigationR
   const unavailable = !project || project.availability === 'unavailable';
   const tasks = useProjectTasks(view.task.project_id, !unavailable);
   const views = useMemo(() => tasks.data?.pages.flatMap(page => page.tasks) ?? [], [tasks.data]);
-  return <TaskCard initialEditTitle={initialEditTitle} navigationRef={navigationRef} timezone={timezone} backLabel={backLabel} onBusyChange={onBusyChange} projectName={project?.name ?? 'Проект недоступен'} view={views.find(item => item.task.id === view.task.id) ?? view} views={views}
+  return <TaskCard initialEditTitle={initialEditTitle} navigationRef={navigationRef} timezone={timezone} backLabel={backLabel} onBusyChange={onBusyChange} projectName={project?.name ?? 'Пространство недоступно'} view={views.find(item => item.task.id === view.task.id) ?? view} views={views}
     canWrite={!blocked && project?.availability === 'available' && !project.project?.archived_at} projectUnavailable={unavailable}
     moveTargets={moveTargets} movePending={movePending} onMoveProject={onMoveProject}
     hasMore={Boolean(tasks.hasNextPage)} projectListComplete={Boolean(tasks.data) && !tasks.hasNextPage && !tasks.error} loadingMore={tasks.isFetchingNextPage} loadMore={() => void tasks.fetchNextPage()} onNavigate={onNavigate} />;
@@ -552,11 +552,11 @@ function ConnectProjectDialog({ open, onOpenChange, onConnected }: { open: boole
   }
   return <Dialog.Root open={open} onOpenChange={next => { if (!busy) { onOpenChange(next); connect.reset(); setPickerError(null); } }}>
     <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog}>
-      <Dialog.Title className={styles.dialogTitle}>Подключить проект</Dialog.Title>
-      <Dialog.Description className={styles.dialogDescription}>Выберите существующую папку. Задачи сохраняются в открытой базе, в папке проекта остаётся небольшой файл с его ID.</Dialog.Description>
+      <Dialog.Title className={styles.dialogTitle}>Подключить пространство</Dialog.Title>
+      <Dialog.Description className={styles.dialogDescription}>Выберите существующую папку. Задачи сохраняются в открытой базе, в выбранной папке остаётся небольшой файл с ID пространства.</Dialog.Description>
       <Dialog.Close asChild><button type="button" className={styles.closeButton} aria-label="Закрыть окно подключения" disabled={busy}><X size={18} /></button></Dialog.Close>
       <form onSubmit={submit}>
-        <label htmlFor="project-path">Папка проекта</label>
+        <label htmlFor="project-path">Папка пространства</label>
         <div className={styles.pathField}><input id="project-path" placeholder="/home/user/projects/my-project" value={path} disabled={busy} onChange={event => { setPath(event.target.value); connect.reset(); }} /><button type="button" className={styles.secondary} disabled={busy} onClick={() => void choose()}>{choosing ? 'Выбираем…' : 'Выбрать папку…'}</button></div>
         {connect.error && <ErrorMessage error={connect.error} context="project" />}{pickerError && <ErrorMessage error={pickerError} context="project" />}
         <div className={styles.dialogActions}><Dialog.Close asChild><button type="button" className={styles.secondary} disabled={busy}>Отмена</button></Dialog.Close><button type="submit" className={styles.primary} disabled={!path.trim() || busy}>{connect.isPending ? 'Подключаем…' : 'Подключить'}</button></div>

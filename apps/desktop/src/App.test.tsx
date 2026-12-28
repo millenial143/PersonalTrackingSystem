@@ -159,7 +159,7 @@ describe('moving tasks between projects', () => {
     mount(client);
     await userEvent.click(await screen.findByRole('button', { name: owner === personalId ? 'Личное' : 'PaintIt' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Перенос между проектами' }));
-    const selector = screen.getByRole('combobox', { name: 'Перенести в проект' });
+    const selector = screen.getByRole('combobox', { name: 'Перенести в пространство' });
     await userEvent.selectOptions(selector, owner === personalId ? projectId : personalId);
     return { client, description: screen.getByRole('textbox', { name: 'Описание' }), move: screen.getByRole('button', { name: 'Перенести задачу' }) };
   }
@@ -191,7 +191,7 @@ describe('moving tasks between projects', () => {
     expect(invalidate.mock.calls).toEqual([
       [{ queryKey: ['tasks', projectId], exact: true }], [{ queryKey: ['tasks', personalId], exact: true }], [{ queryKey: ['dashboard'] }],
     ]);
-    await userEvent.click(screen.getByRole('button', { name: 'Назад к проекту' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Назад к пространству' }));
     await userEvent.click(screen.getByRole('button', { name: 'PaintIt' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Перенос между проектами' })).not.toBeInTheDocument());
   });
@@ -254,7 +254,7 @@ describe('moving tasks between projects', () => {
     taskViews = [task('Перетащить в проект')];
     mount();
     await ready();
-    await userEvent.click(screen.getByRole('button', { name: 'Развернуть проект: PaintIt' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Развернуть пространство: PaintIt' }));
     const row = (await screen.findByRole('button', { name: 'Перетащить в проект' })).closest('li')!;
     const target = screen.getByRole('button', { name: 'PaintIt' });
     const dataTransfer = { setData: vi.fn(), getData: vi.fn(() => taskViews[0].task.id), effectAllowed: '', dropEffect: '' };
@@ -332,7 +332,7 @@ describe('P02 task interface', () => {
     await user.click(screen.getByRole('button', { name: 'Проверить контракт' }));
     await user.click(screen.getByRole('button', { name: 'Завершить задачу' }));
     expect(await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Назад к проекту' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Назад к пространству' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Принять обновлённую' }));
     await user.click(screen.getByRole('button', { name: 'Открыть задачу' }));
     await waitFor(() => expect(api.patchTask.mock.calls[1]).toEqual([expect.objectContaining({ etag: 'external-version' }), { status: 'todo' }, expect.any(String)]));
@@ -364,12 +364,12 @@ describe('P02 task interface', () => {
 
   it('native picker cancellation preserves the typed path and never connects a project', async () => {
     const user = userEvent.setup(); mount(); await ready();
-    await user.click(screen.getByRole('button', { name: 'Подключить проект' }));
+    await user.click(screen.getByRole('button', { name: 'Подключить пространство' }));
     const dialog = screen.getByRole('dialog');
-    await user.type(within(dialog).getByRole('textbox', { name: 'Папка проекта' }), '/tmp/my project');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Папка пространства' }), '/tmp/my project');
     await user.click(within(dialog).getByRole('button', { name: 'Выбрать папку…' }));
     await waitFor(() => expect(api.chooseProjectFolder).toHaveBeenCalledOnce());
-    expect(within(dialog).getByRole('textbox', { name: 'Папка проекта' })).toHaveValue('/tmp/my project');
+    expect(within(dialog).getByRole('textbox', { name: 'Папка пространства' })).toHaveValue('/tmp/my project');
     expect(api.connectProject).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -378,15 +378,15 @@ describe('P02 task interface', () => {
   it('explains a project connection conflict without task-version advice and keeps the selected path', async () => {
     api.connectProject.mockRejectedValue(apiError('CONFLICT', 'Обнаружена копия project ID или другой проект по этому пути'));
     const user = userEvent.setup(); mount(); await ready();
-    await user.click(screen.getByRole('button', { name: 'Подключить проект' }));
+    await user.click(screen.getByRole('button', { name: 'Подключить пространство' }));
     const dialog = screen.getByRole('dialog');
-    const input = within(dialog).getByRole('textbox', { name: 'Папка проекта' });
+    const input = within(dialog).getByRole('textbox', { name: 'Папка пространства' });
     await user.type(input, '/tmp/testproject');
     await user.click(within(dialog).getByRole('button', { name: 'Подключить' }));
     const alert = await within(dialog).findByRole('alert');
-    expect(alert).toHaveTextContent('Конфликт подключения проекта');
+    expect(alert).toHaveTextContent('Конфликт подключения пространства');
     expect(alert).toHaveTextContent('Обнаружена копия project ID или другой проект по этому пути');
-    expect(alert).toHaveTextContent('Проверьте выбранную папку и путь уже подключённого проекта.');
+    expect(alert).toHaveTextContent('Проверьте выбранную папку и путь уже подключённого пространства.');
     expect(alert).not.toHaveTextContent('Задача уже изменилась');
     expect(alert).not.toHaveTextContent('Обновите список');
     expect(input).toHaveValue('/tmp/testproject');
@@ -448,18 +448,18 @@ describe('Project and task hierarchy', () => {
     const nested = project('nested-project', 'Вложенный'); nested.canonical_path = projectViews[1].canonical_path + '/nested'; projectViews.push(nested);
     taskViews = [task('Задача главной области'), task('Скрытая задача проекта', projectId)];
     const user = userEvent.setup(); mount(); await ready();
-    const sidebar = screen.getByRole('navigation', { name: 'Список проектов' });
+    const sidebar = screen.getByRole('navigation', { name: 'Список пространств' });
     expect(within(sidebar).queryByRole('button', { name: 'Вложенный' })).not.toBeInTheDocument();
-    expect(within(sidebar).queryByRole('button', { name: 'Развернуть проект: Личное' })).not.toBeInTheDocument();
-    await user.click(within(sidebar).getByRole('button', { name: 'Развернуть проект: PaintIt' }));
+    expect(within(sidebar).queryByRole('button', { name: 'Развернуть пространство: Личное' })).not.toBeInTheDocument();
+    await user.click(within(sidebar).getByRole('button', { name: 'Развернуть пространство: PaintIt' }));
     expect(within(sidebar).getByRole('button', { name: 'Вложенный' })).toBeVisible();
-    expect(within(sidebar).queryByRole('button', { name: 'Развернуть проект: Вложенный' })).not.toBeInTheDocument();
+    expect(within(sidebar).queryByRole('button', { name: 'Развернуть пространство: Вложенный' })).not.toBeInTheDocument();
     expect(within(sidebar).queryByText('Задача главной области')).not.toBeInTheDocument();
     expect(within(sidebar).queryByText('Скрытая задача проекта')).not.toBeInTheDocument();
     expect(api.listTasks.mock.calls.every(call => call[0] === personalId)).toBe(true);
     await user.click(within(sidebar).getByRole('button', { name: 'Вложенный' }));
     await screen.findByRole('heading', { name: 'Вложенный', level: 1 });
-    await user.click(within(sidebar).getByRole('button', { name: 'Свернуть проект: PaintIt' }));
+    await user.click(within(sidebar).getByRole('button', { name: 'Свернуть пространство: PaintIt' }));
     expect(within(sidebar).queryByRole('button', { name: 'Вложенный' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Обновить задачи' }));
     await waitFor(() => expect(api.bootstrap.mock.calls.length).toBeGreaterThanOrEqual(2));
@@ -471,16 +471,16 @@ describe('Project and task hierarchy', () => {
     const child = project('new-project', 'Новый подпроект'); child.canonical_path = nested.canonical_path + '/child';
     api.connectProject.mockImplementation(async () => { projectViews.push(child); return structuredClone(child); });
     const user = userEvent.setup(); mount(); await ready();
-    const sidebar = screen.getByRole('navigation', { name: 'Список проектов' });
+    const sidebar = screen.getByRole('navigation', { name: 'Список пространств' });
     expect(within(sidebar).queryByRole('button', { name: 'Вложенный' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Подключить проект' }));
+    await user.click(screen.getByRole('button', { name: 'Подключить пространство' }));
     const dialog = screen.getByRole('dialog');
-    await user.type(within(dialog).getByRole('textbox', { name: 'Папка проекта' }), child.canonical_path);
+    await user.type(within(dialog).getByRole('textbox', { name: 'Папка пространства' }), child.canonical_path);
     await user.click(within(dialog).getByRole('button', { name: 'Подключить' }));
     await screen.findByRole('heading', { name: 'Новый подпроект', level: 1 });
     expect(await within(sidebar).findByRole('button', { name: 'Новый подпроект' })).toHaveAttribute('aria-current', 'page');
-    expect(within(sidebar).getByRole('button', { name: 'Свернуть проект: PaintIt' })).toHaveAttribute('aria-expanded', 'true');
-    expect(within(sidebar).getByRole('button', { name: 'Свернуть проект: Вложенный' })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(sidebar).getByRole('button', { name: 'Свернуть пространство: PaintIt' })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(sidebar).getByRole('button', { name: 'Свернуть пространство: Вложенный' })).toHaveAttribute('aria-expanded', 'true');
   });
 
 });
@@ -584,7 +584,7 @@ describe('Task card concurrency and drafts', () => {
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Обновление');
     await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1));
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
+    await user.click(screen.getByRole('button', { name: 'Назад к пространству' }));
     await screen.findByRole('heading', { name: 'Личное', level: 1 });
     await user.click(await screen.findByRole('button', { name: 'Вторая страница' }));
     expect(screen.queryByText('Задача изменилась вне карточки. Ваш черновик сохранён; при сохранении проверим версию.')).not.toBeInTheDocument();
@@ -624,7 +624,7 @@ describe('Unavailable project visibility', () => {
     projectViews[1].availability = 'available';
     await screen.findByRole('button', { name: 'PaintIt' }, { timeout: 3500 });
     expect(screen.queryByRole('button', { name: 'Доступный подпроект' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Развернуть проект: PaintIt' }));
+    await user.click(screen.getByRole('button', { name: 'Развернуть пространство: PaintIt' }));
     expect(screen.getByRole('button', { name: 'Доступный подпроект' })).toBeVisible();
   });
 
@@ -643,7 +643,7 @@ describe('Unavailable project visibility', () => {
     await screen.findByText('Служба не ответила', {}, { timeout: 3500 });
     expect(screen.getByRole('button', { name: 'Личное' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'PaintIt' })).toBeVisible();
-    expect(screen.queryByText('Нет доступных проектов')).not.toBeInTheDocument();
+    expect(screen.queryByText('Нет доступных пространств')).not.toBeInTheDocument();
   });
 
   it('preserves a dirty card in the vanished project and never mixes fallback project tasks', async () => {
@@ -655,7 +655,7 @@ describe('Unavailable project visibility', () => {
     await user.click(await screen.findByRole('button', { name: 'Исходная задача' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Несохранённое описание');
     projectViews[1].availability = 'unavailable';
-    await screen.findByText('Папка проекта недоступна. Черновик сохранён; запись временно отключена.', {}, { timeout: 3500 });
+    await screen.findByText('Папка пространства недоступна. Черновик сохранён; запись временно отключена.', {}, { timeout: 3500 });
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Несохранённое описание');
     expect(screen.getByRole('heading', { name: 'Исходная задача', level: 1 })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();
@@ -672,8 +672,8 @@ describe('Unavailable project visibility', () => {
   it('shows a useful empty state when all folders are unavailable', async () => {
     projectViews.forEach(project => { project.availability = 'unavailable'; });
     mount();
-    expect(await screen.findByText('Нет доступных проектов')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Подключить проект' })).toBeEnabled();
+    expect(await screen.findByText('Нет доступных пространств')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Подключить пространство' })).toBeEnabled();
     expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
     expect(api.listTasks).not.toHaveBeenCalled();
   });
@@ -682,20 +682,20 @@ describe('Unavailable project visibility', () => {
 
 describe('Task page and user responsibility', () => {
   it('opens a page inside main, keeps the sidebar and returns to the originating project', async () => {
-    taskViews = [task('Страница проекта', projectId)];
+    taskViews = [task('Страница пространства', projectId)];
     const user = userEvent.setup(); mount(); await ready();
     await user.click(screen.getByRole('button', { name: 'PaintIt' }));
-    const open = await screen.findByRole('button', { name: 'Страница проекта' });
+    const open = await screen.findByRole('button', { name: 'Страница пространства' });
     Object.defineProperty(window, 'scrollY', { configurable: true, value: 440 });
     await user.click(open);
     const main = screen.getByRole('main');
     expect(within(main).getByRole('textbox', { name: 'Название' })).toHaveFocus();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Список проектов' })).toBeVisible();
-    await user.click(within(main).getByRole('button', { name: 'Назад к проекту' }));
+    expect(screen.getByRole('navigation', { name: 'Список пространств' })).toBeVisible();
+    await user.click(within(main).getByRole('button', { name: 'Назад к пространству' }));
     expect(screen.getByRole('heading', { name: 'PaintIt', level: 1 })).toBeVisible();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Страница проекта' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Страница пространства' })).toHaveFocus());
     expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 440 });
   });
 
@@ -732,8 +732,8 @@ describe('Task page and user responsibility', () => {
     Object.defineProperty(window, 'scrollY', { configurable: true, value: 800 });
     await user.click(await screen.findByRole('button', { name: 'Пропавший проект' }));
     projectViews[1].availability = 'unavailable';
-    await screen.findByText('Папка проекта недоступна. Черновик сохранён; запись временно отключена.', {}, { timeout: 3500 });
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
+    await screen.findByText('Папка пространства недоступна. Черновик сохранён; запись временно отключена.', {}, { timeout: 3500 });
+    await user.click(screen.getByRole('button', { name: 'Назад к пространству' }));
     expect(screen.getByRole('heading', { name: 'Личное', level: 1 })).toBeVisible();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Добавить задачу' })).toHaveFocus());
     expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 0 });
@@ -754,8 +754,8 @@ describe('Task page and user responsibility', () => {
     const user = userEvent.setup(); mount(); await ready();
     await user.click(await screen.findByRole('button', { name: 'Подключение из карточки' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Перед подключением');
-    await user.click(screen.getByRole('button', { name: 'Подключить проект' }));
-    expect(await screen.findByRole('textbox', { name: 'Папка проекта' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Подключить пространство' }));
+    expect(await screen.findByRole('textbox', { name: 'Папка пространства' })).toBeVisible();
     expect(taskViews[0].task.description).toBe('Перед подключением');
     expect(api.createTask).not.toHaveBeenCalled();
   });
@@ -769,7 +769,7 @@ describe('Task page and user responsibility', () => {
     await user.click(checkbox);
     await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(1));
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
+    await user.click(screen.getByRole('button', { name: 'Назад к пространству' }));
     await screen.findByRole('heading', { name: 'Личное', level: 1 });
     expect(api.patchTask.mock.calls[0][1]).toEqual({ extensions: { custom: { keep: 7 }, 'pts.requires_user': true } });
     expect(taskViews[0].task.status).toBe('todo');
@@ -848,7 +848,7 @@ describe('Project task order and row interaction', () => {
     expect(api.updateTask).not.toHaveBeenCalled();
     await user.click(within(row('Вторая')).getByText('20.12.2026'));
     expect(screen.getByRole('heading', { name: 'Вторая', level: 1 })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
+    await user.click(screen.getByRole('button', { name: 'Назад к пространству' }));
     await user.click(row('Вторая'));
     expect(screen.getByRole('heading', { name: 'Вторая', level: 1 })).toBeVisible();
   });
@@ -858,7 +858,7 @@ describe('Project task order and row interaction', () => {
     mount(); await ready();
     drop('Первая', 'Вторая', 'after');
     fireEvent.click(row('Вторая'));
-    expect(screen.queryByRole('button', { name: 'Назад к проекту' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Назад к пространству' })).not.toBeInTheDocument();
     await waitFor(() => expect(api.reorderTask).toHaveBeenCalledTimes(1));
     expect(api.reorderTask.mock.calls[0][0]).toEqual({ project_id: personalId, task_id: first.task.id, target_task_id: second.task.id, placement: 'after', expected_order_etag: 'order-one', request_id: expect.any(String) });
     await waitFor(() => expect(within(row('Вторая')).getByLabelText('Номер задачи: 1')).toBeVisible());

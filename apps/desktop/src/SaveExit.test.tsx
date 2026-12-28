@@ -30,7 +30,7 @@ describe('automatic save before leaving', () => {
     const ui = mount(); edit();
     let resolve!: (value: TaskView) => void;
     api.patchTask.mockReturnValueOnce(new Promise<TaskView>(done => { resolve = done; }));
-    fireEvent.click(screen.getByRole('button', { name: 'Назад к проекту' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Назад к пространству' }));
     expect(ui.onNavigate).not.toHaveBeenCalled(); expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();
     resolve({ ...stored, etag: 'saved', task: { ...stored.task, description: 'Сохранённый текст' } });
     await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledExactlyOnceWith(null));

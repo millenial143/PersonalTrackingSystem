@@ -22,7 +22,7 @@ import { formatDate } from './plannedDates';
 
 export type TaskCardHandle = { requestLeave: (action: (saved: TaskView) => void, rejected?: () => void) => void };
 
-export function TaskCard({ view, views, canWrite, projectUnavailable = false, hasMore, projectListComplete = !hasMore, loadingMore, loadMore, onNavigate, navigationRef, projectName, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, backLabel = 'Назад к проекту', onBusyChange, initialEditTitle = false, moveTargets = [], movePending = false, onMoveProject }: {
+export function TaskCard({ view, views, canWrite, projectUnavailable = false, hasMore, projectListComplete = !hasMore, loadingMore, loadMore, onNavigate, navigationRef, projectName, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, backLabel = 'Назад к пространству', onBusyChange, initialEditTitle = false, moveTargets = [], movePending = false, onMoveProject }: {
   view: TaskView; views: TaskView[]; canWrite: boolean; projectUnavailable?: boolean; hasMore: boolean; loadingMore: boolean;
   loadMore: () => void; onNavigate: (view: TaskView | null, editTitle?: boolean) => void; navigationRef: Ref<TaskCardHandle>; projectName: string;
   timezone?: string; backLabel?: string; onBusyChange?: (busy: boolean) => void; projectListComplete?: boolean; initialEditTitle?: boolean;
@@ -217,7 +217,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
             </div>
           </header>
           {plannedAfterDue && <p className={styles.warning}>Плановая дата позже дедлайна. Вы можете сохранить её или выбрать более ранний день.</p>}
-          {projectUnavailable && <p className={styles.warning}>Папка проекта недоступна. Черновик сохранён; запись временно отключена.</p>}
+          {projectUnavailable && <p className={styles.warning}>Папка пространства недоступна. Черновик сохранён; запись временно отключена.</p>}
           {closeError && <p className={styles.error} role="alert">{closeError}</p>}
           {detail.error && <p className={styles.error} role="alert">{normalizeError(detail.error).message} <button type="button" className={styles.textButton} onClick={() => void detail.refetch()}>Повторить загрузку карточки</button></p>}
           {current.task.deleted_at && <p className={styles.warning}>Задача перемещена в корзину. Редактирование недоступно.</p>}
@@ -233,17 +233,17 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           {error && !conflictView && <div className={styles.error} role="alert"><strong>Не удалось сохранить</strong><p>{error.message}</p><p>Черновик сохранён в карточке.</p>{Object.values(error.field_errors).map((message, index) => <p key={index}>{message}</p>)}<button type="button" className={styles.textButton} disabled={busy || !valid || !writable} onClick={() => void editor.save(true)}>Повторить сохранение</button></div>}
           {conflictView && <div className={styles.conflictCurrent}><strong>Актуальная версия</strong><p>{conflictView.task.title}</p><p className={styles.conflictDescription}>{conflictView.task.description || 'Без описания'}</p><p className={styles.conflictDescription}>Итог: {conflictView.task.outcome || 'не заполнен'}</p><p>Задача для пользователя: {requiresUser(conflictView.task) ? 'да' : 'нет'}</p><p>Категория: {activityNames[taskActivity(conflictView.task)]}</p></div>}
           {onMoveProject && writable && moveTargets.length > 0 && <div className={styles.cardField}>
-            <label htmlFor="card-move-project">Перенести в проект</label>
+            <label htmlFor="card-move-project">Перенести в пространство</label>
             <div className={styles.moveProjectControls}>
               <select id="card-move-project" className={styles.agentInput} value={moveTarget?.project_id ?? ''} aria-describedby="card-move-hint"
                 disabled={movePending} onChange={event => setMoveTargetId(event.target.value)}>
-                <option value="">Выберите проект</option>
+                <option value="">Выберите пространство</option>
                 {moveTargets.map(project => <option key={project.project_id} value={project.project_id}>{project.name}</option>)}
               </select>
               <button type="button" className={styles.secondary} disabled={!moveTarget || !valid || busy || movePending || Boolean(conflictView)}
                 onClick={() => { if (moveTarget) onMoveProject(moveTarget.project_id); }}>Перенести задачу</button>
             </div>
-            <p id="card-move-hint" className={styles.agentHint}>Подзадачи и история повторений тоже переедут. Связь с родительской задачей в исходном проекте снимется.</p>
+            <p id="card-move-hint" className={styles.agentHint}>Подзадачи и история повторений тоже переедут. Связь с родительской задачей в исходном пространстве снимется.</p>
           </div>}
           {!occurrence && <div className={controls.actions}>
             <button type="button" className={controls.deleteButton} disabled={busy || !writable} onClick={() => setDeleting(true)}><Trash2 size={16} aria-hidden="true" />Удалить задачу</button>
@@ -270,7 +270,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           <Tooltip content="Каждая подзадача имеет собственный статус и дедлайн."><h3 id="subtasks-heading">Подзадачи ({children.length}{hasMore ? '+' : ''})</h3></Tooltip>
           <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button type="button" className={styles.cardTaskLink} onClick={() => navigate(child)}>{child.task.title}{' '}<TaskBadges task={child.task} /></button><span className={styles.status}>{taskCategory(child.task) === 'idea' ? 'Идея' : taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
           {!children.length && <p className={styles.agentHint}>{hasMore ? 'Подзадачи могут находиться на следующих страницах.' : 'Подзадач пока нет.'}</p>}
-          {hasMore && <button type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё задачи проекта</button>}
+          {hasMore && <button type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё задачи пространства</button>}
           <button type="button" className={styles.primary} disabled={busy || !writable || Boolean(conflictView)} onClick={submitChild}>Добавить подзадачу</button>
           {createChild.error && <p className={styles.error} role="alert">{normalizeError(createChild.error).message}</p>}
         </section>}

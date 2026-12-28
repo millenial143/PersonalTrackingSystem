@@ -18,7 +18,7 @@ function project(project_id: string, name: string, path = `/tmp/${name}`): Proje
   return { project_id, name, canonical_path: path, availability: 'available', etag: 'etag', diagnostics: [], project: null };
 }
 function bounds() {
-  vi.spyOn(screen.getByRole('button', { name: 'Подключить проект' }), 'getBoundingClientRect').mockReturnValue({ left: 10, right: 210, top: 100, bottom: 140, x: 10, y: 100, width: 200, height: 40, toJSON: () => ({}) });
+  vi.spyOn(screen.getByRole('button', { name: 'Подключить пространство' }), 'getBoundingClientRect').mockReturnValue({ left: 10, right: 210, top: 100, bottom: 140, x: 10, y: 100, width: 200, height: 40, toJSON: () => ({}) });
 }
 beforeEach(() => {
   vi.resetAllMocks();
@@ -56,11 +56,11 @@ describe('Project context menu', () => {
     await userEvent.click(item);
     expect(open).toHaveBeenCalledWith(id); expect(select).not.toHaveBeenCalled();
     fireEvent.keyDown(trigger, { key: 'F10', shiftKey: true });
-    expect(screen.getByRole('menuitem')).toHaveFocus();
-    fireEvent.keyDown(screen.getByRole('menuitem'), { key: 'Escape' });
+    expect(screen.getByRole('menuitem', { name: 'Открыть в файловом менеджере' })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Открыть в файловом менеджере' }), { key: 'Escape' });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument(); expect(trigger).toHaveFocus();
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Личное' }));
-    expect(screen.getByRole('menuitem')).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Открыть в файловом менеджере' })).toBeDisabled();
   });
 });
 
@@ -110,7 +110,7 @@ describe('Native folder drop target', () => {
     expect(api.patchTask.mock.invocationCallOrder[0]).toBeLessThan(api.connectProject.mock.invocationCallOrder[0]);
     expect(view.task.description).toBe('Мой черновик'); expect(view.task.extensions).toEqual({ custom: 9 });
     const requestId = api.connectProject.mock.calls[0][1];
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Подключить проект' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Подключить пространство' })).toBeEnabled());
     act(() => receive({ type: 'drop', x: 110, y: 120, paths: ['/tmp/Dropped project'] }));
     await screen.findByRole('heading', { name: 'Dropped project' });
     expect(api.connectProject.mock.calls[1]).toEqual(['/tmp/Dropped project', requestId]);

@@ -260,3 +260,6 @@
   align-items: center;
   gap: 3px;
 }
+
+.treeProjectRow.spaceBefore { box-shadow: inset 0 2px var(--accent); }
+.treeProjectRow.spaceAfter { box-shadow: inset 0 -2px var(--accent); }

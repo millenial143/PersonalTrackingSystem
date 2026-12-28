@@ -73,7 +73,7 @@ export function AgentSettings({ projects, onBusyChange }: { projects: ProjectVie
   const missingIds = draft.project_ids.filter(id => !projects.some(project => project.project_id === id));
   return <div>
     <Dialog.Title className={styles.dialogTitle}>Настройки · Агент</Dialog.Title>
-    <Dialog.Description className={styles.dialogDescription}>Подключите внешнего агента через MCP. Для каждого профиля выберите проекты и права доступа.</Dialog.Description>
+    <Dialog.Description className={styles.dialogDescription}>Подключите внешнего агента через MCP. Для каждого профиля выберите пространства и права доступа.</Dialog.Description>
     <div className={styles.agentLayout}>
       <nav className={styles.agentProfiles} aria-label="Профили агента">
         <button type="button" className={`${styles.projectButton} ${!editing ? styles.selected : ''}`} disabled={busy} onClick={() => select(null)}><Plus size={16} />Новый профиль</button>
@@ -85,25 +85,25 @@ export function AgentSettings({ projects, onBusyChange }: { projects: ProjectVie
       <div className={styles.agentDetail}>
         <form onSubmit={submit} aria-label="Доступ агента">
           <label htmlFor="agent-profile-name">Название профиля</label>
-          <input id="agent-profile-name" className={styles.agentInput} value={draft.name} disabled={busy} onChange={event => setDraft(value => ({ ...value, name: event.target.value }))} placeholder="Например, помощник по проекту" />
+          <input id="agent-profile-name" className={styles.agentInput} value={draft.name} disabled={busy} onChange={event => setDraft(value => ({ ...value, name: event.target.value }))} placeholder="Например, помощник по пространству" />
           <fieldset disabled={busy} className={styles.agentFieldset}>
-            <legend>Доступные проекты</legend>
-            <label className={styles.agentCheckbox}><input type="checkbox" checked={draft.auto_add_projects} onChange={event => setDraft(value => ({ ...value, auto_add_projects: event.target.checked }))} /><span>Автоматически разрешать новые проекты</span></label>
+            <legend>Доступные пространства</legend>
+            <label className={styles.agentCheckbox}><input type="checkbox" checked={draft.auto_add_projects} onChange={event => setDraft(value => ({ ...value, auto_add_projects: event.target.checked }))} /><span>Автоматически разрешать новые пространства</span></label>
             <p className={styles.agentHint}>{draft.auto_add_projects
-              ? 'После сохранения новые подключённые проекты будут получать права этого профиля, пока доступ включён. Уже подключённые проекты и «Личное» выбираются вручную.'
-              : '«Личное» и новые проекты нужно выбирать вручную.'} Отключение этой настройки сохраняет уже выданные разрешения.</p>
+              ? 'После сохранения новые подключённые пространства будут получать права этого профиля, пока доступ включён. Уже подключённые пространства и «Личное» выбираются вручную.'
+              : '«Личное» и новые пространства нужно выбирать вручную.'} Отключение этой настройки сохраняет уже выданные разрешения.</p>
             <div className={styles.agentProjects}>{projects.map(project => <label key={project.project_id} className={styles.agentCheckbox}>
               <input type="checkbox" checked={draft.project_ids.includes(project.project_id)} onChange={event => setDraft(value => ({ ...value, project_ids: event.target.checked ? [...value.project_ids, project.project_id] : value.project_ids.filter(id => id !== project.project_id) }))} />
               <span>{project.name}</span>
             </label>)}
-            {missingIds.map(id => <label key={id} className={styles.agentCheckbox}><input type="checkbox" checked onChange={() => setDraft(value => ({ ...value, project_ids: value.project_ids.filter(item => item !== id) }))} /><span>Недоступный проект ({id})</span></label>)}</div>
-            {draft.project_ids.length === 0 && <p className={styles.agentHint}>Пока ни один проект не разрешён.</p>}
+            {missingIds.map(id => <label key={id} className={styles.agentCheckbox}><input type="checkbox" checked onChange={() => setDraft(value => ({ ...value, project_ids: value.project_ids.filter(item => item !== id) }))} /><span>Недоступное пространство ({id})</span></label>)}</div>
+            {draft.project_ids.length === 0 && <p className={styles.agentHint}>Пока ни одно пространство не разрешено.</p>}
           </fieldset>
           <fieldset disabled={busy} className={styles.agentFieldset}>
             <legend>Права</legend>
             <label className={styles.agentCheckbox}><input type="checkbox" checked={draft.write} onChange={event => setDraft(value => ({ ...value, write: event.target.checked }))} /><span>Создавать и изменять задачи</span></label>
             <p className={styles.agentHint}>Без этого разрешения агент может только читать задачи.</p>
-            <label className={styles.agentCheckbox}><input type="checkbox" checked={draft.project_context} onChange={event => setDraft(value => ({ ...value, project_context: event.target.checked }))} /><span>Передавать пути проектов и прикреплённых файлов</span></label>
+            <label className={styles.agentCheckbox}><input type="checkbox" checked={draft.project_context} onChange={event => setDraft(value => ({ ...value, project_context: event.target.checked }))} /><span>Передавать пути пространств и прикреплённых файлов</span></label>
             {editing && <label className={styles.agentCheckbox}><input type="checkbox" checked={draft.enabled} onChange={event => setDraft(value => ({ ...value, enabled: event.target.checked }))} /><span>Доступ включён</span></label>}
           </fieldset>
           <div className={styles.agentActions}><button type="submit" className={styles.primary} disabled={busy || !draft.name.trim()}>{save.isPending ? 'Сохраняем…' : editing ? 'Сохранить доступ' : 'Создать профиль'}</button>

@@ -22,7 +22,7 @@ type ConflictList = { records: RecordConflict[]; files: FileConflict[]; archive?
 type ConflictChoice = 'local' | 'server';
 type DiaryResult = { sent: number; received: number; conflicts: number; deletions: { id: string; name: string }[] };
 
-const conflictLabels: Record<string, string> = { task: 'задача', project: 'проект', order: 'порядок задач', recurrence: 'повторяющаяся задача', move: 'перенос задачи' };
+const conflictLabels: Record<string, string> = { task: 'задача', project: 'пространство', order: 'порядок задач', recurrence: 'повторяющаяся задача', move: 'перенос задачи' };
 
 function seriesTitle({ id, local, remote }: Pick<RecordConflict, 'id' | 'local' | 'remote'>): string {
   for (const value of [local, remote?.value]) {
@@ -176,7 +176,7 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
       <Dialog.Root open={resetBindingOpen} onOpenChange={open => { if (!locked) setResetBindingOpen(open); }}><Dialog.Portal>
         <Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog} role="alertdialog" onEscapeKeyDown={event => { if (locked) event.preventDefault(); }} onInteractOutside={event => { if (locked) event.preventDefault(); }}>
           <Dialog.Title className={styles.dialogTitle}>Подключить локальную базу к новому серверу?</Dialog.Title>
-          <Dialog.Description className={styles.dialogDescription}>Прежняя привязка будет сброшена. Локальные проекты, задачи, база и настройки подключения сохранятся, включая несохранённые изменения. При следующей проверке подключения будет принят идентификатор нового сервера. Затем можно отправить локальную базу на новый пустой сервер. MP3 со старого сервера не переносятся. Синхронизация автоматически не запускается.</Dialog.Description>
+          <Dialog.Description className={styles.dialogDescription}>Прежняя привязка будет сброшена. Локальные пространства, задачи, база и настройки подключения сохранятся, включая несохранённые изменения. При следующей проверке подключения будет принят идентификатор нового сервера. Затем можно отправить локальную базу на новый пустой сервер. MP3 со старого сервера не переносятся. Синхронизация автоматически не запускается.</Dialog.Description>
           {Boolean(error) && <p role="alert" className={styles.error}>{normalizeError(error).message}</p>}
           <div className={styles.dialogActions}>
             <button type="button" className={styles.secondary} disabled={locked} onClick={() => setResetBindingOpen(false)}>Отмена</button>

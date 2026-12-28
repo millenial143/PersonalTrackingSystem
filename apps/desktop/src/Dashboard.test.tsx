@@ -77,7 +77,7 @@ describe('P04 common task overview', () => {
     projects[1].project!.archived_at = timestamp;
     projects[0].availability = 'read_only';
     const user = userEvent.setup(); mount(); await user.click(await screen.findByRole('button', { name: 'Все задачи' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Архивные проекты' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Архивные пространства' }));
     await waitFor(() => expect(api.getDashboard).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: true })));
     expect(within(screen.getByRole('button', { name: 'Работа проекта' }).closest('li')!).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.getAllByText('Только чтение')).toHaveLength(2);
@@ -113,11 +113,11 @@ describe('P04 common task overview', () => {
     const user = userEvent.setup(); mount(); await screen.findByRole('button', { name: 'Работа проекта' });
     await user.click(screen.getByRole('button', { name: 'Все задачи' }));
     await user.click(screen.getByRole('checkbox', { name: 'Завершённые' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Архивные проекты' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Архивные пространства' }));
     await user.click(screen.getByRole('button', { name: 'Предстоящие' }));
     expect(await screen.findByRole('heading', { name: '02.01.2030' })).toBeVisible();
     expect(api.getDashboard).toHaveBeenLastCalledWith({ view: 'upcoming', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, limit: 20 });
-    expect(screen.queryByRole('checkbox', { name: 'Архивные проекты' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Архивные пространства' })).not.toBeInTheDocument();
   });
   it('labels ideas in All and shows completed status when an idea is finished', async () => {
     tasks[0].task.extensions['pts.idea'] = true;
@@ -184,7 +184,7 @@ describe('recurring tasks across desktop views', () => {
     expect(await screen.findByRole('heading', { name: 'Подзадачи (1)' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Проверить землю' })).toBeVisible();
     expect(screen.queryByRole('button', { name: /Полить цветы/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' }));
+    await user.click(screen.getByRole('button', { name: 'Назад к пространству' }));
     await user.click(await screen.findByRole('button', { name: 'Завершённые (0)' }));
     expect(screen.queryByRole('button', { name: 'Снимок завершения' })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Предстоящие повторения (1)' }));

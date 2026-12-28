@@ -25,7 +25,7 @@ async function openProject(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole('region', { name: 'Предпросмотр инструкций' });
 }
 function preview() { return screen.getByLabelText('Текст предпросмотра'); }
-function protect() { return screen.getByRole('checkbox', { name: 'Защитить проект от общего обновления' }); }
+function protect() { return screen.getByRole('checkbox', { name: 'Защитить пространство от общего обновления' }); }
 function inherited() { return screen.getByRole('checkbox', { name: 'Использовать общий шаблон' }); }
 function saveButton() { return screen.getByRole('button', { name: 'Сохранить шаблон' }); }
 
@@ -173,7 +173,7 @@ describe('project AGENTS instructions UI', () => {
     const user = userEvent.setup(); mount(); await openProject(user);
     expect(screen.getByRole('button', { name: 'Создать / дополнить AGENTS.md' })).toBeDisabled();
     await user.click(protect());
-    await user.click(screen.getByRole('button', { name: 'Закрыть инструкции проекта' }));
+    await user.click(screen.getByRole('button', { name: 'Закрыть инструкции пространства' }));
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Остаться' }));
     expect(protect()).toBeChecked();
     expect(saveButton()).toBeEnabled();

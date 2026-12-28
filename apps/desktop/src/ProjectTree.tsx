@@ -1,10 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Folder, Home } from 'lucide-react';
+import { BookOpen, Briefcase, ChevronDown, Code, Folder, Heart, Home, Star } from 'lucide-react';
 import type { ProjectView } from './bridge';
 import { projectParents } from './hierarchy';
 import { useProjectTaskDrag } from './TaskDrag';
+import { placeSpace, readSpaceLayout, saveSpaceLayout } from './spaceLayout';
 import styles from './App.module.css';
+
+const spaceIcons = [
+  { id: 'folder', title: 'Папка', Icon: Folder },
+  { id: 'home', title: 'Дом', Icon: Home },
+  { id: 'case', title: 'Работа', Icon: Briefcase },
+  { id: 'book', title: 'Книга', Icon: BookOpen },
+  { id: 'code', title: 'Код', Icon: Code },
+  { id: 'heart', title: 'Сердце', Icon: Heart },
+  { id: 'star', title: 'Звезда', Icon: Star },
+];
+
+type SpaceDrag = {
+  source: string | null;
+  canPlace: (id: string) => boolean;
+  start: (id: string) => void;
+  place: (id: string, after: boolean) => void;
+  clear: () => void;
+};
 
 export function ProjectTree({ projects, personalId, selectedId, disabled, onSelect, onOpenFolder, onOpenTerminal }: {
   projects: ProjectView[]; personalId?: string | null; selectedId: string; disabled: boolean;
@@ -13,6 +32,11 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
   onOpenTerminal?: (id: string) => void;
 }) {
   const [menu, setMenu] = useState<{ project: ProjectView; x: number; y: number; trigger: HTMLElement } | null>(null);
+  const [pickingIcon, setPickingIcon] = useState(false);
+  const [layout, setLayout] = useState(readSpaceLayout);
+  const [source, setSource] = useState<string | null>(null);
+  useEffect(() => { saveSpaceLayout(layout); }, [layout]);
+  useEffect(() => { if (disabled) setSource(null); }, [disabled]);
   const menuRef = useRef<HTMLDivElement>(null);
   const currentMenuProject = menu && projects.find(project => project.project_id === menu.project.project_id);
   function closeMenu() { menu?.trigger.focus(); setMenu(null); }
@@ -25,7 +49,7 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
     window.addEventListener('resize', close);
     window.addEventListener('scroll', close, true);
     return () => { window.removeEventListener('pointerdown', dismiss); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true); };
-  }, [menu]);
+  }, [menu, pickingIcon]);
   useEffect(() => { if (disabled || (menu && !currentMenuProject)) setMenu(null); }, [disabled, currentMenuProject, menu]);
   const parents = useMemo(() => projectParents(projects, personalId), [projects, personalId]);
   const children = useMemo(() => {
@@ -35,8 +59,24 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
       const group = groups.get(parent);
       if (group) group.push(project); else groups.set(parent, [project]);
     }
+    const ranks = new Map(layout.order.map((id, index) => [id, index]));
+    for (const group of groups.values()) {
+      group.sort((a, b) => (ranks.get(a.project_id) ?? Number.MAX_SAFE_INTEGER) - (ranks.get(b.project_id) ?? Number.MAX_SAFE_INTEGER));
+    }
     return groups;
-  }, [projects, parents]);
+  }, [projects, parents, layout.order]);
+  const spaceDrag: SpaceDrag = {
+    source,
+    canPlace: id => !disabled && source !== null && source !== id && parents.has(source) && parents.get(source) === parents.get(id),
+    start: setSource,
+    clear: () => setSource(null),
+    place(id, after) {
+      setSource(null);
+      if (!source || !spaceDrag.canPlace(id)) return;
+      const siblings = children.get(parents.get(id) ?? null) ?? [];
+      setLayout(previous => ({ ...previous, order: placeSpace(previous.order, siblings.map(space => space.project_id), source, id, after) }));
+    },
+  };
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const ancestorKey = useMemo(() => {
     const ancestors: string[] = [];
@@ -59,10 +99,10 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
   }
   return <><ul className={styles.treeList}>{(children.get(null) ?? []).map(project =>
     <ProjectNode key={project.project_id} project={project} children={children} personalId={personalId}
-      selectedId={selectedId} disabled={disabled} onSelect={onSelect} expanded={expanded} onToggle={toggle}
-      onContext={(project, x, y, trigger) => { if (!disabled) setMenu({ project, x, y, trigger }); }} />)}</ul>
-    {menu && currentMenuProject && !disabled && createPortal(<div ref={menuRef} role="menu" tabIndex={-1} aria-label={`Меню проекта: ${currentMenuProject.name}`} className={styles.projectContextMenu}
-      style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 272)), top: Math.max(8, Math.min(menu.y, window.innerHeight - (onOpenTerminal ? 92 : 56))) }}
+      selectedId={selectedId} disabled={disabled} onSelect={onSelect} expanded={expanded} onToggle={toggle} icons={layout.icons} spaceDrag={spaceDrag}
+      onContext={(project, x, y, trigger) => { if (!disabled) { setPickingIcon(false); setMenu({ project, x, y, trigger }); } }} />)}</ul>
+    {menu && currentMenuProject && !disabled && createPortal(<div ref={menuRef} role="menu" tabIndex={-1} aria-label={`${pickingIcon ? 'Иконка' : 'Меню'} пространства: ${currentMenuProject.name}`} className={styles.projectContextMenu}
+      style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 272)), top: Math.max(8, Math.min(menu.y, window.innerHeight - (pickingIcon ? 280 : (onOpenTerminal ? 125 : 89)))) }}
       onContextMenu={event => event.preventDefault()} onKeyDown={event => {
         if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); closeMenu(); }
         if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -73,10 +113,18 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
           items[index]?.focus();
         }
       }}>
+      {pickingIcon ? spaceIcons.map(({ id, title, Icon }) => <button key={id} type="button" role="menuitemradio"
+        aria-checked={(layout.icons[currentMenuProject.project_id] ?? (currentMenuProject.project_id === personalId ? 'home' : 'folder')) === id}
+        onClick={() => {
+          setLayout(previous => ({ ...previous, icons: { ...previous.icons, [currentMenuProject.project_id]: id } }));
+          closeMenu();
+        }}><Icon size={16} aria-hidden="true" />{title}</button>) : <>
       <button type="button" role="menuitem" disabled={!onOpenFolder || currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
         onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onOpenFolder?.(id); }}>Открыть в файловом менеджере</button>
       {onOpenTerminal && <button type="button" role="menuitem" disabled={currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
         onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onOpenTerminal(id); }}>Открыть терминал здесь</button>}
+      <button type="button" role="menuitem" aria-haspopup="menu" onClick={() => setPickingIcon(true)}>Выбрать иконку</button>
+      </>}
     </div>, document.body)}
   </>;
 }
@@ -84,42 +132,70 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
 type NodeProps = {
   project: ProjectView; children: Map<string | null, ProjectView[]>; personalId?: string | null;
   selectedId: string; disabled: boolean; onSelect: (id: string) => void;
+  icons: Record<string, string>; spaceDrag: SpaceDrag;
   expanded: Set<string>; onToggle: (id: string) => void;
   onContext: (project: ProjectView, x: number, y: number, trigger: HTMLElement) => void;
 };
 function ProjectNode(props: NodeProps) {
-  const { project, children, personalId, selectedId, disabled, onSelect, expanded, onToggle, onContext } = props;
+  const { project, children, personalId, selectedId, disabled, onSelect, expanded, onToggle, onContext, icons, spaceDrag } = props;
+  const Icon = spaceIcons.find(icon => icon.id === icons[project.project_id])?.Icon ?? (project.project_id === personalId ? Home : Folder);
   const nested = children.get(project.project_id) ?? [];
   const open = expanded.has(project.project_id);
   const drag = useProjectTaskDrag();
   const acceptsDrop = !disabled && project.availability === 'available' && !project.project?.archived_at
     && Boolean(drag?.source && drag.source.view.task.project_id !== project.project_id);
   const [hovering, setHovering] = useState(false);
+  const [spacePlacement, setSpacePlacement] = useState<'before' | 'after' | null>(null);
+  const acceptsSpace = spaceDrag.canPlace(project.project_id);
+  useEffect(() => { if (!acceptsSpace) setSpacePlacement(null); }, [acceptsSpace]);
   useEffect(() => { if (!acceptsDrop) setHovering(false); }, [acceptsDrop]);
   return <li>
-    <div className={`${styles.treeProjectRow} ${acceptsDrop && hovering ? styles.projectDropTarget : ''}`}
+    <div className={`${styles.treeProjectRow} ${acceptsDrop && hovering ? styles.projectDropTarget : ''} ${spacePlacement === 'before' ? styles.spaceBefore : spacePlacement === 'after' ? styles.spaceAfter : ''}`}
       onDragOver={event => {
+        if (acceptsSpace) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          const rect = event.currentTarget.getBoundingClientRect();
+          setSpacePlacement(event.clientY < rect.top + rect.height / 2 ? 'before' : 'after');
+          return;
+        }
         if (!acceptsDrop) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'move';
         setHovering(true);
       }}
-      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovering(false); }}
+      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setHovering(false); setSpacePlacement(null); } }}
       onDrop={event => {
+        if (acceptsSpace) {
+          event.preventDefault();
+          event.stopPropagation();
+          const rect = event.currentTarget.getBoundingClientRect();
+          spaceDrag.place(project.project_id, event.clientY >= rect.top + rect.height / 2);
+          setSpacePlacement(null);
+          return;
+        }
         if (!acceptsDrop) return;
         event.preventDefault();
         event.stopPropagation();
         setHovering(false);
         drag?.dropOnProject(project.project_id);
       }}>
-      {nested.length > 0 ? <button type="button" className={styles.treeToggle} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} проект: ${project.name}`} onClick={() => onToggle(project.project_id)}><ChevronDown size={14} className={open ? '' : styles.chevronClosed} /></button> : <span className={styles.treeSpacer} />}
+      {nested.length > 0 ? <button type="button" className={styles.treeToggle} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} пространство: ${project.name}`} onClick={() => onToggle(project.project_id)}><ChevronDown size={14} className={open ? '' : styles.chevronClosed} /></button> : <span className={styles.treeSpacer} />}
       <button type="button" className={`${styles.projectButton} ${project.project_id === selectedId ? styles.selected : ''}`}
         aria-label={project.name} aria-current={project.project_id === selectedId ? 'page' : undefined}
         aria-haspopup="menu"
+        draggable={!disabled}
+        onDragStart={event => {
+          if (disabled) { event.preventDefault(); return; }
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('application/x-pts-space', project.project_id);
+          spaceDrag.start(project.project_id);
+        }}
+        onDragEnd={spaceDrag.clear}
         onContextMenu={event => { event.preventDefault(); onContext(project, event.clientX, event.clientY, event.currentTarget); }}
         onKeyDown={event => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); onContext(project, rect.left, rect.bottom, event.currentTarget); } }}
         disabled={disabled} onClick={() => onSelect(project.project_id)}>
-        {project.project_id === personalId ? <Home size={17} /> : <Folder size={17} />}<span>{project.name}</span>
+        <Icon size={17} aria-hidden="true" /><span>{project.name}</span>
         {project.availability !== 'available' && <span className={styles.unavailableMark} aria-label="Недоступен для записи">!</span>}
       </button>
     </div>
