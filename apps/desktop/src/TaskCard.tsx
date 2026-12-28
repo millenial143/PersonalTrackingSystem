@@ -8,7 +8,7 @@ import { descendantIds } from './hierarchy';
 import styles from './App.module.css';
 import { requiresUser, TaskBadges } from './userTask';
 import { completedNewestFirst, projectTaskPositions } from './TaskList';
-import { activityNames, taskActivity, taskCategory, type TaskActivity } from './taskActivity';
+import { taskCategory, type TaskActivity } from './taskActivity';
 import { useCardAutosave } from './useCardAutosave';
 import { nextTaskTitle } from './cardDraft';
 import { Tooltip } from './Tooltip';
@@ -19,6 +19,7 @@ import { PlannedDates } from './PlannedDates';
 import { futureRecurrence, recurrenceOccurrence, recurrenceRule, useCalendarClock } from './recurrence';
 import { NextRecurrenceDate, RecurrenceSettings } from './RecurrenceSettings';
 import { formatDate } from './plannedDates';
+import { TaskVersionComparison } from './TaskVersionComparison';
 
 export type TaskCardHandle = { requestLeave: (action: (saved: TaskView) => void, rejected?: () => void) => void };
 
@@ -152,9 +153,11 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
         <button type="button" className={styles.backButton} onClick={() => navigate(null)}><ArrowLeft size={17} />{backLabel}</button>
         <form onSubmit={submitSave} className={styles.cardForm} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); submitSave(); } }}>
           {conflictView && <div className={`${styles.warning} ${styles.conflictBanner}`} role="alert"><strong>Ваша версия отличается от обновлённой. Какую сохранить?</strong>
-
-            <button type="button" className={styles.secondary} disabled={busy || !valid || !writable} onClick={() => void editor.saveMine()}>Сохранить мою</button>
+            <TaskVersionComparison base={base} draft={draft} remote={conflictView} views={views} />
+            <div className={styles.conflictActions}>
+            <button type="button" className={styles.secondary} disabled={busy || !valid || !writable} onClick={() => void editor.saveMine()}>Сохранить мои правки</button>
             <button type="button" className={styles.secondary} disabled={busy} onClick={editor.acceptRemote}>Принять обновлённую</button>
+            </div>
           </div>}
           <header className={styles.taskCardHeader}>
             <div className={styles.taskHeading}>
@@ -232,7 +235,6 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           </div>
           {!valid && <p className={styles.fieldError} role="alert">Укажите название до 300 символов; описание и итог — до 64 КиБ каждый.</p>}
           {error && !conflictView && <div className={styles.error} role="alert"><strong>Не удалось сохранить</strong><p>{error.message}</p><p>Черновик сохранён в карточке.</p>{Object.values(error.field_errors).map((message, index) => <p key={index}>{message}</p>)}<button type="button" className={styles.textButton} disabled={busy || !valid || !writable} onClick={() => void editor.save(true)}>Повторить сохранение</button></div>}
-          {conflictView && <div className={styles.conflictCurrent}><strong>Актуальная версия</strong><p>{conflictView.task.title}</p><p className={styles.conflictDescription}>{conflictView.task.description || 'Без описания'}</p><p className={styles.conflictDescription}>Итог: {conflictView.task.outcome || 'не заполнен'}</p><p>Задача для пользователя: {requiresUser(conflictView.task) ? 'да' : 'нет'}</p><p>Категория: {activityNames[taskActivity(conflictView.task)]}</p></div>}
           {onMoveProject && writable && moveTargets.length > 0 && <div className={styles.cardField}>
             <label htmlFor="card-move-project">Перенести в пространство</label>
             <div className={styles.moveProjectControls}>

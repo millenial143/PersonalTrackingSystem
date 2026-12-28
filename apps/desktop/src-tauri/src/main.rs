@@ -398,6 +398,29 @@ async fn choose_database_file(
     .map_err(|error| format!("Не удалось открыть выбор файла: {error}"))?
 }
 
+#[tauri::command]
+async fn choose_diary_transcript(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Выберите файл расшифровки")
+            .add_filter("Расшифровка", &["txt"])
+            .blocking_pick_file()
+            .map(|file| {
+                file.into_path()
+                    .ok()
+                    .as_deref()
+                    .and_then(std::path::Path::file_name)
+                    .and_then(std::ffi::OsStr::to_str)
+                    .map(str::to_owned)
+                    .ok_or_else(|| "Не удалось прочитать имя файла расшифровки".to_string())
+            })
+            .transpose()
+    })
+    .await
+    .map_err(|error| format!("Не удалось открыть выбор файла: {error}"))?
+}
+
 fn main() {
     let mut arguments: Vec<OsString> = std::env::args_os().collect();
     if arguments
@@ -451,7 +474,8 @@ fn main() {
             choose_project_folder,
             open_project_folder,
             open_project_terminal,
-            choose_database_file
+            choose_database_file,
+            choose_diary_transcript
         ])
         .run(tauri::generate_context!())
         .expect("Не удалось запустить окно Personal Tracking System");

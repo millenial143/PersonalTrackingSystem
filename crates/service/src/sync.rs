@@ -386,6 +386,9 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
         "processing.get" | "processing.save" | "processing.resolve" => {
             processing::local(root, &settings, method, &params)
         }
+        "diary.reprocess_status" | "diary.reprocess_retry" => {
+            reprocess::read_or_retry(&settings, method == "diary.reprocess_retry", &params)
+        }
         "test" | "database" | "restore" | "diary" | "diary.resolve" | "assets.resolve"
         | "processing.sync" | "diary.reprocess" => {
             if method == "diary.reprocess"

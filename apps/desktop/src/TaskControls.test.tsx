@@ -70,7 +70,7 @@ describe('task outcome and card actions', () => {
     const user = userEvent.setup(); const ui = mountCard();
     fireEvent.change(outcome(), { target: { value: 'Мой итог' } }); await user.click(complete());
     await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?'); expect(outcome()).toHaveValue('Мой итог'); expect(ui.onNavigate).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Сохранить мою' }));
+    await user.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
     expect(outcome()).toHaveValue('Мой итог'); expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Чужое описание');
     await waitFor(() => expect(api.patchTask.mock.calls[1]).toEqual([expect.objectContaining({ etag: 'fresh' }), { outcome: 'Мой итог', status: 'done' }, expect.any(String)]));
   });

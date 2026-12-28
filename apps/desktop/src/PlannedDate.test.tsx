@@ -112,7 +112,7 @@ describe('planned date in task card', () => {
     await user.click(screen.getByRole('button', { name: 'Убрать плановую дату' }));
     save(); await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?');
     expect(planned()).toHaveValue('');
-    await user.click(screen.getByRole('button', { name: 'Сохранить мою' }));
+    await user.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
     await saved(2);
     expect(planned()).toHaveValue('');
     expect(screen.getByLabelText('Дедлайн (необязательно)')).toHaveValue('2026-12-20');
@@ -190,7 +190,7 @@ it('rebases dirty multiple dates onto an external version without erasing its ot
   stored = { ...stored, etag: 'fresh-multi', task: { ...stored.task, planned_on: '2026-12-02', extensions: { custom: 'fresh', remote: true, 'pts.planned_dates': ['2026-12-02', '2026-12-04'] } } };
   await act(async () => { await ui.client.invalidateQueries({ queryKey: ['task'] }); });
   await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?');
-  fireEvent.click(screen.getByRole('button', { name: 'Сохранить мою' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
   await saved(1);
   expect(api.patchTask.mock.calls[0][0].etag).toBe('fresh-multi');
   expect(api.patchTask.mock.calls[0][1]).toEqual({ planned_on: '2026-12-01', extensions: { custom: 'fresh', remote: true, 'pts.planned_dates': ['2026-12-01', '2026-12-03', '2026-12-07'] } });

@@ -36,14 +36,14 @@ export function createQueryClient() {
 const client = createQueryClient();
 export function App() { return <QueryClientProvider client={client}><DatabaseWorkspace>{session => <Tracker key={session.database.context} databaseSession={session} />}</DatabaseWorkspace></QueryClientProvider>; }
 
-function ErrorMessage({ error, retry, context = 'task' }: { error: unknown; retry?: () => void; context?: 'task' | 'project' | 'order' }) {
+function ErrorMessage({ error, retry, retryLabel = 'Обновить задачи', context = 'task' }: { error: unknown; retry?: () => void; retryLabel?: string; context?: 'task' | 'project' | 'order' }) {
   const detail = normalizeError(error);
   return <div className={styles.error} role="alert">
     <strong>{detail.code === 'CONFLICT' ? context === 'project' ? 'Конфликт подключения пространства' : context === 'order' ? 'Порядок задач уже изменился' : 'Задача уже изменилась' : 'Не удалось выполнить действие'}</strong>
     <p>{detail.message}</p>
     {detail.code === 'CONFLICT' && <p>{context === 'project' ? 'Проверьте выбранную папку и путь уже подключённого пространства.' : 'Обновите список и повторите действие с актуальной версией. Ваши изменения не были записаны поверх другой версии.'}</p>}
     {Object.entries(detail.field_errors).map(([field, message]) => <p key={field}>{message}</p>)}
-    {retry && <button type="button" className={styles.textButton} onClick={retry}>Обновить задачи</button>}
+    {retry && <button type="button" className={styles.textButton} onClick={retry}>{retryLabel}</button>}
   </div>;
 }
 
@@ -94,7 +94,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const cardNavigation = useRef<TaskCardHandle>(null);
   const createButtonRef = useRef<HTMLButtonElement>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
-  const createAttempts = useRef(new Map<string, string>());
+  const createAttempts = useRef(new Map<string, { title: string; requestId: string }>());
   const updateAttempts = useRef(new Map<string, string>());
   const reorderAttempts = useRef(new Map<string, string>());
   const dropAttempts = useRef(new Map<string, string>());
@@ -103,6 +103,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const projects = useQuery({ queryKey: ['projects'], queryFn: bootstrap, enabled: isDesktop, refetchInterval: 2000, refetchIntervalInBackground: false });
   const visibleProjects = useMemo(() => projects.data?.projects.filter(project => project.availability !== 'unavailable') ?? [], [projects.data]);
   const moveTargets = visibleProjects.filter(project => project.availability === 'available' && !project.project?.archived_at);
+  const alternateCreationTargets = overview ? moveTargets.filter(project => project.project_id !== projects.data?.personal_project_id) : [];
   const selected = visibleProjects.find(project => project.project_id === selectedId)
     ?? visibleProjects.find(project => project.project_id === projects.data?.personal_project_id)
     ?? visibleProjects[0];
@@ -154,9 +155,28 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     } finally { setManualRefreshing(false); }
   }
   const create = useMutation({
-    mutationFn: (attempt: { projectId: string; title: string; requestId: string }) => createTask(attempt.projectId, attempt.title, attempt.requestId),
+    mutationFn: async ({ projectId: target, title }: { projectId: string; title?: string }) => {
+      let attempt = createAttempts.current.get(target);
+      if (!attempt) {
+        const targetTasks: TaskView[] = [];
+        if (title === undefined) {
+          const cursors = new Set<string>();
+          let cursor: string | undefined;
+          do {
+            const page = await listTasks(target, cursor);
+            targetTasks.push(...page.tasks);
+            cursor = page.next_cursor ?? undefined;
+            if (cursor && cursors.has(cursor)) throw new Error('Список задач не загрузился. Повторите создание.');
+            if (cursor) cursors.add(cursor);
+          } while (cursor);
+        }
+        attempt = { title: title ?? nextTaskTitle(targetTasks), requestId: crypto.randomUUID() };
+        createAttempts.current.set(target, attempt);
+      }
+      return createTask(target, attempt.title, attempt.requestId);
+    },
     onSuccess: async (saved, attempt) => {
-      createAttempts.current.delete(JSON.stringify([attempt.projectId, attempt.title]));
+      createAttempts.current.delete(attempt.projectId);
       openTask(saved, true);
       setNotice(saved.index_pending ? 'Задача сохранена. Список обновляется.' : 'Задача добавлена.');
       await queryClient.resetQueries({ queryKey: ['tasks', attempt.projectId], exact: true });
@@ -392,21 +412,17 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   function selectOverview(next: Overview) {
     requestPageChange(() => { setOpenedTask(null); setOverview(next); setNotice(''); setMoveError(null); create.reset(); changeOrder.reset(); });
   }
-  function createNewTask() {
-    if (operationsPending || databaseBlocked || !canWrite) return;
-    const title = nextTaskTitle(views);
-    const key = JSON.stringify([projectId, title]);
-    const requestId = createAttempts.current.get(key) ?? crypto.randomUUID();
-    createAttempts.current.set(key, requestId);
+  function createNewTask(target = projectId) {
+    if (operationsPending || databaseBlocked || !moveTargets.some(project => project.project_id === target)) return;
     setNotice('');
-    create.mutate({ projectId, title, requestId });
+    create.mutate({ projectId: target, title: target === projectId ? nextTaskTitle(views) : undefined });
   }
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (validatingActivation) return;
       if (event.ctrlKey && event.key.toLowerCase() === 'n' && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         event.preventDefault();
-        requestPageChange(createNewTask);
+        requestPageChange(() => createNewTask());
       }
     }
     window.addEventListener('keydown', onKey);
@@ -463,7 +479,10 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       <header className={styles.header}>
         <div className={styles.headerTitle}><p className={styles.eyebrow}>{overview ? 'ОБЩИЙ ОБЗОР' : 'ПРОЕКТ'}</p><h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1></div>
         <button id="refresh-tasks-button" type="button" className={styles.iconButton} aria-label="Обновить задачи" title="Обновить задачи" disabled={writing || manualRefreshing} onClick={() => { changeOrder.reset(); void refresh(); }}><RefreshCw size={18} className={manualRefreshing ? styles.spinning : ''} /></button>
-        {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={createNewTask}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : 'Добавить задачу'}</button></Tooltip>}
+        <div className={styles.createTaskActions}>
+        {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={() => createNewTask()}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : overview ? 'Добавить в Личное' : 'Добавить задачу'}</button></Tooltip>}
+        {alternateCreationTargets.length > 0 && <CreateInSpace projects={alternateCreationTargets} disabled={writing || databaseBlocked} onCreate={createNewTask} />}
+        </div>
       </header>
       {!overview && selected && selected.project_id !== projects.data?.personal_project_id && <ProjectInstructions key={selected.project_id} projectId={selected.project_id} projectName={selected.name} disabled={writing} onOpenChange={setProjectInstructionsOpen} />}
       {projects.isPending && <p role="status" className={styles.loading}>Открываем локальные пространства…</p>}
@@ -471,7 +490,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       {!projects.isPending && !selected && <div className={styles.empty}><h3>Нет доступных пространств</h3><p>Подключите папку или восстановите доступ к диску. Доступные пространства появятся автоматически.</p></div>}
       {(overview || selected) && <>
         {!overview && selected && selected.availability !== 'available' && <div className={styles.warning} role="status">{selected.availability === 'read_only' ? 'Папка пространства доступна только для чтения.' : 'Нет доступа к папке пространства. Проверьте подключение диска и обновите список.'}</div>}
-        {create.error && <ErrorMessage error={create.error} />}
+        {create.error && <ErrorMessage error={create.error} retryLabel="Повторить создание" retry={create.variables && !writing && normalizeError(create.error).retryable ? () => createNewTask(create.variables?.projectId) : undefined} />}
         {changeCategory.error && <ErrorMessage error={changeCategory.error} retry={() => { changeCategory.reset(); void refresh(); }} />}
         {changeOrder.error && <>
           <ErrorMessage error={changeOrder.error} context="order" retry={() => { changeOrder.reset(); void refresh(); }} />
@@ -541,6 +560,46 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       </div>}
     {completionToast && <div role="status" className={styles.completionToast}>Для завершения задачи, заполните итог</div>}
   </div></TaskDragProvider></SyncExitGuard>;
+}
+
+function CreateInSpace({ projects, disabled, onCreate }: {
+  projects: ProjectView[]; disabled: boolean; onCreate: (space: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLDetailsElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+  function closePicker() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+  useEffect(() => {
+    if (!open) return;
+    function closeOutside(event: PointerEvent) {
+      if (!picker.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [open]);
+  return <details ref={picker} open={open} className={styles.createSpacePicker}
+    onBlur={event => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && open) { event.stopPropagation(); closePicker(); }
+    }}>
+    <summary ref={trigger} className={styles.secondary} aria-disabled={disabled}
+      onClick={event => { event.preventDefault(); if (!disabled) setOpen(!open); }}>В другое пространство…</summary>
+    {open && <ul className={styles.createSpaceChoices} aria-label="Пространства для новой задачи">
+      {projects.map(({ project_id, name, canonical_path }) => <li key={project_id}>
+        <button type="button" className={styles.textButton} disabled={disabled}
+          onClick={() => { closePicker(); onCreate(project_id); }}>
+          {name}
+          {projects.some(project => project.project_id !== project_id && project.name === name)
+            && <small>{canonical_path}</small>}
+        </button>
+      </li>)}
+    </ul>}
+  </details>;
 }
 
 function OpenTaskCard({ view, initialEditTitle, project, onNavigate, navigationRef, timezone, backLabel, blocked = false, onBusyChange, moveTargets, movePending, onMoveProject }: { view: TaskView; initialEditTitle?: boolean; project?: ProjectView; onNavigate: (view: TaskView | null, editTitle?: boolean) => void; navigationRef: Ref<TaskCardHandle>; timezone: string; backLabel?: string; blocked?: boolean; onBusyChange?: (busy: boolean) => void; moveTargets: ProjectView[]; movePending: boolean; onMoveProject: (id: string) => void }) {

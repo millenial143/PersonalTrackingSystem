@@ -83,7 +83,7 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
   const [confirmBulkServer, setConfirmBulkServer] = useState(false);
   const [confirmMove, setConfirmMove] = useState<RecordConflict | null>(null);
   function changed(next: Settings) { setSettings(next); setDirty(true); onDirtyChange(true); setNotice(''); }
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<unknown>) {
     setBusy(true); onBusyChange(true); setError(null); setNotice('');
     try { await action(); } catch (cause) { setError(cause); }
     finally { setBusy(false); onBusyChange(false); }
@@ -187,6 +187,7 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
     const result = await syncRequest<DiaryResult>('diary', { confirm_deletions: ids });
     setDeletions(result.deletions); await refreshConflicts();
     setNotice(`Дневник: отправлено ${result.sent}, получено ${result.received}, конфликтов ${result.conflicts}.`);
+    return result.conflicts === 0 && result.deletions.length === 0;
   }
   async function saveServerBackup(serverId: string) {
     const path = await chooseDatabaseFile('server-backup');
@@ -360,7 +361,7 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
           <button type="button" className={styles.secondary} disabled={locked} onClick={() => setImportOptions(null)}>Отмена</button>
         </> : <button type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token} onClick={() => void run(() => loadImportOptions(settings.server_id!))}>Обработать существующие расшифровки…</button>}
       </section>}
-      {settings.server_id && <DiaryReprocess key={`reprocess-${settings.server_id}`} serverId={settings.server_id} disabled={locked || dirty || processingDirty || !settings.has_token || !settings.diary_folder} onBusyChange={next => { setProcessingBusy(next); onBusyChange(busy || next); }} />}
+      {settings.server_id && <DiaryReprocess key={JSON.stringify([settings.server_id, settings.diary_folder])} serverId={settings.server_id} disabled={locked || dirty || processingDirty || !settings.has_token || !settings.diary_folder} onBusyChange={next => { setProcessingBusy(next); onBusyChange(busy || next); }} onSyncDiary={() => diary()} />}
       {settings.server_id && <ProcessingSettings key={settings.server_id} serverId={settings.server_id} disabled={locked || dirty} onDirtyChange={next => { setProcessingDirty(next); onDirtyChange(dirty || next); }} onBusyChange={next => { setProcessingBusy(next); onBusyChange(busy || next); }} />}
     </>}
     {busy && <p role="status">{savingBackup ? 'Сохраняем резервную копию сервера…' : 'Синхронизация…'}</p>}

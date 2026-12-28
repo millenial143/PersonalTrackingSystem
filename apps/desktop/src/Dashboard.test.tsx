@@ -98,15 +98,34 @@ describe('P04 common task overview', () => {
     api.createTask.mockImplementation(async (owner: string, title: string) => { const created = task(title, owner); created.task.status = 'todo'; tasks.push(created); return structuredClone(created); });
     const user = userEvent.setup(); mount(); await screen.findByRole('button', { name: 'Работа проекта' });
     const header = screen.getByRole('heading', { name: 'Сегодня', level: 1 }).closest('header')!;
-    expect(screen.getAllByRole('button', { name: 'Добавить задачу' })).toHaveLength(1);
-    expect(within(header).getByRole('button', { name: 'Добавить задачу' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
+    expect(screen.getAllByRole('button', { name: 'Добавить в Личное' })).toHaveLength(1);
+    expect(within(header).getByRole('button', { name: 'Добавить в Личное' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Добавить в Личное' }));
     const title = await screen.findByRole('textbox', { name: 'Название' });
     expect(title).toHaveValue('Задача 1'); expect(title).toHaveFocus();
     expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 1', expect.any(String));
     await user.click(screen.getByRole('button', { name: 'Назад: Сегодня' }));
     tasks[0].task.title = 'Изменено агентом';
     await screen.findByRole('button', { name: 'Изменено агентом' }, { timeout: 3500 });
+  });
+  it('creates in an alternate space from Today and checks all pages of that space before naming', async () => {
+    const user = userEvent.setup();
+    const archived = project(crypto.randomUUID(), 'Архив');
+    archived.project!.archived_at = timestamp;
+    projects.push(archived);
+    api.listTasks.mockImplementation(async (owner: string, cursor?: string) => ({
+      tasks: owner !== projectId ? [] : [task(cursor ? 'Задача 12' : 'Задача 3', projectId)],
+      next_cursor: owner === projectId && !cursor ? 'second' : null,
+      diagnostics: [], order_etag: 'order',
+    }));
+    mount(); await screen.findByRole('button', { name: 'Работа проекта' });
+    await user.click(screen.getByText('В другое пространство…'));
+    const picker = screen.getByRole('list', { name: 'Пространства для новой задачи' });
+    expect(within(picker).queryByRole('button', { name: 'Архив' })).not.toBeInTheDocument();
+    await user.click(within(picker).getByRole('button', { name: 'Проект A' }));
+    expect(await screen.findByRole('textbox', { name: 'Название' })).toHaveValue('Задача 13');
+    expect(api.createTask).toHaveBeenCalledWith(projectId, 'Задача 13', expect.any(String));
+    expect(screen.getByRole('button', { name: 'Назад: Сегодня' })).toBeVisible();
   });
   it('shows future calendar groups and keeps all-only toggles out of upcoming requests', async () => {
     api.getDashboard.mockImplementation(async (query: DashboardQuery) => dashboard(tasks, query.view === 'upcoming' ? '2030-01-02' : 'all'));

@@ -57,7 +57,7 @@ describe('inactive task card', () => {
     api.patchTask.mockRejectedValueOnce({ code: 'CONFLICT', message: 'Конфликт', field_errors: {}, current: newer, request_id: null, retryable: false } satisfies ApiError);
     const user = userEvent.setup(); const ui = mount();
     await user.selectOptions(category(), 'inactive'); save();
-    await user.click(await screen.findByRole('button', { name: 'Сохранить мою' }));
+    await user.click(await screen.findByRole('button', { name: 'Сохранить мои правки' }));
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
     expect(category()).toHaveValue('inactive'); expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' })).toBeChecked(); expect(ui.onNavigate).not.toHaveBeenCalled();
     expect(api.patchTask.mock.calls[1][0].etag).toBe('concurrent');
@@ -123,8 +123,8 @@ describe('inactive task card', () => {
     api.patchTask.mockRejectedValueOnce({ code: 'CONFLICT', message: 'Конфликт', field_errors: {}, current: newer, request_id: null, retryable: false } satisfies ApiError);
     const user = userEvent.setup(); mount();
     await user.selectOptions(category(), 'idea'); save();
-    expect(await screen.findByText('Категория: Неактивная')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Сохранить мою' }));
+    expect(await screen.findByRole('table', { name: 'Различия версий' })).toHaveTextContent('КатегорияИдеяНеактивная');
+    await user.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(category()).toHaveValue('idea'));
     expect(api.patchTask.mock.calls[1][1]).toEqual({ extensions: { custom: 'new', 'pts.inactive': false, 'ltt.inactive': false, other: 42, 'pts.idea': true } });
@@ -136,7 +136,7 @@ describe('inactive task card', () => {
     api.patchTask.mockRejectedValueOnce({ code: 'CONFLICT', message: 'Конфликт', field_errors: {}, current: newer, request_id: null, retryable: false } satisfies ApiError);
     const user = userEvent.setup(); mount();
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'My draft'); save();
-    await user.click(await screen.findByRole('button', { name: 'Сохранить мою' }));
+    await user.click(await screen.findByRole('button', { name: 'Сохранить мои правки' }));
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(category()).toHaveValue('idea'));
     expect(api.patchTask.mock.calls[1][1]).toEqual({ description: 'My draft' });

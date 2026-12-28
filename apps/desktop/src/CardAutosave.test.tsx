@@ -1,6 +1,6 @@
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { within, act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { TaskView } from './bridge';
 import type { TaskPatch } from '../../../packages/contracts';
@@ -98,7 +98,7 @@ describe('card autosave and concurrent editing', () => {
     expect(screen.getByText(warning)).toBeVisible(); await tick(3000); expect(api.patchTask).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Назад к пространству' })); await tick(1);
     expect(ui.onNavigate).not.toHaveBeenCalled(); expect(title).toHaveValue('Задача 3 ');
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мою' })); await tick(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мои правки' })); await tick(1);
     expect(api.patchTask.mock.calls[0][1]).toEqual({ title: 'Задача 3 ' }); expect(title).toHaveValue('Задача 3 ');
   });
 
@@ -117,10 +117,23 @@ describe('card autosave and concurrent editing', () => {
     expect(screen.queryByText(warning)).not.toBeInTheDocument(); await tick(); expect(api.patchTask).not.toHaveBeenCalled();
   });
 
+  it('compares only changed fields above the action and preserves a remote-only deadline', async () => {
+    const ui = await mount();
+    edit('Мой черновик');
+    const remote = fresh({ due: { kind: 'date', date: '2027-01-03' } }); ui.poll(remote); await tick(1);
+    const comparison = within(screen.getByRole('table', { name: 'Различия версий' }));
+    expect(comparison.getByText('Дедлайн')).toBeVisible();
+    expect(comparison.getByText('03.01.2027')).toBeVisible();
+    expect(comparison.getByText('Это изменение сохранится в любом случае.')).toBeVisible();
+    expect(comparison.queryByText('Название')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мои правки' })); await tick(1);
+    expect(api.patchTask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ etag: remote.etag }), { description: 'Мой черновик' }, expect.any(String));
+  });
+
   it('rebases only user changes on the checked fresh etag, preserving foreign fields and extensions', async () => {
     const ui = await mount(); edit('Мой текст'); fireEvent.change(screen.getByRole('combobox', { name: 'Категория задачи' }), { target: { value: 'idea' } });
     const remote = fresh({ title: 'Новое название', outcome: 'Чужой итог', extensions: { custom: 'changed', extra: 42, 'pts.requires_user': true } }); ui.poll(remote); await tick(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мою' })); await tick(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мои правки' })); await tick(1);
     expect(api.patchTask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ etag: remote.etag }), { description: 'Мой текст', extensions: { custom: 'changed', extra: 42, 'pts.requires_user': true, 'pts.idea': true, 'pts.inactive': false } }, expect.any(String));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Новое название'); expect(screen.getByRole('textbox', { name: 'Итог' })).toHaveValue('Чужой итог');
   });
@@ -128,11 +141,11 @@ describe('card autosave and concurrent editing', () => {
   it('requires another explicit choice if the remote changes during preflight or a chosen save conflicts', async () => {
     const ui = await mount(); edit('Мой текст'); ui.poll(fresh({ description: 'Внешняя 2' })); await tick(1);
     const latest = fresh({ description: 'Внешняя 3' }); stored = latest;
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мою' })); await tick(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мои правки' })); await tick(1);
     expect(api.patchTask).not.toHaveBeenCalled(); expect(screen.getByText('Внешняя 3')).toBeVisible();
     const later = fresh({ description: 'Внешняя 4' });
     api.patchTask.mockRejectedValueOnce({ code: 'CONFLICT', message: 'Ещё одна версия', current: later, field_errors: {}, retryable: false, request_id: null });
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мою' })); await tick(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мои правки' })); await tick(1);
     expect(api.patchTask).toHaveBeenCalledTimes(1); expect(screen.getByText(warning)).toBeVisible(); expect(screen.getByText('Внешняя 4')).toBeVisible();
     await tick(4000); expect(api.patchTask).toHaveBeenCalledTimes(1); expect(text()).toHaveValue('Мой текст');
   });
@@ -154,7 +167,7 @@ describe('card autosave and concurrent editing', () => {
     const ui = await mount(); edit('Мой текст'); ui.poll(fresh({ description: 'Внешняя 2' })); await tick(1);
     let resolve!: (value: TaskView) => void; const selected = stored;
     api.getTask.mockReturnValueOnce(new Promise<TaskView>(done => { resolve = done; }));
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мою' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
     ui.poll(fresh({ description: 'Внешняя 3' })); await tick(1); await act(async () => resolve(selected)); await tick(1);
     expect(api.patchTask).not.toHaveBeenCalled(); expect(screen.getByText('Внешняя 3')).toBeVisible(); expect(screen.getByText(warning)).toBeVisible();
   });

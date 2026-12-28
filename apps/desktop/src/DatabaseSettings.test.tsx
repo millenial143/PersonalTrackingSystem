@@ -131,7 +131,7 @@ describe('portable database workspace', () => {
     const original = structuredClone(stored);
     const user = userEvent.setup(); mountWorkspace(); await screen.findByRole('button', { name: 'Задача базы A' });
     expect(screen.queryByRole('textbox', { name: 'Название задачи' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
+    await user.click(screen.getByRole('button', { name: 'Добавить в Личное' }));
     expect(await screen.findByRole('textbox', { name: 'Название' })).toHaveValue('Задача 1');
     expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 1', expect.any(String));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Описание новой задачи');

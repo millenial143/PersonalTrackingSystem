@@ -23,6 +23,40 @@ fn parse_id(params: &Value, key: &str) -> Result<Uuid> {
         .ok_or_else(|| error("Укажите UUID записи из имени TXT-файла"))
 }
 
+pub(super) fn read_or_retry(settings: &Settings, retry: bool, params: &Value) -> Result<Value> {
+    let server_id = parse_id(params, "server_id")?;
+    let recording_id = parse_id(params, "recording_id")?;
+    if settings.server_id != Some(server_id) {
+        return Err(conflict("Привязка сервера изменилась. Обновите настройки"));
+    }
+    let remote = Remote::new(settings.clone())?;
+    let info = remote.request(Method::GET, "/v1/info", None)?;
+    if info["server_id"] != json!(server_id) {
+        return Err(conflict("Привязка сервера изменилась. Обновите настройки"));
+    }
+    let route = format!("/v1/recordings/{recording_id}");
+    let result = remote.request(Method::GET, &route, None)?;
+    let row = diary_status(&result, recording_id)?;
+    if retry {
+        let request_id = parse_id(params, "request_id")?;
+        let result = remote.request(
+            Method::POST,
+            &format!("{route}/retry"),
+            Some(&json!({"request_id":request_id})),
+        )?;
+        return diary_status(&result, recording_id);
+    }
+    Ok(row)
+}
+
+fn diary_status(result: &Value, recording_id: Uuid) -> Result<Value> {
+    let row = &result["recording"];
+    if row["id"] != json!(recording_id) || row["kind"] != "diary" {
+        return Err(error("Сервер не подтвердил дневниковую запись с этим UUID"));
+    }
+    Ok(json!({"recording":{"id":row["id"], "state":row["state"], "error":row["error"]}}))
+}
+
 fn synced(result: &Value) -> Result<()> {
     if result["conflicts"].as_u64() != Some(0)
         || result["deletions"]
@@ -121,6 +155,89 @@ pub(super) fn run(
 mod tests {
     use super::*;
     use crate::sync::assets::http_tests::peer;
+
+    #[test]
+    fn status_checks_binding_and_returns_only_diary_status() {
+        let server_id = Uuid::new_v4();
+        let recording_id = Uuid::new_v4();
+        let route: &'static str =
+            Box::leak(format!("/v1/recordings/{recording_id}").into_boxed_str());
+        let mut settings = Settings {
+            server_id: Some(server_id),
+            token: "test".into(),
+            allow_loopback_http: true,
+            ..Default::default()
+        };
+        let params = json!({"server_id":server_id, "recording_id":recording_id});
+        for kind in ["task", "diary"] {
+            let (origin, handle) = peer(vec![
+                ("GET", "/v1/info", 200, serde_json::to_vec(&json!({"server_id":server_id})).unwrap()),
+                ("GET", route, 200, serde_json::to_vec(&json!({"recording":{
+                    "id":recording_id, "kind":kind, "state":"ready", "error":null, "transcript":"private"
+                }})).unwrap()),
+            ]);
+            settings.origin = origin;
+            let response = read_or_retry(&settings, false, &params);
+            if kind == "diary" {
+                assert_eq!(
+                    response.unwrap(),
+                    json!({"recording":{"id":recording_id,"state":"ready","error":null}})
+                );
+            } else {
+                assert!(response.is_err());
+            }
+            assert_eq!(handle.join().unwrap().len(), 2);
+        }
+        let (origin, handle) = peer(vec![(
+            "GET",
+            "/v1/info",
+            200,
+            serde_json::to_vec(&json!({"server_id":Uuid::new_v4()})).unwrap(),
+        )]);
+        settings.origin = origin;
+        assert!(read_or_retry(&settings, false, &params).is_err());
+        assert_eq!(handle.join().unwrap().len(), 1);
+        let retry_route: &'static str = Box::leak(format!("{route}/retry").into_boxed_str());
+        let request_id = Uuid::new_v4();
+        let (origin, handle) = peer(vec![
+            (
+                "GET",
+                "/v1/info",
+                200,
+                serde_json::to_vec(&json!({"server_id":server_id})).unwrap(),
+            ),
+            (
+                "GET",
+                route,
+                200,
+                serde_json::to_vec(&json!({"recording":{
+                    "id":recording_id, "kind":"diary", "state":"failed"
+                }}))
+                .unwrap(),
+            ),
+            (
+                "POST",
+                retry_route,
+                200,
+                serde_json::to_vec(&json!({"recording":{
+                    "id":recording_id, "kind":"diary", "state":"transcribed"
+                }}))
+                .unwrap(),
+            ),
+        ]);
+        settings.origin = origin;
+        let params =
+            json!({"server_id":server_id, "recording_id":recording_id, "request_id":request_id});
+        assert_eq!(
+            read_or_retry(&settings, true, &params).unwrap()["recording"]["state"],
+            "transcribed"
+        );
+        let requests = handle.join().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&requests[2].1).unwrap(),
+            json!({"request_id":request_id})
+        );
+    }
 
     fn meta(id: Uuid, revision: u64, bytes: &[u8]) -> Value {
         json!({"id":id,"path":"Notes/note.md","revision":revision,"sha256":pts_storage::hash(bytes),"size":bytes.len(),"kind":"markdown","recording_id":null,"deleted":false,"updated_at":"2026-12-18T00:00:00Z"})
