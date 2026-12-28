@@ -25,11 +25,13 @@ type SpaceDrag = {
   clear: () => void;
 };
 
-export function ProjectTree({ projects, personalId, selectedId, disabled, onSelect, onOpenFolder, onOpenTerminal }: {
+export function ProjectTree({ projects, personalId, selectedId, disabled, onSelect, onOpenFolder, onOpenTerminal, terminalActions, onRunTerminalAction }: {
   projects: ProjectView[]; personalId?: string | null; selectedId: string; disabled: boolean;
   onSelect: (id: string) => void;
   onOpenFolder?: (id: string) => void;
   onOpenTerminal?: (id: string) => void;
+  terminalActions?: readonly { id: string; name: string }[];
+  onRunTerminalAction?: (projectId: string, actionId: string) => void;
 }) {
   const [menu, setMenu] = useState<{ project: ProjectView; x: number; y: number; trigger: HTMLElement } | null>(null);
   const [pickingIcon, setPickingIcon] = useState(false);
@@ -45,10 +47,11 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
     (menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? menuRef.current)?.focus();
     const dismiss = (event: PointerEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenu(null); };
     const close = () => setMenu(null);
+    const scroll = (event: Event) => { if (!(event.target instanceof Node && menuRef.current?.contains(event.target))) close(); };
     window.addEventListener('pointerdown', dismiss);
     window.addEventListener('resize', close);
-    window.addEventListener('scroll', close, true);
-    return () => { window.removeEventListener('pointerdown', dismiss); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true); };
+    window.addEventListener('scroll', scroll, true);
+    return () => { window.removeEventListener('pointerdown', dismiss); window.removeEventListener('resize', close); window.removeEventListener('scroll', scroll, true); };
   }, [menu, pickingIcon]);
   useEffect(() => { if (disabled || (menu && !currentMenuProject)) setMenu(null); }, [disabled, currentMenuProject, menu]);
   const parents = useMemo(() => projectParents(projects, personalId), [projects, personalId]);
@@ -102,7 +105,7 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
       selectedId={selectedId} disabled={disabled} onSelect={onSelect} expanded={expanded} onToggle={toggle} icons={layout.icons} spaceDrag={spaceDrag}
       onContext={(project, x, y, trigger) => { if (!disabled) { setPickingIcon(false); setMenu({ project, x, y, trigger }); } }} />)}</ul>
     {menu && currentMenuProject && !disabled && createPortal(<div ref={menuRef} role="menu" tabIndex={-1} aria-label={`${pickingIcon ? 'Иконка' : 'Меню'} пространства: ${currentMenuProject.name}`} className={styles.projectContextMenu}
-      style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 272)), top: Math.max(8, Math.min(menu.y, window.innerHeight - (pickingIcon ? 280 : (onOpenTerminal ? 125 : 89)))) }}
+      style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 272)), top: Math.max(8, Math.min(menu.y, window.innerHeight - (pickingIcon ? 280 : (onOpenTerminal ? 125 : 89) + (terminalActions?.length ?? 0) * 36))), maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }}
       onContextMenu={event => event.preventDefault()} onKeyDown={event => {
         if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); closeMenu(); }
         if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -123,6 +126,9 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
         onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onOpenFolder?.(id); }}>Открыть в файловом менеджере</button>
       {onOpenTerminal && <button type="button" role="menuitem" disabled={currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
         onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onOpenTerminal(id); }}>Открыть терминал здесь</button>}
+      {onRunTerminalAction && terminalActions?.map(action => <button key={action.id} type="button" role="menuitem"
+        disabled={currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
+        onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onRunTerminalAction(id, action.id); }}>{action.name}</button>)}
       <button type="button" role="menuitem" aria-haspopup="menu" onClick={() => setPickingIcon(true)}>Выбрать иконку</button>
       </>}
     </div>, document.body)}

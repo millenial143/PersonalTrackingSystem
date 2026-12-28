@@ -11,6 +11,7 @@ import { TaskDisplaySettings } from './TaskDisplaySettings';
 import { SyncSettings } from './SyncSettings';
 import { SettingsLeaveContext } from './settingsLeave';
 import { TooltipSettings } from './TooltipSettings';
+import { ProjectActionSettings } from './ProjectActionSettings';
 import { saveWindowClosePreference, useWindowClosePreference, type WindowClosePreference } from './windowClosePreference';
 import workspace from './SettingsWorkspace.module.css';
 
@@ -187,6 +188,7 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
           <option value="quit">Выходить из приложения</option>
         </select>
       </label>}
+      {isDesktop && <ProjectActionSettings disabled={busy} />}
     </>,
     instructions: <InstructionsEditor disabled={databaseBusy || syncBusy || instructionsDisabled} onDirtyChange={setInstructionsDirty} onBusyChange={setEditorBusy} />,
   };

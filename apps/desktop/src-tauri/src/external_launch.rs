@@ -208,9 +208,61 @@ pub(super) fn terminal_command(path: &Path) -> Result<Command, String> {
     terminal_with_environment(path, host_environment(std::env::vars_os().collect()))
 }
 
+pub(super) fn terminal_action(
+    terminal: &mut Command,
+    script: &str,
+    keep_open: bool,
+) -> Result<(), String> {
+    if script.trim().is_empty() || script.len() > 16384 || script.contains('\0') {
+        return Err("Команда пуста или превышает допустимый размер.".into());
+    }
+    let exe = Path::new(terminal.get_program());
+    let actual = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
+    let separator = match (
+        exe.file_name().and_then(|name| name.to_str()),
+        actual.file_name().and_then(|name| name.to_str()),
+    ) {
+        (Some("xdg-terminal-exec" | "gnome-terminal"), _)
+        | (_, Some("gnome-terminal" | "gnome-terminal.wrapper")) => "--",
+        _ => "-e",
+    };
+    terminal.arg(separator);
+    if keep_open {
+        terminal.args([
+            "/bin/sh",
+            "-c",
+            "/bin/sh -c \"$1\"; status=$?; printf '\\nКод завершения: %s\\n' \"$status\"; exec /bin/sh -i",
+            "pts-terminal",
+            script,
+        ]);
+    } else {
+        terminal.args(["/bin/sh", "-c", script]);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn terminal_action_keeps_the_script_a_single_shell_argument() {
+        let script = "printf '%s' \"foo; bar\"";
+        for (terminal, separator) in [
+            ("konsole", "-e"),
+            ("xdg-terminal-exec", "--"),
+            ("gnome-terminal", "--"),
+        ] {
+            for keep_open in [false, true] {
+                let mut launch = Command::new(terminal);
+                terminal_action(&mut launch, script, keep_open).unwrap();
+                let args = launch.get_args().collect::<Vec<_>>();
+                assert_eq!(&args[..3], &[separator, "/bin/sh", "-c"]);
+                assert_eq!(args.last().unwrap(), &script);
+                assert_eq!(args.len(), if keep_open { 6 } else { 4 });
+            }
+        }
+    }
+
     #[test]
     fn host_environment_removes_only_bundle_paths_and_keeps_session_and_user_commands() {
         let input = [

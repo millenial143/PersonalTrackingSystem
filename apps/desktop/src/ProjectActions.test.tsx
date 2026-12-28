@@ -5,10 +5,11 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { Tracker, createQueryClient } from './App';
 import { ProjectTree } from './ProjectTree';
 import { ProjectDropButton } from './ProjectDropButton';
+import { ProjectActionSettings } from './ProjectActionSettings';
 import type { ProjectDropEvent, ProjectView, TaskView } from './bridge';
 import type { TaskPatch } from '../../../packages/contracts';
 
-const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), listenProjectDrop: vi.fn(), openProjectFolder: vi.fn(), getInstructionsStatus: vi.fn(), patchTask: vi.fn() }));
+const api = vi.hoisted(() => ({ bootstrap: vi.fn(), getDashboard: vi.fn(), listTasks: vi.fn(), getTask: vi.fn(), connectProject: vi.fn(), listenProjectDrop: vi.fn(), openProjectFolder: vi.fn(), getInstructionsStatus: vi.fn(), patchTask: vi.fn(), runProjectTerminalAction: vi.fn() }));
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), ...api, isDesktop: true }));
 let receive: (event: ProjectDropEvent) => void;
 const stop = vi.fn();
@@ -31,6 +32,28 @@ beforeEach(() => {
 });
 
 describe('Project context menu', () => {
+  it('runs only explicitly selected saved actions in the context folder', async () => {
+    const values = new Map<string, string>();
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    } });
+    api.bootstrap.mockResolvedValue({ projects: [project(personal, 'Личное', ''), project(id, 'Project')], personal_project_id: personal });
+    render(<QueryClientProvider client={createQueryClient()}><Tracker /><ProjectActionSettings disabled={false} /></QueryClientProvider>);
+    fireEvent.change(screen.getByLabelText('Название действия'), { target: { value: 'Открыть Codex CLI' } });
+    fireEvent.change(screen.getByLabelText('Команда'), { target: { value: 'codex_proxy' } });
+    fireEvent.click(screen.getByLabelText('Оставлять терминал открытым после выполнения'));
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить действие' }));
+    expect(api.runProjectTerminalAction).not.toHaveBeenCalled();
+    fireEvent.contextMenu(await screen.findByRole('button', { name: 'Личное' }));
+    expect(screen.getByRole('menuitem', { name: 'Открыть Codex CLI' })).toBeDisabled();
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Project' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Открыть Codex CLI' }));
+    expect(api.runProjectTerminalAction).toHaveBeenCalledExactlyOnceWith(id, 'codex_proxy', true);
+    await userEvent.click(screen.getByRole('button', { name: 'Удалить Открыть Codex CLI' }));
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Project' }));
+    expect(screen.queryByRole('menuitem', { name: 'Открыть Codex CLI' })).not.toBeInTheDocument();
+  });
   it('opens a terminal in the context project and navigates both compact menu actions', async () => {
     const select = vi.fn(), terminal = vi.fn();
     render(<ProjectTree projects={[project(id, 'Project'), project(personal, 'Личное', '')]} personalId={personal} selectedId={personal} disabled={false} onSelect={select} onOpenFolder={vi.fn()} onOpenTerminal={terminal} />);

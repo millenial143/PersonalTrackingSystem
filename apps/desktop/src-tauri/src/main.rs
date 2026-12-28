@@ -279,6 +279,8 @@ async fn open_project_terminal(
     state: State<'_, TrackerState>,
     project_id: String,
     expected_database: Option<String>,
+    command: Option<String>,
+    keep_open: Option<bool>,
 ) -> Result<(), Value> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -294,8 +296,12 @@ async fn open_project_terminal(
             serde_json::to_value(error).unwrap_or_else(|_| bridge_error("Ошибка службы"))
         })?;
         let path = checked_project_folder(&view, &project_id)?;
-        let mut child = external_launch::terminal_command(&path)
-            .map_err(bridge_error)?
+        let mut terminal = external_launch::terminal_command(&path).map_err(bridge_error)?;
+        if let Some(script) = command {
+            external_launch::terminal_action(&mut terminal, &script, keep_open.unwrap_or(false))
+                .map_err(bridge_error)?;
+        }
+        let mut child = terminal
             .spawn()
             .map_err(|error| bridge_error(format!("Не удалось открыть терминал: {error}")))?;
         // Reap the GUI child without waiting for the user to close their terminal.

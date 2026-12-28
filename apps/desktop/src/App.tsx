@@ -6,7 +6,8 @@ import * as Collapsible from '@radix-ui/react-collapsible';
 import * as Dialog from '@radix-ui/react-dialog';
 import { CalendarDays, Check, ChevronDown, Folder, ListTodo, Plus, RefreshCw, Settings, Sun, X } from 'lucide-react';
 import { bootstrap, chooseProjectFolder, claimProjectActivation, connectProject, createTask, desktopTrayAvailable, finishProjectActivation, isDesktop, listenProjectActivation, moveTaskToProject, normalizeError, openProjectFolder, openProjectTerminal, reorderTask, patchTask, listTasks, validateProjectActivation } from './bridge';
-import { syncRequest } from './bridge';
+import { runProjectTerminalAction, syncRequest } from './bridge';
+import { useProjectActions } from './ProjectActionSettings';
 import type { ApiError, ProjectView, TaskView } from './bridge';
 import type { ProjectsListResult, ReorderTask } from '../../../packages/contracts';
 import styles from './App.module.css';
@@ -217,6 +218,12 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   });
   const openFolder = useMutation({ mutationFn: openProjectFolder });
   const openTerminal = useMutation({ mutationFn: openProjectTerminal });
+  const projectActions = useProjectActions();
+  const runTerminalAction = useMutation({ mutationFn: ({ projectId, actionId }: { projectId: string; actionId: string }) => {
+    const action = projectActions.find(item => item.id === actionId);
+    if (!action) throw new Error('Действие больше недоступно.');
+    return runProjectTerminalAction(projectId, action.command, action.keepOpen);
+  } });
   const tray = useQuery({ queryKey: ['desktop-tray'], queryFn: desktopTrayAvailable, enabled: isDesktop, staleTime: Infinity });
   const operationsPending = create.isPending || changeOrder.isPending || changeCategory.isPending || activeListBusy || inactiveListBusy || ideaListBusy || completedListBusy || dropConnect.isPending || movePending;
   const databaseBlocked = Boolean(databaseSession?.observed || databaseSession?.error);
@@ -421,7 +428,9 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       <nav className={styles.projectList} aria-label="Список пространств">
         <ProjectTree projects={visibleProjects} personalId={projects.data?.personal_project_id} selectedId={openedTask?.task.project_id ?? (overview ? '' : projectId)} disabled={navigationDisabled}
           onSelect={selectProject} onOpenFolder={id => { setProjectActionError(null); requestPageChange(() => openFolder.mutate(id)); }}
-          onOpenTerminal={id => { setProjectActionError(null); requestPageChange(() => openTerminal.mutate(id)); }} />
+          onOpenTerminal={id => { setProjectActionError(null); requestPageChange(() => openTerminal.mutate(id)); }}
+          terminalActions={isDesktop ? projectActions : []}
+          onRunTerminalAction={(projectId, actionId) => { setProjectActionError(null); requestPageChange(() => runTerminalAction.mutate({ projectId, actionId })); }} />
       </nav>
       <button type="button" className={styles.connectButton} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
       {databaseSession && <button type="button" ref={settingsButtonRef} className={styles.connectButton} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
@@ -432,6 +441,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       {Boolean(projectActionError) && <ErrorMessage error={projectActionError} context="project" />}
       {openFolder.error && <ErrorMessage error={openFolder.error} context="project" />}
       {openTerminal.error && <ErrorMessage error={openTerminal.error} context="project" />}
+      {runTerminalAction.error && <ErrorMessage error={runTerminalAction.error} context="project" />}
       {dropConnect.error && <ErrorMessage error={dropConnect.error} context="project" />}
       {dropConnect.isPending && <p role="status" className={styles.notice}>Подключаем пространство…</p>}
       {databaseBlocked && <div role="alert" className={styles.warning}>
