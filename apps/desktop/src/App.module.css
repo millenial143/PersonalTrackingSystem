@@ -276,3 +276,34 @@
 .createSpaceChoices { position: absolute; z-index: 45; top: calc(100% + 6px); right: 0; width: min(320px, 70vw); max-height: 320px; overflow: auto; margin: 0; padding: 6px; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 16px var(--shadow); }
 .createSpaceChoices button { width: 100%; padding: 8px; text-align: left; overflow-wrap: anywhere; }
 .createSpaceChoices small { display: block; color: var(--muted); }
+
+.todayHeader {
+  gap: 8px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.todayHeader .headerTitle { margin-right: 16px; }
+.todayHeader h1 { font-size: 34px; }
+.todayHeader time { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
+.todayHeader time::first-letter { text-transform: uppercase; }
+.todayHeader .primary { display: inline-flex; align-items: center; gap: 6px; }
+.todayHeader .createSpacePicker summary { cursor: pointer; }
+.todayHeader .createSpacePicker summary[aria-disabled='true'] { cursor: default; }
+.todayHeader .createSpacePicker summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.todayDashboard { margin-top: 20px; }
+.todayDashboard .dashboardSection { margin: 0 0 24px; }
+.todayDashboard .sectionHeading { padding: 0 0 8px; border: 0; }
+.todayDashboard .sectionHeading h2 { font-size: 14px; }
+.todayOverdue { color: var(--danger); }
+.todayDashboard .tasks, .todayEmpty { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.todayDashboard .dashboardRow { gap: 10px; padding: 11px 14px; }
+.todayDashboard .dashboardRow:first-child { border-radius: 11px 11px 0 0; }
+.todayDashboard .dashboardRow:last-child { border-radius: 0 0 11px 11px; border-bottom: 0; }
+.todayDashboard .dashboardRow:only-child { border-radius: 11px; }
+.todayDashboard .dashboardRow:focus-within { background: var(--soft); }
+.todayDashboard .taskTitle { max-width: 100%; font-weight: 600; }
+.todayDashboard .taskTitleText { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.todayDashboard .dashboardMeta { gap: 2px 12px; margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.todayEmpty { padding: 25px 24px; }
+.todayEmpty h2 { margin-bottom: 4px; font-size: 16px; font-weight: 600; }
+.todayEmpty p { color: var(--muted); font-size: 13px; }

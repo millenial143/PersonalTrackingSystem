@@ -18,7 +18,7 @@ import { useProjectTasks } from './taskQueries';
 import { useTaskPageSize } from './TaskDisplaySettings';
 import { taskCategory } from './taskActivity';
 import { completedNewestFirst, projectRootTasks, TaskList, type Placement } from './TaskList';
-import { DashboardView, overviewNames, type Overview, type OverviewFilters } from './DashboardView';
+import { calendarDay, DashboardView, overviewNames, type Overview, type OverviewFilters } from './DashboardView';
 import { ApplicationSettingsDialog, DatabaseWorkspace, type DatabaseSession } from './DatabaseSettings';
 import { ProjectInstructions } from './ProjectInstructions';
 import { ProjectDropButton } from './ProjectDropButton';
@@ -476,8 +476,12 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
           setMoveError(null);
           if (!next) restoreProjectList(overview ? listContext : originalVisible ? openedTask.task.project_id : projectId, Boolean(overview) || originalVisible);
         }} /> : <>
-      <header className={styles.header}>
-        <div className={styles.headerTitle}><p className={styles.eyebrow}>{overview ? 'ОБЩИЙ ОБЗОР' : 'ПРОЕКТ'}</p><h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1></div>
+      <header className={overview === 'today' ? `${styles.header} ${styles.todayHeader}` : styles.header}>
+        <div className={styles.headerTitle}>
+          {overview !== 'today' && <p className={styles.eyebrow}>{overview ? 'ОБЩИЙ ОБЗОР' : 'ПРОЕКТ'}</p>}
+          <h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1>
+          {overview === 'today' && <time dateTime={calendarDay(now, timezone)}>{new Intl.DateTimeFormat('ru-RU', { weekday: 'long', month: 'long', day: 'numeric', timeZone: timezone }).format(now)}</time>}
+        </div>
         <button id="refresh-tasks-button" type="button" className={styles.iconButton} aria-label="Обновить задачи" title="Обновить задачи" disabled={writing || manualRefreshing} onClick={() => { changeOrder.reset(); void refresh(); }}><RefreshCw size={18} className={manualRefreshing ? styles.spinning : ''} /></button>
         <div className={styles.createTaskActions}>
         {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={() => createNewTask()}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : overview ? 'Добавить в Личное' : 'Добавить задачу'}</button></Tooltip>}
