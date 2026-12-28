@@ -33,6 +33,7 @@ DIARY_METADATA_SCHEMA = {
     "required": ["title", "themes"],
     "additionalProperties": False,
 }
+DIARY_WORD = re.compile(r"[^\W_]+(?:[-‐‑][^\W_]+)*")
 
 
 def strict_json(raw):
@@ -223,6 +224,11 @@ class TaskChain:
             corrected, correction_model = await self._diary_stage(
                 render_diary_prompt(prompts["correct"], payload.text, category=category),
                 payload, "diary_correct", parse_fidelity_correction if fidelity else parse_correction)
+            source_words = len(DIARY_WORD.findall(payload.text))
+            if source_words <= 30:
+                corrected_words = len(DIARY_WORD.findall(corrected))
+                if corrected_words - source_words >= 5 and 2 * corrected_words > 3 * source_words:
+                    corrected = payload.text
             known_themes = list(payload.known_themes or [])
             metadata_template = prompts["metadata" if fidelity else "themes"]
             metadata_prompt = render_diary_prompt(metadata_template, corrected, known_themes, category=category)

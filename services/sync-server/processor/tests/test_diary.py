@@ -50,6 +50,41 @@ def test_default_diary_edits_then_requests_structured_metadata():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("fidelity", [True, False])
+@pytest.mark.parametrize("source,edited_words,fallback", [
+    ("Раз, два, три. Проверка звука с наушников.", 324, True),
+    ("Раз, два, три. Проверка звука с наушников.", 11, False),
+    ("\nРаз, два, три — проверка звука с USB‑наушников.\n", 12, True),
+    ("слово " * 10, 15, False),
+    ("слово " * 30, 46, True),
+    ("слово " * 31, 47, False),
+])
+def test_diary_correction_expansion_guard(fidelity, source, edited_words, fallback):
+    async def run():
+        corrected = " ".join(["редактура"] * edited_words)
+        replies = [corrected] + (['{"title":"Проверка","themes":["Звук"]}'] if fidelity
+                                 else ["<theme>Звук</theme>", "Проверка"])
+        requests = []
+
+        def handler(request):
+            requests.append(json.loads(request.content)["messages"][0]["content"])
+            return response(request, replies[len(requests) - 1])
+
+        config = settings()
+        chain = TaskChain(config, httpx.MockTransport(handler))
+        body = diary(text=source, **({"prompts": None} if fidelity else {}))
+        result = await post(config, chain, body)
+        expected = source if fallback else corrected
+        assert result.status_code == 200
+        assert result.json()["text"] == expected
+        assert len(requests) == len(replies)
+        assert all(expected in prompt for prompt in requests[1:])
+        if fallback:
+            assert all(corrected not in prompt for prompt in requests[1:])
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("bad", [
     '{"title":"a","title":"b","themes":["x"]}',
     '{"title":"a","themes":["x"],"text":"not allowed"}',
