@@ -1093,6 +1093,55 @@ pub fn conflicts(root: &Path, expected: &str, server: Uuid) -> Result<Vec<Value>
         .collect()
 }
 
+pub fn has_conflicts(root: &Path, expected: &str, server: Uuid) -> Result<bool> {
+    let _guard = database::installation_lock(root)?;
+    context(root, expected)?;
+    let (conn, _) = database::selected(root)?;
+    schema(&conn)?;
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sync_conflicts WHERE server=?1)",
+        [server.to_string()],
+        |row| row.get(0),
+    )
+    .map_err(sql)
+}
+
+pub fn conflict_archive_page(root: &Path, expected: &str, before: Option<i64>) -> Result<Value> {
+    let _guard = database::installation_lock(root)?;
+    context(root, expected)?;
+    let (conn, _) = database::selected(root)?;
+    schema(&conn)?;
+    let mut stmt = conn
+        .prepare("SELECT rowid,id,json FROM sync_conflict_history WHERE (?1 IS NULL OR rowid < ?1) ORDER BY rowid DESC LIMIT 11")
+        .map_err(sql)?;
+    let mut rows = stmt
+        .query_map([before], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(sql)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(sql)?;
+    let next = if rows.len() > 10 {
+        rows.pop();
+        rows.last().map(|row| row.0.to_string())
+    } else {
+        None
+    };
+    let entries = rows
+        .into_iter()
+        .map(|(_, id, raw)| {
+            let mut value: Value = parse(&raw)?;
+            value["archive_id"] = json!(id);
+            Ok(value)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({"archive":entries,"next_archive":next}))
+}
+
 pub fn conflict_archive(root: &Path, expected: &str) -> Result<Vec<Value>> {
     let _guard = database::installation_lock(root)?;
     context(root, expected)?;
@@ -1627,6 +1676,34 @@ mod tests {
         }];
         move_capability(&mut after);
         after
+    }
+
+    #[test]
+    fn conflict_archive_cursor_keeps_page_boundary_after_an_insert() {
+        let f = Fixture::new();
+        let insert = |id: i32| {
+            let (conn, _) = database::selected(f.dir.path()).unwrap();
+            schema(&conn).unwrap();
+            conn.execute(
+                "INSERT INTO sync_conflict_history(id,json) VALUES(?1,'{}')",
+                [id.to_string()],
+            )
+            .unwrap();
+        };
+        for id in 1..=12 {
+            insert(id);
+        }
+        let first = conflict_archive_page(f.dir.path(), &f.context, None).unwrap();
+        assert_eq!(first["archive"].as_array().unwrap().len(), 10);
+        assert_eq!(first["archive"][0]["archive_id"], "12");
+        insert(13);
+        let cursor = first["next_archive"].as_str().unwrap().parse().unwrap();
+        let next = conflict_archive_page(f.dir.path(), &f.context, Some(cursor)).unwrap();
+        assert_eq!(
+            next["archive"],
+            json!([{"archive_id":"2"},{"archive_id":"1"}])
+        );
+        assert!(next["next_archive"].is_null());
     }
 
     #[test]

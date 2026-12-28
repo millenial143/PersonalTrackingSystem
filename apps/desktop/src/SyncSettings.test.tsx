@@ -23,10 +23,10 @@ const recurrenceConflict = {
   },
   reason: 'run_already_published',
 };
-function mount(disabled = false) {
+function mount(disabled = false, focusConflicts?: number) {
   const onDirtyChange = vi.fn(); const onDatabaseChanged = vi.fn().mockResolvedValue(undefined);
   const client = new QueryClient();
-  const view = render(<QueryClientProvider client={client}><SyncSettings disabled={disabled} onDirtyChange={onDirtyChange} onBusyChange={vi.fn()} onDatabaseChanged={onDatabaseChanged} beforeRestore={action => action()} /></QueryClientProvider>);
+  const view = render(<QueryClientProvider client={client}><SyncSettings focusConflicts={focusConflicts} disabled={disabled} onDirtyChange={onDirtyChange} onBusyChange={vi.fn()} onDatabaseChanged={onDatabaseChanged} beforeRestore={action => action()} /></QueryClientProvider>);
   return { onDirtyChange, onDatabaseChanged, client, ...view };
 }
 beforeEach(() => {
@@ -42,6 +42,62 @@ beforeEach(() => {
   });
 });
 describe('device synchronization settings', () => {
+  it('opens and focuses the conflicts section when requested', async () => {
+    mount(false, 1);
+    const heading = await screen.findByRole('heading', { name: 'Конфликты синхронизации' });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(api.syncRequest).toHaveBeenCalledWith('conflicts', { paged: true });
+  });
+
+  it('loads the archive ten at a time and uses the returned cursor', async () => {
+    const user = userEvent.setup();
+    const implementation = api.syncRequest.getMockImplementation()!;
+    const archive = Array.from({ length: 10 }, (_, index) => ({
+      archive_id: `entry-${index}`, kind: 'task', id: `task-${index}`, local: { title: `Архив ${index}` },
+    }));
+    api.syncRequest.mockImplementation(async (method: string, ...args: unknown[]) => {
+      if (method === 'conflicts') return { records: [], files: [], archive, next_archive: '100' };
+      if (method === 'conflicts.archive') return { archive: [{ ...archive[0], archive_id: 'next', local: { title: 'Следующая запись' } }], next_archive: null };
+      return implementation(method, ...args);
+    });
+    mount();
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    expect(await screen.findByText('Архив 9')).toBeVisible();
+    expect(screen.queryByText('Следующая запись')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Загрузить ещё 10 из архива' }));
+    expect(api.syncRequest).toHaveBeenCalledWith('conflicts.archive', { before: '100' });
+    expect(await screen.findByText('Следующая запись')).toBeVisible();
+  });
+
+  it('selects across pages, keeps version checks and reports partial resolution', async () => {
+    const user = userEvent.setup();
+    const implementation = api.syncRequest.getMockImplementation()!;
+    const records = Array.from({ length: 11 }, (_, i) => ({
+      kind: 'task', id: `task-${i}`, local_hash: `hash-${i}`, local: { title: `Локальная ${i}` }, remote: null,
+    }));
+    const remaining = new Set(records.map(item => item.id));
+    api.syncRequest.mockImplementation(async (method: string, ...args: unknown[]) => {
+      if (method === 'conflicts') return { records: records.filter(item => remaining.has(item.id)), files: [] };
+      if (method === 'resolve') {
+        const { id } = args[0] as { id: string };
+        if (id === 'task-5') throw new Error('Серверная версия изменилась');
+        remaining.delete(id);
+        return { resolved: true };
+      }
+      return implementation(method, ...args);
+    });
+    mount();
+    await user.click(screen.getByRole('button', { name: 'Настроить синхронизацию' }));
+    expect(await screen.findByRole('checkbox', { name: 'Выбрать конфликт task-9' })).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: 'Выбрать конфликт task-10' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Выделить все' }));
+    expect(screen.getByText('Выбрано: 11')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Принять серверные выбранные' }));
+    expect(await screen.findByText(/Применено: 10. Ошибок: 1/)).toBeVisible();
+    expect(api.syncRequest).toHaveBeenCalledWith('resolve', { kind: 'task', id: 'task-10', local_hash: 'hash-10', choice: 'server' });
+    expect(screen.getByRole('checkbox', { name: 'Выбрать конфликт task-5' })).not.toBeChecked();
+  });
+
   it('only offers whole-group conflict actions and disables unsafe move retries', async () => {
     const user = userEvent.setup();
     mount();

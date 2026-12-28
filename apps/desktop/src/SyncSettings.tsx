@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ProcessingSettings } from './ProcessingSettings';
 import { DiaryReprocess } from './DiaryReprocess';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -16,11 +16,14 @@ type RecordConflict = {
   retry_allowed?: boolean; retry_reason?: string | null; queued_moves?: number;
   accept_requires_confirmation?: boolean;
 };
-type FileConflict = { id: string; name: string; local_text: string | null; current: { text: string | null }; copy_name: string; asset?: boolean; path_conflict?: boolean };
+type FileConflict = { id: string; name: string; local_text: string | null; current: { text: string | null }; copy_name: string; asset?: boolean; path_conflict?: boolean; conflict_version?: string };
 type ArchivedConflict = Pick<RecordConflict, 'kind' | 'id' | 'local' | 'remote'> & { archive_id: string; detected_at?: string };
-type ConflictList = { records: RecordConflict[]; files: FileConflict[]; archive?: ArchivedConflict[] };
+type ConflictList = { records: RecordConflict[]; files: FileConflict[]; archive?: ArchivedConflict[]; next_archive?: string | null };
 type ConflictChoice = 'local' | 'server';
 type DiaryResult = { sent: number; received: number; conflicts: number; deletions: { id: string; name: string }[] };
+
+const recordKey = (item: RecordConflict) => `record:${item.kind}:${item.id}`;
+const fileKey = (item: FileConflict) => `file:${item.asset ? 'asset' : 'diary'}:${item.id}`;
 
 const conflictLabels: Record<string, string> = { task: 'задача', project: 'пространство', order: 'порядок задач', recurrence: 'повторяющаяся задача', move: 'перенос задачи' };
 
@@ -54,8 +57,8 @@ function display(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, onDatabaseChanged, beforeRestore }: {
-  disabled?: boolean; onBusyChange: (busy: boolean) => void; onDirtyChange: (dirty: boolean) => void;
+export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, onDatabaseChanged, beforeRestore, focusConflicts }: {
+  focusConflicts?: number; disabled?: boolean; onBusyChange: (busy: boolean) => void; onDirtyChange: (dirty: boolean) => void;
   onDatabaseChanged: (info: DatabaseInfo) => Promise<void>; beforeRestore: (action: () => void) => void;
 }) {
   const client = useQueryClient();
@@ -68,11 +71,16 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
   const [notice, setNotice] = useState('');
   const [error, setError] = useState<unknown>(null);
   const [conflicts, setConflicts] = useState<ConflictList>({ records: [], files: [] });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [visibleCount, setVisibleCount] = useState(10);
+  const focusPending = useRef(false);
+  const conflictHeading = useRef<HTMLHeadingElement>(null);
   const [deletions, setDeletions] = useState<DiaryResult['deletions']>([]);
   const [importOptions, setImportOptions] = useState<{ serverId: string; types: { id: string; name: string }[]; pending_diary_type?: string } | null>(null);
   const [importType, setImportType] = useState('');
   const [savingBackup, setSavingBackup] = useState(false);
   const [resetBindingOpen, setResetBindingOpen] = useState(false);
+  const [confirmBulkServer, setConfirmBulkServer] = useState(false);
   const [confirmMove, setConfirmMove] = useState<RecordConflict | null>(null);
   function changed(next: Settings) { setSettings(next); setDirty(true); onDirtyChange(true); setNotice(''); }
   async function run(action: () => Promise<void>) {
@@ -80,9 +88,66 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
     try { await action(); } catch (cause) { setError(cause); }
     finally { setBusy(false); onBusyChange(false); }
   }
-  async function refreshConflicts() { setConflicts(await syncRequest<ConflictList>('conflicts')); }
+  async function refreshConflicts() {
+    setConflicts(await syncRequest<ConflictList>('conflicts', { paged: true }));
+    setSelected(new Set());
+    setVisibleCount(10);
+    await client.invalidateQueries({ queryKey: ['sync-conflicts'] });
+  }
+  async function loadSettings() {
+    setSettings(await syncRequest<Settings>('get'));
+    await refreshConflicts();
+  }
+  useEffect(() => {
+    if (!focusConflicts) return;
+    focusPending.current = true;
+    void run(loadSettings);
+  }, [focusConflicts]);
+  useEffect(() => {
+    if (focusConflicts && focusPending.current && settings && !busy) {
+      focusPending.current = false;
+      conflictHeading.current?.focus();
+      conflictHeading.current?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [focusConflicts, Boolean(settings), busy]);
+  async function loadArchive() {
+    const next = await syncRequest<ConflictList>('conflicts.archive', { before: conflicts.next_archive });
+    setConflicts(current => ({ ...current, archive: [...current.archive ?? [], ...next.archive ?? []], next_archive: next.next_archive }));
+  }
+  function recordParams(item: RecordConflict, choice: ConflictChoice) {
+    return { kind: item.kind, id: item.id, local_hash: item.local_hash, choice };
+  }
+  async function applyFile(item: FileConflict, choice: ConflictChoice) {
+    await syncRequest(item.asset ? 'assets.resolve' : 'diary.resolve', {
+      id: item.id, choice, ...(item.conflict_version ? { conflict_version: item.conflict_version } : {}),
+    });
+  }
+  async function resolveSelection(choice: ConflictChoice, confirm = false) {
+    let successes = 0;
+    let skipped = 0;
+    const failures: string[] = [];
+    async function apply(action: () => Promise<unknown>) {
+      try { await action(); successes += 1; }
+      catch (cause) { failures.push(normalizeError(cause).message); }
+    }
+    for (const item of conflicts.records) {
+      if (!selected.has(recordKey(item))) continue;
+      if (item.kind === 'move' && choice === 'local' && item.retry_allowed !== true) {
+        skipped += 1;
+        continue;
+      }
+      await apply(() => syncRequest('resolve', { ...recordParams(item, choice), ...(confirm && item.kind === 'move' ? { confirm } : {}) }));
+    }
+    for (const item of conflicts.files) {
+      if (selected.has(fileKey(item))) await apply(() => applyFile(item, choice));
+    }
+    await refreshConflicts();
+    await client.invalidateQueries();
+    setNotice(`Применено: ${successes}. Ошибок: ${failures.length}. Требуют отдельного решения: ${skipped}.`);
+    if (failures.length) setError(new Error(failures[0]));
+  }
   async function resolveRecord(item: RecordConflict, choice: ConflictChoice, confirm = false) {
-    try { await syncRequest('resolve', { kind: item.kind, id: item.id, local_hash: item.local_hash, choice, ...(confirm ? { confirm } : {}) }); }
+    try { await syncRequest('resolve', { ...recordParams(item, choice), ...(confirm ? { confirm } : {}) }); }
     catch (cause) {
       if (item.kind === 'move' && normalizeError(cause).code === 'CONFLICT') {
         await refreshConflicts();
@@ -115,7 +180,7 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
     const reset = await syncRequest<Settings>('reset_binding', { confirm: true, expected_server_id: settings.server_id });
     // Keep unsaved connection fields and the token draft when switching servers.
     setSettings(draft => dirty && draft ? { ...draft, server_id: reset.server_id } : reset);
-    setConflicts(current => ({ ...current, records: [], files: [] })); setDeletions([]); setResetBindingOpen(false);
+    setConflicts(current => ({ ...current, records: [], files: [] })); setSelected(new Set()); await client.invalidateQueries({ queryKey: ['sync-conflicts'] }); setDeletions([]); setResetBindingOpen(false);
     setNotice(`Привязка сброшена. Локальная база сохранена. ${dirty ? 'Сохраните подключение к новому серверу, затем проверьте его и синхронизируйте базу с новым пустым сервером.' : 'Проверьте подключение к новому пустому серверу и синхронизируйте базу.'}`);
   }
   async function diary(ids: string[] = []) {
@@ -149,10 +214,19 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
   }
   const locked = busy || disabled || processingBusy;
   const projects = client.getQueryData<ProjectsListResult>(['projects'])?.projects ?? [];
+  const selectable = [...conflicts.records.filter(item => !item.blocked).map(recordKey), ...conflicts.files.map(fileKey)];
+  function checkbox(key: string, label: string) {
+    return <input type="checkbox" aria-label={label} checked={selected.has(key)} disabled={locked}
+      onChange={event => {
+        const next = new Set(selected);
+        if (event.target.checked) next.add(key); else next.delete(key);
+        setSelected(next);
+      }} />;
+  }
   function projectName(id: string) { return projects.find(project => project.project_id === id)?.name ?? id; }
   return <section className={`${styles.settingsSection} ${syncStyles.section}`} aria-label="Синхронизация устройств">
     <h3>Синхронизация устройств</h3>
-    {!settings ? <button type="button" className={styles.secondary} disabled={locked} onClick={() => void run(async () => { setSettings(await syncRequest<Settings>('get')); await refreshConflicts(); })}>Настроить синхронизацию</button> : <>
+    {!settings ? <button type="button" className={styles.secondary} disabled={locked} onClick={() => void run(loadSettings)}>Настроить синхронизацию</button> : <>
       <label className={syncStyles.fieldLabel}>Адрес и порт сервера<input aria-label="Адрес и порт сервера" className={syncStyles.input} value={settings.origin} placeholder="https://server.example:443" disabled={locked} onChange={event => changed({ ...settings, origin: event.target.value })} /></label>
       <label className={syncStyles.fieldLabel}>Ключ устройства<input aria-label="Ключ устройства" className={syncStyles.input} type="password" autoComplete="off" value={token} placeholder={settings.has_token ? 'Ключ сохранён. Оставьте пустым, чтобы сохранить его' : 'Ключ с ролью desktop'} disabled={locked} onChange={event => { setToken(event.target.value); setDirty(true); onDirtyChange(true); }} /></label>
       <details><summary>Сертификат и локальная разработка</summary>
@@ -185,10 +259,36 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
         </Dialog.Content>
       </Dialog.Portal></Dialog.Root>
       {deletions.length > 0 && <div role="alert"><p>Удалить с сервера {deletions.length} файлов, удалённых из локальной папки?</p><ul>{deletions.map(file => <li key={file.id}>{file.name}</li>)}</ul><button type="button" disabled={locked} onClick={() => void run(() => diary(deletions.map(file => file.id)))}>Подтвердить удаление файлов</button><button type="button" disabled={locked} onClick={() => setDeletions([])}>Не удалять</button></div>}
-      {conflicts.records.map(item => {
+      <h4 ref={conflictHeading} tabIndex={-1}>Конфликты синхронизации</h4>
+      {selectable.length > 0 && <div className={styles.databaseActions}>
+        <label><input type="checkbox" checked={selected.size === selectable.length} disabled={locked}
+          onChange={event => setSelected(new Set(event.target.checked ? selectable : []))} /> Выделить все</label>
+        <span>Выбрано: {selected.size}</span>
+        <button type="button" disabled={locked || selected.size === 0} onClick={() => void run(() => resolveSelection('local'))}>Оставить локальные выбранные</button>
+        <button type="button" disabled={locked || selected.size === 0} onClick={() => {
+          if (conflicts.records.some(item => selected.has(recordKey(item)) && item.kind === 'move' && item.accept_requires_confirmation)) {
+            setConfirmBulkServer(true);
+          } else void run(() => resolveSelection('server'));
+        }}>Принять серверные выбранные</button>
+      </div>}
+      <Dialog.Root open={confirmBulkServer} onOpenChange={setConfirmBulkServer}>
+        <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog} role="alertdialog">
+          <Dialog.Title className={styles.dialogTitle}>Принять серверные версии выбранных конфликтов?</Dialog.Title>
+          <Dialog.Description className={styles.dialogDescription}>Для выбранных переносов решение применится ко всей группе задач. Локальные изменения групп останутся в архиве конфликтов.</Dialog.Description>
+          <div className={styles.dialogActions}>
+            <button type="button" className={styles.secondary} onClick={() => setConfirmBulkServer(false)}>Отмена</button>
+            <button type="button" className={styles.primary} onClick={() => {
+              setConfirmBulkServer(false);
+              void run(() => resolveSelection('server', true));
+            }}>Принять выбранные версии</button>
+          </div>
+        </Dialog.Content></Dialog.Portal>
+      </Dialog.Root>
+      {conflicts.records.slice(0, visibleCount).map(item => {
         const recurrence = item.kind === 'recurrence';
         const move = item.kind === 'move';
         return <article key={`${item.kind}:${item.id}`}>
+          {!item.blocked && checkbox(recordKey(item), `Выбрать конфликт ${item.id}`)}
           <h4>Конфликт: {conflictLabels[item.kind] ?? 'шаблон'}</h4>
           {recurrence && <p>{seriesTitle(item)}</p>}
           {move && <>
@@ -232,7 +332,8 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
           </div>
         </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
-      {conflicts.files.map(item => <article key={item.id}><h4>Конфликт дневника: {item.name}</h4><p>Серверная копия сохранена: {item.copy_name}</p>{item.path_conflict && <p>Путь занят другим файлом сервера. Локальная версия будет сохранена с новым именем; серверная останется отдельным файлом.</p>}{item.asset ? <p>Локальный файл и серверная копия сохранены для сравнения в папке дневника.</p> : <details><summary>Сравнить версии</summary><p>Локальная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.local_text ?? 'Удалено'}</pre><p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.current.text ?? 'Удалено'}</pre></details>}<div className={styles.databaseActions}>{(['local', 'server'] as const).map(choice => <button key={choice} disabled={locked} onClick={() => void run(async () => { await syncRequest(item.asset ? 'assets.resolve' : 'diary.resolve', { id: item.id, choice }); await refreshConflicts(); setNotice('Конфликт дневника разрешён.'); })}>{choice === 'local' ? (item.path_conflict ? 'Сохранить локальную с новым именем' : 'Оставить локальную') : 'Принять серверную'}</button>)}</div></article>)}
+      {conflicts.files.slice(0, Math.max(0, visibleCount - conflicts.records.length)).map(item => <article key={fileKey(item)}>{checkbox(fileKey(item), `Выбрать конфликт ${item.name}`)}<h4>Конфликт дневника: {item.name}</h4><p>Серверная копия сохранена: {item.copy_name}</p>{item.path_conflict && <p>Путь занят другим файлом сервера. Локальная версия будет сохранена с новым именем; серверная останется отдельным файлом.</p>}{item.asset ? <p>Локальный файл и серверная копия сохранены для сравнения в папке дневника.</p> : <details><summary>Сравнить версии</summary><p>Локальная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.local_text ?? 'Удалено'}</pre><p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.current.text ?? 'Удалено'}</pre></details>}<div className={styles.databaseActions}>{(['local', 'server'] as const).map(choice => <button key={choice} disabled={locked} onClick={() => void run(async () => { await applyFile(item, choice); await refreshConflicts(); setNotice('Конфликт дневника разрешён.'); })}>{choice === 'local' ? (item.path_conflict ? 'Сохранить локальную с новым именем' : 'Оставить локальную') : 'Принять серверную'}</button>)}</div></article>)}
+      {conflicts.records.length + conflicts.files.length > visibleCount && <button type="button" disabled={locked} onClick={() => setVisibleCount(current => current + 10)}>Показать ещё 10 конфликтов</button>}
       {([
         ['Архив конфликтов записей', conflicts.archive?.filter(item => item.kind !== 'recurrence')],
         ['Архив конфликтов повторений', conflicts.archive?.filter(item => item.kind === 'recurrence')],
@@ -244,6 +345,7 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
             <pre style={{ whiteSpace: 'pre-wrap' }}>{display(item)}</pre>
           </details>)}
         </section>)}
+      {conflicts.next_archive && <button type="button" disabled={locked} onClick={() => void run(loadArchive)}>Загрузить ещё 10 из архива</button>}
       {settings.server_id && settings.diary_folder && <section aria-label="Импорт расшифровок">
         <h4>Импорт расшифровок</h4>
         <p className={styles.agentHint}>Поставьте в очередь сохранённые пары TXT и MP3, у которых ещё нет записи на сервере. Обработка начнётся с готового текста.</p>

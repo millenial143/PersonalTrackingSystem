@@ -6,6 +6,7 @@ import * as Collapsible from '@radix-ui/react-collapsible';
 import * as Dialog from '@radix-ui/react-dialog';
 import { CalendarDays, Check, ChevronDown, Folder, ListTodo, Plus, RefreshCw, Settings, Sun, X } from 'lucide-react';
 import { bootstrap, chooseProjectFolder, claimProjectActivation, connectProject, createTask, desktopTrayAvailable, finishProjectActivation, isDesktop, listenProjectActivation, moveTaskToProject, normalizeError, openProjectFolder, openProjectTerminal, reorderTask, patchTask, listTasks, validateProjectActivation } from './bridge';
+import { syncRequest } from './bridge';
 import type { ApiError, ProjectView, TaskView } from './bridge';
 import type { ProjectsListResult, ReorderTask } from '../../../packages/contracts';
 import styles from './App.module.css';
@@ -68,6 +69,13 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const [connectOpen, setConnectOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [openConflicts, setOpenConflicts] = useState(false);
+  const syncConflicts = useQuery({
+    queryKey: ['sync-conflicts', databaseSession?.database.context],
+    queryFn: () => syncRequest<{ pending: boolean }>('conflicts.summary'),
+    enabled: isDesktop && Boolean(databaseSession) && !settingsOpen,
+    refetchInterval: 10000,
+  });
   const [projectInstructionsOpen, setProjectInstructionsOpen] = useState(false);
   const [cardBusy, setCardBusy] = useState(false);
   const [movePending, setMovePending] = useState(false);
@@ -514,8 +522,13 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       </>}
     </main>
     <AgentSettingsDialog open={agentOpen} onOpenChange={setAgentOpen} projects={projects.data?.projects ?? []} />
-    {databaseSession && <ApplicationSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} database={databaseSession.database} onChanged={databaseSession.adopt} beforeSwitch={requestDatabaseChange} instructionsDisabled={databaseBlocked} triggerRef={settingsButtonRef} />}
+    {databaseSession && <ApplicationSettingsDialog open={settingsOpen} onOpenChange={open => { setSettingsOpen(open); if (!open) setOpenConflicts(false); }} openConflicts={openConflicts} database={databaseSession.database} onChanged={databaseSession.adopt} beforeSwitch={requestDatabaseChange} instructionsDisabled={databaseBlocked} triggerRef={settingsButtonRef} />}
     <ConnectProjectDialog open={connectOpen} onOpenChange={setConnectOpen} onConnected={connectedProject} />
+    {syncConflicts.data?.pending && !settingsOpen && !completionToast && !agentOpen && !connectOpen && !projectInstructionsOpen &&
+      <div role="status" className={styles.completionToast}>
+        <p>Есть конфликты синхронизации.</p>
+        <button type="button" className={styles.secondary} onClick={() => { setOpenConflicts(true); setSettingsOpen(true); }}>Устранить конфликты</button>
+      </div>}
     {completionToast && <div role="status" className={styles.completionToast}>Для завершения задачи, заполните итог</div>}
   </div></TaskDragProvider></SyncExitGuard>;
 }

@@ -1040,6 +1040,12 @@ pub(super) fn run(root: &Path, s: &Settings, remote: &Remote, params: &Value) ->
         json!({"sent":sent,"received":received,"conflicts":m.conflicts.len(),"deletions":deletions,"assets":true,"projection_conflicts":blocked}),
     )
 }
+pub(super) fn has_conflicts(root: &Path, settings: &Settings) -> Result<bool> {
+    if settings.server_id.is_none() || settings.diary_folder.is_empty() {
+        return Ok(false);
+    }
+    Ok(!load(root, settings)?.conflicts.is_empty())
+}
 pub(super) fn conflicts(root: &Path, s: &Settings) -> Result<Vec<Value>> {
     if s.server_id.is_none() || s.diary_folder.is_empty() {
         return Ok(vec![]);
@@ -1061,6 +1067,14 @@ pub(super) fn resolve(root: &Path, s: &Settings, remote: &Remote, params: &Value
         .cloned()
         .ok_or_else(|| error("Конфликт не найден"))?;
     let local = scan(&base)?;
+    if let Some(version) = params["conflict_version"].as_str() {
+        let hash = pts_storage::hash(
+            &serde_json::to_vec(&json!(&c)).map_err(|cause| error(cause.to_string()))?,
+        );
+        if version != hash {
+            return Err(conflict("Конфликт изменился. Сравните актуальные версии"));
+        }
+    }
     let actual = local.get(&c.name).cloned();
     if actual.as_ref().map(|v| &v.0) != c.local_hash.as_ref() {
         return Err(conflict("Файл изменился; повторите синхронизацию"));

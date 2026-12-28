@@ -449,6 +449,23 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                 _ => diary::resolve(root, &settings, &remote, &params),
             }
         }
+        "conflicts.summary" => {
+            let Some(id) = settings.server_id else {
+                return Ok(json!({"pending":false}));
+            };
+            let pending = storage::has_conflicts(root, expected, id)?
+                || diary::has_conflicts(root, &settings)?
+                || assets::has_conflicts(root, &settings)?;
+            Ok(json!({"pending":pending}))
+        }
+        "conflicts.archive" => {
+            let before = params["before"]
+                .as_str()
+                .map(str::parse::<i64>)
+                .transpose()
+                .map_err(|_| error("Некорректная позиция в архиве"))?;
+            storage::conflict_archive_page(root, expected, before)
+        }
         "conflicts" => {
             let mut rows = if let Some(id) = settings.server_id {
                 storage::conflicts(root, expected, id)?
@@ -460,6 +477,17 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
             }
             let mut files = diary::conflicts(root, &settings)?;
             files.extend(assets::conflicts(root, &settings)?);
+            for file in &mut files {
+                file["conflict_version"] = json!(pts_storage::hash(
+                    &serde_json::to_vec(file).map_err(|cause| error(cause.to_string()))?
+                ));
+            }
+            if params["paged"] == true {
+                let mut page = storage::conflict_archive_page(root, expected, None)?;
+                page["records"] = json!(rows);
+                page["files"] = json!(files);
+                return Ok(page);
+            }
             let archive = storage::conflict_archive(root, expected)?;
             Ok(json!({"records":rows,"files":files,"archive":archive}))
         }

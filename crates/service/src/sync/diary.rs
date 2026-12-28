@@ -624,6 +624,12 @@ pub(super) fn run(
     }
     Ok(json!({"sent":sent,"received":received,"conflicts":m.conflicts.len(),"deletions":deletions}))
 }
+pub(super) fn has_conflicts(root: &Path, settings: &Settings) -> Result<bool> {
+    if settings.server_id.is_none() || settings.diary_folder.is_empty() {
+        return Ok(false);
+    }
+    Ok(!load(root, settings)?.conflicts.is_empty())
+}
 pub(super) fn conflicts(root: &Path, settings: &Settings) -> Result<Vec<Value>> {
     if settings.server_id.is_none() || settings.diary_folder.is_empty() {
         return Ok(vec![]);
@@ -649,6 +655,14 @@ pub(super) fn resolve(
         .get(&id)
         .cloned()
         .ok_or_else(|| error("Конфликт не найден"))?;
+    if let Some(version) = params["conflict_version"].as_str() {
+        let hash = pts_storage::hash(
+            &serde_json::to_vec(&json!(&c)).map_err(|cause| error(cause.to_string()))?,
+        );
+        if version != hash {
+            return Err(conflict("Конфликт изменился. Сравните актуальные версии"));
+        }
+    }
     let actual = scan(&dir, &HashSet::from([id]))?.remove(&id);
     let actual_hash = actual.as_ref().map(|(_, t)| digest(t));
     if actual_hash != c.local_hash {

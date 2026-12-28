@@ -127,13 +127,16 @@ const sections = [
 ] as const;
 type SectionId = typeof sections[number]['id'];
 
-export function ApplicationSettingsDialog({ open, onOpenChange, database, onChanged, beforeSwitch, instructionsDisabled = false, triggerRef }: {
+export function ApplicationSettingsDialog({ open, onOpenChange, database, onChanged, beforeSwitch, instructionsDisabled = false, triggerRef, openConflicts = false }: {
   open: boolean; onOpenChange: (open: boolean) => void; database: DatabaseInfo; onChanged: (info: DatabaseInfo) => Promise<void>; beforeSwitch: (action: () => void) => void;
-  instructionsDisabled?: boolean; triggerRef?: RefObject<HTMLButtonElement | null>;
+  openConflicts?: boolean; instructionsDisabled?: boolean; triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const instance = useId();
   const windowClosePreference = useWindowClosePreference();
   const [section, setSection] = useState<SectionId>('database');
+  useEffect(() => {
+    if (open && openConflicts) setSection('sync');
+  }, [open, openConflicts]);
   const [instructionsDirty, setInstructionsDirty] = useState(false);
   const [displayDirty, setDisplayDirty] = useState(false);
   const [syncDirty, setSyncDirty] = useState(false);
@@ -175,7 +178,7 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
   }
   const panels: Record<SectionId, ReactNode> = {
     database: <DatabaseSettings database={database} onChanged={onChanged} beforeSwitch={switchDatabase} onBusyChange={setDatabaseBusy} disabled={editorBusy || syncBusy} />,
-    sync: <SyncSettings disabled={databaseBusy || editorBusy} onBusyChange={setSyncBusy} onDirtyChange={setSyncDirty} onDatabaseChanged={onChanged} beforeRestore={switchDatabase} />,
+    sync: <SyncSettings focusConflicts={open && openConflicts ? 1 : undefined} disabled={databaseBusy || editorBusy} onBusyChange={setSyncBusy} onDirtyChange={setSyncDirty} onDatabaseChanged={onChanged} beforeRestore={switchDatabase} />,
     interface: <><TaskDisplaySettings disabled={busy} onDirtyChange={setDisplayDirty} /><TooltipSettings disabled={busy} />
       {isDesktop && <label>При закрытии окна
         <select value={windowClosePreference} disabled={busy} onChange={event => saveWindowClosePreference(event.target.value as WindowClosePreference)}>
