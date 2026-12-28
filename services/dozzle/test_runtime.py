@@ -189,16 +189,18 @@ def main():
             local = next(item for item in fixtures if item["host"] == "smoke-local" and item["name"].endswith("fixture-1"))
             remote = next(item for item in fixtures if item["host"] == "smoke-remote" and item["name"].endswith("fixture-2"))
             form = {"container": [f"{item['host']}/{item['id']}" for item in (local, remote)],
-                    "stdout": "true", "stderr": "true", "filter": recording}
-            with request("/api/containers/logs", form) as response:
-                merged = response.read().decode()
-            require("fixture-1" in merged and "fixture-2" in merged and recording in merged,
+                    "stdout": "true", "stderr": "true", "format": "jsonl"}
+
+            def fetch_logs(filter_text):
+                with request("/api/containers/logs", {**form, "filter": filter_text}) as response:
+                    return [json.loads(line)["m"] for line in response if line.strip()]
+
+            merged = fetch_logs(recording)
+            require(len(merged) == 2 and
+                    {event.get("marker") for event in merged} == {"fixture-1", "fixture-2"} and
+                    all(event.get("recording_id") in {recording, f"\ue000{recording}\ue001"} for event in merged),
                     "Merged search did not return both synthetic recording markers")
-            form["filter"] = str(uuid.uuid4())
-            with request("/api/containers/logs", form) as response:
-                absent = response.read().decode()
-            require("fixture-1" not in absent and "fixture-2" not in absent,
-                    "Nonmatching recording search returned fixture lines")
+            require(not fetch_logs(str(uuid.uuid4())), "Nonmatching recording search returned log events")
             print("PASS: stdin bcrypt generation, anonymous/wrong-password rejection, native login")
             print("PASS: custom TLS agent connection, healthy wrong-pair agent rejected")
             print("PASS: synthetic two-host-view merged recording_id search and negative filter")

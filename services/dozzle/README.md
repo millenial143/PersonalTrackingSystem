@@ -110,4 +110,14 @@ python3 -m unittest discover -s . -p 'test_configure.py' -v
 
 Эти проверки используют временные файлы, не пользовательские задачи или рабочие контейнеры. Они проверяют валидацию, безопасную генерацию, отказ от перезаписи, backup/rollback, пару сертификат/ключ и `docker compose config`, когда CLI доступен. Они не заменяют запуск на двух машинах или визуальную проверку окна.
 
+Для проверки поиска по `recording_id` запустите в этой папке:
+
+```sh
+python3 test_runtime.py
+```
+
+Понадобятся локальные образы `amir20/dozzle:v11.6.2` и `caddy:2.10.2-alpine`. Тест создаёт временную сеть, сервер, агентов и два контейнера с синтетическими сообщениями. Он проверяет вход по паролю, отказ для агента с другой парой сертификатов и поиск одного UUID в двух источниках. Запрос другого UUID должен вернуть ноль событий. По окончании тест удаляет созданные им контейнеры и сеть.
+
+Оба тестовых источника работают на одном Docker-хосте. Маршрут между двумя физическими машинами, доверие браузера к CA и действия в интерфейсе проверяются отдельно при развёртывании. Глубина поиска зависит от драйвера логирования Docker и его настроек ротации на каждой машине.
+
 Официальные источники: [v11.6.2](https://github.com/amir20/dozzle/releases/tag/v11.6.2), [agents и custom certificates](https://dozzle.dev/guide/agent), [simple authentication](https://dozzle.dev/guide/authentication/simple), [actions](https://dozzle.dev/guide/actions), [Compose run и политика загрузки missing](https://docs.docker.com/reference/cli/docker/compose/run/). Для закреплённой версии проверены [чтение пароля через stdin](https://github.com/amir20/dozzle/blob/v11.6.2/internal/cli/generate_command.go), [загрузка custom cert/key](https://github.com/amir20/dozzle/blob/v11.6.2/internal/cli/certs.go) и [проверка сертификата агентом](https://github.com/amir20/dozzle/blob/v11.6.2/internal/container/agent/server.go).
