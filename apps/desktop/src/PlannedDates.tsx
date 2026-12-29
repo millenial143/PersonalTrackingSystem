@@ -27,7 +27,7 @@ export function DatePicker({ value, onChange, disabled, deadline = false }: { de
       const width = panel.offsetWidth, height = panel.offsetHeight;
       const below = box.bottom + 5;
       panel.style.top = `${Math.max(8, Math.min(window.innerHeight - height - 8, below + height <= window.innerHeight - 8 ? below : box.top - height - 5))}px`;
-      panel.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`;
+      panel.style.left = `${Math.max(8, Math.min(box.left, document.documentElement.clientWidth - width - 8))}px`;
     }
     function outside(event: Event) {
       if (event.target instanceof Node && !panel.contains(event.target) && !control.contains(event.target)) setOpen(false);

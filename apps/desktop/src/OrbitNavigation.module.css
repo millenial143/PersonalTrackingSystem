@@ -110,9 +110,24 @@
   letter-spacing: .06em;
   font-size: 11px;
 }
-:global([data-design-theme='console']) .rail > button { border-radius: 2px; }
+:global([data-design-theme='console']) .rail > button {
+  border: 1px solid transparent;
+  border-radius: 2px;
+  padding-inline: 9px;
+}
+:global([data-design-theme='console']) .rail > button:not(.setting) { border: 1px dashed var(--line); }
+:global([data-design-theme='console']) .rail > button:not(.setting):hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--soft);
+}
 :global([data-design-theme='console']) .rail > .firstSetting {
-  padding-top: 10px;
+  position: relative;
+}
+:global([data-design-theme='console']) .rail > .firstSetting::before {
+  content: '';
+  position: absolute;
+  inset: -5px 0 auto;
   border-top: 1px solid var(--line);
+  pointer-events: none;
 }
 :global([data-design-theme='console']) .railFooter { padding-left: 8px; }

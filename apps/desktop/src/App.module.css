@@ -35,7 +35,7 @@
 :global([data-design-theme='console']) .overviewNav .projectButton,
 :global([data-design-theme='console']) .treeProjectRow .projectButton {
   gap: 9px;
-  min-height: 38px;
+  min-height: 36px;
   padding: 7px 9px;
   border: 1px solid transparent;
   border-radius: 2px;
@@ -77,7 +77,12 @@
 :global([data-design-theme='console']) .treeProjectRow:has([aria-current='page']) .treeToggle:hover:not(:disabled) {
   background: color-mix(in srgb, currentColor 14%, transparent);
 }
-:global([data-design-theme='console']) .treeToggle { border-radius: 2px; }
+:global([data-design-theme='console']) .treeToggle {
+  width: 32px;
+  height: 32px;
+  margin-inline-end: 2px;
+  border-radius: 2px;
+}
 .createTaskActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .header { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .headerTitle { flex: 1; min-width: 0; }
@@ -627,23 +632,53 @@
   color: var(--accent);
   font: 400 12px/1 var(--afisha-display-font);
 }
-:global([data-design-theme='console']) .main :is(.primary, .secondary, .iconButton, .agentInput, .createSpacePicker summary),
+:global([data-design-theme='console']) :is(.primary, .secondary, .iconButton, .closeButton),
+:global([data-design-theme='console']) .main .agentInput,
 :global([data-design-theme='console']) .main .cardField button[aria-haspopup='dialog'],
 :global([data-design-theme='console']) .main .taskMetadata button[aria-haspopup='dialog'] {
   border-radius: 2px;
 }
-:global([data-design-theme='console']) .main .primary {
-  border: 1px solid var(--accent);
+:global([data-design-theme='console']) :is(.primary, .secondary) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 6px 12px;
   box-shadow: none;
-  padding-inline: 12px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+:global([data-design-theme='console']) :is(.primary, .secondary, .completedTrigger) > svg {
+  flex: none;
+}
+:global([data-design-theme='console']) .createTaskActions {
+  align-items: center;
+  max-width: 100%;
+}
+:global([data-design-theme='console']) .dialogActions {
+  flex-wrap: wrap;
 }
 :global([data-design-theme='console']) .primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 90%, var(--text));
 }
-:global([data-design-theme='console']) :is(.secondary, .iconButton):hover:not(:disabled),
-:global([data-design-theme='console']) .createSpacePicker summary:hover:not([aria-disabled='true']) {
+:global([data-design-theme='console']) :is(.secondary, .iconButton, .closeButton):hover:not(:disabled):not([aria-disabled='true']),
+:global([data-design-theme='console']) .createSpacePicker[open] summary:not([aria-disabled='true']) {
   background: var(--soft);
 }
+:global([data-design-theme='console']) :is(.iconButton, .closeButton):hover:not(:disabled) { color: var(--text); }
+:global([data-design-theme='console']) :is(.createSpaceChoices, .projectContextMenu) { border-radius: 2px; }
+:global([data-design-theme='console']) :is(.createSpaceChoices, .projectContextMenu) button {
+  min-height: 32px;
+  padding: 6px 9px;
+  border-radius: 2px;
+  line-height: 1.25;
+  text-decoration: none;
+}
+:global([data-design-theme='console']) .createSpaceChoices button:hover:not(:disabled) { background: var(--soft); }
 :global([data-design-theme='console']) .dashboardSection {
   margin: 0 0 24px;
 }
@@ -681,11 +716,12 @@
 :global([data-design-theme='console']) .main .completed { margin-top: 10px; }
 :global([data-design-theme='console']) .main .completedTrigger {
   min-height: 42px;
+  padding-block: 7px;
   border-radius: 0;
   background: var(--surface);
   font: 400 22px/1.2 var(--afisha-heading-font);
 }
-:global([data-design-theme='console']) .main .completedTrigger:hover { background: var(--soft); border-color: var(--line); }
+:global([data-design-theme='console']) .main .completedTrigger:hover:not(:disabled) { background: var(--soft); border-color: var(--line); }
 :global([data-design-theme='console']) .main .todayEmpty {
   padding: 20px 12px;
   border-radius: 0;

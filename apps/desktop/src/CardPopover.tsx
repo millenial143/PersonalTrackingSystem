@@ -39,7 +39,7 @@ export function CardPopover({ id, label, value, disabled, descriptionId, childre
       const height = popup.offsetHeight;
       const below = box.bottom + gap;
       const top = below + height <= window.innerHeight - edge ? below : box.top - height - gap;
-      popup.style.left = `${Math.max(edge, Math.min(box.left, window.innerWidth - width - edge))}px`;
+      popup.style.left = `${Math.max(edge, Math.min(box.left, document.documentElement.clientWidth - width - edge))}px`;
       popup.style.top = `${Math.max(edge, Math.min(top, window.innerHeight - height - edge))}px`;
     }
     function dismissOutside(event: Event) {

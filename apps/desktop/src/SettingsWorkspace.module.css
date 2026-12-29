@@ -123,3 +123,36 @@
 :global([data-design-theme='redesign']) .panel select[id='design-theme'] {
   max-width: 24rem;
 }
+
+:global([data-design-theme='console']) .tab {
+  min-height: 36px;
+  padding-block: 0;
+  border-radius: 2px;
+  line-height: 1.2;
+}
+:global([data-design-theme='console']) .tab[aria-selected='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+:global([data-design-theme='console']) .tab[aria-selected='true'] .dirtyIcon { color: currentColor; }
+:global([data-design-theme='console']) .tab[aria-selected='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 90%, var(--accent-text));
+}
+:global([data-design-theme='console']) .header > button {
+  padding: 0;
+  border-radius: 2px;
+}
+:global([data-design-theme='console']) .header > button:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--text);
+}
+:global([data-design-theme='console']) .panel :where(button) {
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: 6px;
+  border-radius: 2px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

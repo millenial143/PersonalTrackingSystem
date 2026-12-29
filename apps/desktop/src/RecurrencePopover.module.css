@@ -18,3 +18,13 @@
   gap: 6px;
   margin-top: 4px;
 }
+
+:global([data-design-theme='console']) .actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 2px;
+  line-height: 1.3;
+}
