@@ -1068,7 +1068,7 @@ describe('A76 navigation during autosave', () => {
 
 
 describe('A77 compact project task metadata', () => {
-  it('places dates before deletion and a bordered user marker before the title without completion checkboxes', async () => {
+  it('places dates after deletion and a bordered user marker before the title without completion checkboxes', async () => {
     const dated = task('Полное название задачи, которое должно оставаться доступным после визуального сокращения');
     dated.task.planned_on = '2027-01-03'; dated.task.due = { kind: 'date', date: '2027-01-04' };
     dated.task.extensions['pts.requires_user'] = true;
@@ -1087,7 +1087,7 @@ describe('A77 compact project task metadata', () => {
     const deletion = within(row).getByRole('button', { name: `Удалить задачу: ${dated.task.title}` });
     const plan = within(row).getByLabelText('План: 2027-01-03');
     const deadline = within(row).getByLabelText('Дедлайн: 2027-01-04');
-    expect(plan.compareDocumentPosition(deletion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(deletion.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(plan.parentElement).toBe(deadline.parentElement);
     expect(plan.compareDocumentPosition(deadline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(plan).toHaveAttribute('datetime', '2027-01-03');

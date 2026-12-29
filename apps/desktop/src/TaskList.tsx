@@ -1,4 +1,4 @@
-import { plannedDates, plannedDatesLabel, nearestPlannedDate, formatDate } from './plannedDates';
+import { plannedDates, nearestPlannedDate, formatDate } from './plannedDates';
 import { useState } from 'react';
 import type { DragEvent } from 'react';
 import { Trash2 } from 'lucide-react';
@@ -93,12 +93,12 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
       {view.task.status === 'doing' && <span className={`${styles.status} ${rows.status}`}>В работе</span>}
       {view.task.status === 'waiting' && <span className={`${styles.status} ${rows.status}`}>Ожидание</span>}
       {view.task.status === 'canceled' && <span className={`${styles.status} ${rows.status}`}>Отменено</span>}
+      <button type="button" className={`${controls.deleteButton} ${controls.rowDelete}`} aria-label={`Удалить задачу: ${view.task.title}`} title="Удалить задачу" disabled={disabled || view.availability !== 'available' || Boolean(view.task.deleted_at)} onClick={event => { event.stopPropagation(); clearDrag(); setDeleting(view); }}><Trash2 size={17} aria-hidden="true" /></button>
       {(nearest || view.task.due || completedAt) && <span className={`${styles.taskDates} ${rows.dates}`}>
         {completedAt && <time dateTime={completedAt} aria-label="Дата завершения">{new Date(completedAt).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
-        {nearest && <time className={`${styles.taskPlanned} ${rows.dateLine}`} dateTime={nearest} title={days.map(formatDate).join(', ')} aria-label={`План: ${nearest}`}><span>План:</span>{' '}{plannedDatesLabel(days)}</time>}
+        {nearest && <time className={`${styles.taskPlanned} ${rows.dateLine}`} dateTime={nearest} title={days.map(formatDate).join(', ')} aria-label={`План: ${nearest}`}><span>План:</span>{' '}<span>{formatDate(nearest)}</span>{days.length > 1 && <span className={rows.extraDates}>+{days.length - 1}</span>}</time>}
         {view.task.due && <time className={`${styles.taskDue} ${rows.dateLine}`} dateTime={view.task.due.kind === 'date' ? view.task.due.date : view.task.due.at} aria-label={`Дедлайн: ${view.task.due.kind === 'date' ? view.task.due.date : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone })}`}><span>Срок:</span>{' '}{view.task.due.kind === 'date' ? formatDate(view.task.due.date) : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
       </span>}
-      <button type="button" className={`${controls.deleteButton} ${controls.rowDelete}`} aria-label={`Удалить задачу: ${view.task.title}`} title="Удалить задачу" disabled={disabled || view.availability !== 'available' || Boolean(view.task.deleted_at)} onClick={event => { event.stopPropagation(); clearDrag(); setDeleting(view); }}><Trash2 size={17} aria-hidden="true" /></button>
     </li>;
   })}</ul>{deleting && <DeleteTaskDialog view={deleting} onBusyChange={onBusyChange} onCancel={() => setDeleting(null)} onDeleted={() => setDeleting(null)} />}</>;
 }
