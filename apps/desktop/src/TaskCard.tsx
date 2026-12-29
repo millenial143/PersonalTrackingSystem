@@ -18,11 +18,18 @@ import { DeleteTaskDialog } from './DeleteTaskDialog';
 import controls from './TaskControls.module.css';
 import { DatePicker } from './PlannedDates';
 import { futureRecurrence, recurrenceOccurrence, recurrenceRule, useCalendarClock } from './recurrence';
-import { NextRecurrenceDate, RecurrenceDetails, RecurrenceSettings } from './RecurrenceSettings';
+import { NextRecurrenceDate, RecurrenceSettings } from './RecurrenceSettings';
+import { CardChoice } from './CardChoice';
 import { formatDate } from './plannedDates';
 import { TaskVersionComparison } from './TaskVersionComparison';
 
 export type TaskCardHandle = { requestLeave: (action: (saved: TaskView) => void, rejected?: () => void) => void };
+
+const activityOptions = [
+  { value: 'active', label: 'Активная' },
+  { value: 'inactive', label: 'Неактивная' },
+  { value: 'idea', label: 'Идея' },
+];
 
 export function TaskCard({ view, views, canWrite, projectUnavailable = false, hasMore, projectListComplete = !hasMore, loadingMore, loadMore, onNavigate, navigationRef, projectName, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, backLabel = 'Назад к пространству', onBusyChange, initialEditTitle = false, moveTargets = [], movePending = false, onMoveProject }: {
   view: TaskView; views: TaskView[]; canWrite: boolean; projectUnavailable?: boolean; hasMore: boolean; loadingMore: boolean;
@@ -97,6 +104,16 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const history = completedNewestFirst(views.filter(item => !item.task.deleted_at && recurrenceOccurrence(item.task)?.series_id === view.task.id));
   const series = occurrence && views.find(item => item.task.id === occurrence.series_id && !item.task.deleted_at);
   const positions = useMemo(() => projectTaskPositions(views, projectListComplete, now), [views, projectListComplete, now]);
+  const parentOptions = [{ value: '', label: 'Без родительской задачи' }];
+  if (parentId && !possibleParents.some(item => item.task.id === parentId)) {
+    parentOptions.push({ value: parentId, label: 'Родитель не загружен или недоступен' });
+  }
+  for (const item of possibleParents) {
+    const number = positions.get(item.task.id);
+    const title = number === undefined ? item.task.title : `№${number} · ${item.task.title}`;
+    const label = requiresUser(item.task) ? `${title} · Для пользователя` : title;
+    parentOptions.push({ value: item.task.id, label });
+  }
   const position = positions.get(view.task.id);
   const parent = views.find(item => item.task.id === parentId);
   const dueDay = draft.due?.kind === 'datetime'
@@ -209,22 +226,16 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                       disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (base.task.status === 'canceled' && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
                 <div className={styles.taskDeadline}>
                   <Tooltip className={styles.metadataLabel} content="Неактивные задачи и идеи хранятся отдельно и не попадают в Сегодня и Предстоящие."><label htmlFor="card-activity">Категория задачи</label></Tooltip>
-                  <select id="card-activity" className={styles.agentInput} value={activity} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setActivity(event.target.value as TaskActivity)}>
-                    <option value="active">Активная</option><option value="inactive">Неактивная</option><option value="idea">Идея</option>
-                  </select>
+                  <CardChoice id="card-activity" label="Категория задачи" value={activity} options={activityOptions}
+                    disabled={!writable || createChild.isPending || deleteBusy} onChange={value => setActivity(value as TaskActivity)} />
                 </div>
                 <div className={styles.taskDeadline}>
                   <label htmlFor="card-parent">Родительская задача</label>
-                  <select id="card-parent" className={styles.agentInput} value={parentId} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setParentId(event.target.value)}>
-                    <option value="">Без родительской задачи</option>
-                    {parentId && !possibleParents.some(item => item.task.id === parentId) && <option value={parentId}>Родитель не загружен или недоступен</option>}
-                    {possibleParents.map(item => <option key={item.task.id} value={item.task.id}>{item.task.title}{requiresUser(item.task) ? ' · Для пользователя' : ''}</option>)}
-                  </select>
+                  <CardChoice id="card-parent" label="Родительская задача" value={parentId} options={parentOptions} searchable
+                    disabled={!writable || createChild.isPending || deleteBusy} onChange={setParentId} />
                   {parent && <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => navigate(parent)}>К родительской задаче: {parent.task.title}{' '}<TaskBadges task={parent.task} /></button>}
                 </div>
               </div>
-              {!occurrence && !base.task.source && recurrence && <RecurrenceDetails key={recurrence.kind} rule={recurrence}
-                disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done'} onChange={value => editor.change('recurrence', value)} />}
             </div>
           </header>
           {plannedAfterDue && <p className={styles.warning}>Плановая дата позже дедлайна. Вы можете сохранить её или выбрать более ранний день.</p>}

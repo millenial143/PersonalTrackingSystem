@@ -571,7 +571,15 @@ describe('Task card concurrency and drafts', () => {
     expect(screen.queryByRole('button', { name: 'Дочерняя' })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Предок' }));
     await user.click(await screen.findByRole('button', { name: 'Дочерняя' }));
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Родительская задача' }), '');
+    await user.click(screen.getByLabelText('Родительская задача'));
+    const picker = screen.getByRole('dialog', { name: 'Родительская задача' });
+    const search = within(picker).getByRole('searchbox');
+    await user.type(search, '1');
+    expect(within(picker).getByText(/Предок/)).toBeVisible();
+    await user.clear(search);
+    await user.type(search, 'несуществующая задача');
+    expect(within(picker).queryByText(/Предок/)).not.toBeInTheDocument();
+    await user.click(within(picker).getByText('Без родительской задачи'));
     await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask.mock.calls[0][1]).toEqual({ parent_task_id: null }));
     expect(screen.getByRole('heading', { name: 'Дочерняя', level: 1 })).toBeVisible();
@@ -662,12 +670,14 @@ describe('Unavailable project visibility', () => {
     expect(screen.queryByRole('button', { name: 'Сохранить изменения' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Добавить подзадачу' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Исходная подзадача' })).toBeVisible();
-    expect(within(screen.getByRole('combobox', { name: 'Родительская задача' })).queryByRole('option', { name: 'Личная задача другого проекта' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Родительская задача')).toBeDisabled();
     const writesBeforeRestore = api.patchTask.mock.calls.length;
     expect(writesBeforeRestore).toBeLessThanOrEqual(1);
     projectViews[1].availability = 'available';
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Описание' })).toBeEnabled(), { timeout: 3500 });
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Несохранённое описание');
+    await user.click(screen.getByLabelText('Родительская задача'));
+    expect(within(screen.getByRole('dialog', { name: 'Родительская задача' })).queryByText(/Личная задача другого проекта/)).not.toBeInTheDocument();
   });
 
   it('shows a useful empty state when all folders are unavailable', async () => {
@@ -1125,7 +1135,7 @@ describe('A77 compact project task metadata', () => {
     taskViews = [task('Карточка')]; const user = userEvent.setup(); mount(); await ready();
     await user.click(screen.getByRole('button', { name: 'Карточка' }));
     const planGroup = screen.getByLabelText('Плановая дата (необязательно)').closest('[class*="taskDeadline"]')!.parentElement!;
-    const categoryGroup = screen.getByLabelText('Категория задачи').parentElement!.parentElement!;
+    const categoryGroup = screen.getByLabelText('Категория задачи').closest<HTMLElement>('[class*="cardProperties"]')!;
     expect(within(planGroup).getByLabelText('Дедлайн (необязательно)')).toBeVisible();
     expect(within(categoryGroup).getByLabelText('Родительская задача')).toBeVisible();
     expect(planGroup.compareDocumentPosition(categoryGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

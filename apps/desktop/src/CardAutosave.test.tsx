@@ -131,7 +131,8 @@ describe('card autosave and concurrent editing', () => {
   });
 
   it('rebases only user changes on the checked fresh etag, preserving foreign fields and extensions', async () => {
-    const ui = await mount(); edit('Мой текст'); fireEvent.change(screen.getByRole('combobox', { name: 'Категория задачи' }), { target: { value: 'idea' } });
+    const ui = await mount(); edit('Мой текст'); fireEvent.click(screen.getByRole('button', { name: 'Категория задачи' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Идея' }));
     const remote = fresh({ title: 'Новое название', outcome: 'Чужой итог', extensions: { custom: 'changed', extra: 42, 'pts.requires_user': true } }); ui.poll(remote); await tick(1);
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить мои правки' })); await tick(1);
     expect(api.patchTask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ etag: remote.etag }), { description: 'Мой текст', extensions: { custom: 'changed', extra: 42, 'pts.requires_user': true, 'pts.idea': true, 'pts.inactive': false } }, expect.any(String));
@@ -188,24 +189,40 @@ describe('recurring tasks in the card', () => {
     stored.task.planned_on = '2026-12-17';
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     await mount();
-    const repeat = screen.getByRole('combobox', { name: 'Повторение' });
-    fireEvent.change(repeat, { target: { value: 'interval' } });
-    expect(screen.queryByLabelText('Плановая дата (необязательно)')).not.toBeInTheDocument();
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Повторение' }));
+    const mode = () => screen.getByRole('combobox', { name: 'Режим' });
+    const apply = () => screen.getByRole('button', { name: 'Применить' });
+    open();
+    fireEvent.change(mode(), { target: { value: 'interval' } });
+    expect(screen.getByLabelText('Плановая дата (необязательно)')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Интервал в днях' }), { target: { value: '' } });
+    expect(apply()).toBeDisabled();
+    await tick();
+    expect(api.patchTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+    open();
+    expect(mode()).toHaveValue('off');
+    fireEvent.change(mode(), { target: { value: 'interval' } });
+    fireEvent.click(apply());
+    expect(screen.queryByLabelText('Плановая дата (необязательно)')).not.toBeInTheDocument();
     await tick();
     expect(api.patchTask.mock.calls[0][1]).toEqual({ extensions: {
       custom: 'keep', 'ltt.requires_user': true, 'pts.recurrence': { kind: 'interval', every_days: 1, start_on: '2026-12-17', timezone },
     } });
-    fireEvent.change(repeat, { target: { value: 'weekdays' } });
+    open();
+    fireEvent.change(mode(), { target: { value: 'weekdays' } });
     fireEvent.change(screen.getByLabelText('Начало повторения'), { target: { value: '2026-12-14' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Пятница' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Понедельник' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Четверг' }));
+    fireEvent.click(apply());
     await tick();
     expect(api.patchTask.mock.calls[1][1]).toEqual({ extensions: {
       custom: 'keep', 'ltt.requires_user': true, 'pts.recurrence': { kind: 'weekdays', start_on: '2026-12-14', timezone, weekdays: [1, 5] },
     } });
-    fireEvent.change(repeat, { target: { value: 'off' } });
+    open();
+    fireEvent.change(mode(), { target: { value: 'off' } });
+    fireEvent.click(apply());
     await tick();
     expect(api.patchTask.mock.calls[2][1]).toEqual({ extensions: { custom: 'keep', 'ltt.requires_user': true } });
   });

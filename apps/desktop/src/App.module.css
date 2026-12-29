@@ -146,7 +146,6 @@
 .taskMetadataRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px; min-width: 0; }
 .taskMetadataRow .taskDeadline { min-width: 0; }
 .taskMetadataRow label { margin: 0 0 3px; font-size: 11px; line-height: 1.4; }
-.taskMetadata .metadataLabel, .metadataLabel > span { display: block; }
 .taskMetadata .agentInput { box-sizing: border-box; width: 100%; min-width: 0; min-height: 32px; height: auto; padding: 5px 8px; border-width: 1px; border-radius: 5px; font-size: 12px; line-height: 1.4; }
 .taskMetadata .textButton { max-width: 100%; padding: 3px 0; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; text-align: left; }
 .taskMetadata .dateActions { flex-wrap: nowrap; gap: 5px; min-width: 0; }
@@ -242,11 +241,6 @@
   gap: 8px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   align-items: start;
-}
-.repeatLabel {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 .repeatWeekdays {
   margin: 0;
@@ -541,21 +535,6 @@
   gap: 8px 16px;
 }
 .cardProperties > .taskDeadline { width: auto; max-width: 100%; }
-.cardProperties > .taskDeadline:last-child { flex: 1 1 14rem; }
+.cardProperties > .taskDeadline:last-child { flex: 1 1 min(100%, 14rem); max-width: 24rem; }
 .cardProperties label { display: block; margin: 0 0 3px; font-size: 12px; line-height: 18px; }
-.cardProperties .repeatLabel { display: flex; }
-.taskMetadata .cardProperties select {
-  display: block;
-  width: auto;
-  max-width: 100%;
-  min-height: 32px;
-  padding: 4px 9px;
-  border: 1px solid var(--line);
-  border-radius: .3rem;
-  color: var(--text);
-  background-color: var(--surface);
-  font-size: 13px;
-  text-overflow: ellipsis;
-}
-.taskMetadata .cardProperties select[id='card-parent'] { width: 100%; max-width: 24rem; }
-.taskMetadata .cardProperties select:hover:not(:disabled) { background-color: var(--soft); }
+.cardProperties .metadataLabel, .metadataLabel > span { display: block; }
