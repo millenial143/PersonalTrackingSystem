@@ -11,6 +11,7 @@ import { runProjectTerminalAction, syncRequest } from './bridge';
 import { useProjectActions } from './ProjectActionSettings';
 import type { ApiError, ProjectView, TaskView } from './bridge';
 import type { ProjectsListResult, ReorderTask } from '../../../packages/contracts';
+import rows from './TaskRows.module.css';
 import styles from './App.module.css';
 import { AgentSettingsDialog } from './AgentSettings';
 import { ProjectTree } from './ProjectTree';
@@ -517,8 +518,8 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
         {(future.length > 0 || tasks.hasNextPage) && <Collapsible.Root open={futureOpen} onOpenChange={setFutureOpen} className={styles.completed}>
           <Collapsible.Trigger className={styles.completedTrigger}><ChevronDown size={16} className={futureOpen ? '' : styles.chevronClosed} />Предстоящие повторения ({future.length}{tasks.hasNextPage ? '+' : ''})</Collapsible.Trigger>
           <Collapsible.Content>
-            <ul className={styles.tasks} aria-label="Предстоящие повторения">{future.map(item => <li key={item.task.id} className={styles.childRow}>
-              <button id={`task-open-${item.task.id}`} type="button" className={styles.cardTaskLink} disabled={writing} onClick={() => openTask(item)}><TaskBadges task={item.task} /> {item.task.title}</button>
+            <ul className={styles.tasks} aria-label="Предстоящие повторения">{future.map(item => <li key={item.task.id} className={`${styles.childRow} ${rows.row} ${rows.singleAction}`}>
+              <button id={`task-open-${item.task.id}`} type="button" className={`${styles.cardTaskLink} ${rows.title}`} disabled={writing} onClick={() => openTask(item)}><TaskBadges task={item.task} /> {item.task.title}</button>
               {item.task.planned_on && <time className={styles.taskPlanned} dateTime={item.task.planned_on}>{formatDate(item.task.planned_on)}</time>}
             </li>)}</ul>
             {tasks.hasNextPage && !tasks.error && <p role="status" className={styles.loading}>Загружаем расписание…</p>}

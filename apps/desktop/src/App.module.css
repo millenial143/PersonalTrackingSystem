@@ -454,23 +454,6 @@
   :global([data-design-theme='redesign']) .todayDashboard .dashboardSection:first-child { border-top: 0; }
 }
 
-.titleEditingMark { display: none; }
-:global([data-design-theme='redesign']) .taskHeading h1:has(.inlineTitleEditor) {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-:global([data-design-theme='redesign']) .titleEditingMark {
-  display: block;
-  flex: none;
-  order: 1;
-  color: var(--muted);
-}
-:global([data-design-theme='redesign']) .inlineTitleEditor {
-  width: auto;
-  min-width: 0;
-  flex: 1;
-}
 :global([data-design-theme='redesign']) .inlineTitleEditor:focus-visible { box-shadow: none; }
 :global([data-design-theme='redesign']) .taskHeading h1:has(.inlineTitleEditor:focus-visible) .titleEditingMark { color: var(--accent); }
 :global([data-design-theme='redesign']) .editableTitle { width: fit-content; max-width: 100%; }
@@ -492,5 +475,63 @@
 }
 :global([data-design-theme='redesign']) .taskMetadata .dateClearButton:hover:not(:disabled) {
   color: var(--text);
+  background: var(--soft);
+}
+
+.titleMeasure, .titleEditingMark { display: none; }
+:global([data-design-theme='redesign']) .taskHeading h1:has(.inlineTitleEditor) {
+  display: grid;
+  width: fit-content;
+  max-width: 100%;
+  position: relative;
+  grid-template-columns: minmax(1ch, max-content) auto;
+  gap: 10px;
+  align-items: start;
+}
+:global([data-design-theme='redesign']) .titleMeasure {
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-inline-end: 2px;
+}
+:global([data-design-theme='redesign']) .titleMeasure,
+:global([data-design-theme='redesign']) .inlineTitleEditor { grid-area: 1 / 1; }
+:global([data-design-theme='redesign']) .inlineTitleEditor { position: absolute; inset: 0; width: 100%; min-width: 0; }
+:global([data-design-theme='redesign']) .titleEditingMark { display: block; grid-area: 1 / 2; margin-top: .32em; color: var(--muted); }
+:global([data-design-theme='redesign']) .taskHeading > .eyebrow {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+:global([data-design-theme='redesign']) .taskHeading > p:has(time) {
+  display: inline-block;
+  margin-inline-end: 14px;
+  font-variant-numeric: tabular-nums;
+}
+:global([data-design-theme='redesign']) .cardForm { margin-top: 16px; }
+:global([data-design-theme='redesign']) .cardField:has(.cardDescription) { margin-top: 22px; }
+:global([data-design-theme='redesign']) .cardField label[for='card-outcome'],
+:global([data-design-theme='redesign']) .cardField .descriptionLabel {
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+:global([data-design-theme='redesign']) .cardFooter {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+:global([data-design-theme='redesign']) .subtasks { padding-top: 16px; }
+:global([data-design-theme='redesign']) .subtasks h3 { margin: 0 0 8px; }
+:global([data-design-theme='redesign']) .subtasks > .primary {
+  margin-top: 8px;
+  background: transparent;
+  color: var(--accent);
+  border-color: var(--line);
+}
+:global([data-design-theme='redesign']) .subtasks > .primary:hover:not(:disabled) {
   background: var(--soft);
 }

@@ -1,0 +1,58 @@
+:global([data-design-theme='redesign']) li.row {
+  min-height: 46px;
+  padding: 9px 8px;
+  column-gap: 10px;
+}
+:global([data-design-theme='redesign']) .row .title {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 580;
+  line-height: 1.4;
+}
+:global([data-design-theme='redesign']) .row:hover {
+  background-color: color-mix(in srgb, var(--soft) 58%, transparent);
+}
+:global([data-design-theme='redesign']) .row button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+:global([data-design-theme='redesign']) .row .status {
+  color: var(--muted);
+  border: none;
+  padding: 3px 7px;
+  background: color-mix(in srgb, var(--line) 32%, transparent);
+  font-size: 12px;
+  line-height: 1.35;
+}
+:global([data-design-theme='redesign']) .row .meta {
+  margin-top: 3px;
+  gap: 2px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+:global([data-design-theme='redesign']) .row .deadline { color: var(--danger); }
+:global([data-design-theme='redesign']) .row .dates,
+:global([data-design-theme='redesign']) .row > time {
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+:global([data-design-theme='redesign']) .singleAction { position: relative; }
+:global([data-design-theme='redesign']) .singleAction .title::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+:global([data-design-theme='redesign']) .row .badges {
+  min-width: 0;
+  gap: 3px;
+}
+:global([data-design-theme='redesign']) .row span[role='img'] {
+  width: 18px;
+  height: 20px;
+  border: 0;
+  border-radius: 0;
+  color: var(--muted);
+  background: transparent;
+}

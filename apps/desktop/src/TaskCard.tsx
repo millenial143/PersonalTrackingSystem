@@ -5,6 +5,7 @@ import { ArrowLeft, Pencil, Trash2, X } from 'lucide-react';
 import { createTask, getTask, normalizeError } from './bridge';
 import type { ProjectView, TaskView } from './bridge';
 import { descendantIds } from './hierarchy';
+import rows from './TaskRows.module.css';
 import styles from './App.module.css';
 import { requiresUser, TaskBadges } from './userTask';
 import { completedNewestFirst, projectTaskPositions } from './TaskList';
@@ -165,7 +166,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
               {base.task.created_at && <p><time dateTime={base.task.created_at}>Создана: {new Date(base.task.created_at).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time></p>}
               {completedAt && <p><time dateTime={completedAt}>Завершена: {new Date(completedAt).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time></p>}
               <h1 id="task-page-heading" ref={headingRef} tabIndex={-1} aria-label={title.trim() || 'Без названия'}>
-                {!writable ? <span>{title.trim() || 'Без названия'}</span> : editingTitle ? <><Pencil size={15} aria-hidden="true" className={styles.titleEditingMark} /><textarea ref={titleInputRef} id="card-title" aria-label="Название" rows={1} className={styles.inlineTitleEditor} value={title} disabled={!writable || createChild.isPending || deleteBusy}
+                {!writable ? <span>{title.trim() || 'Без названия'}</span> : editingTitle ? <><span aria-hidden="true" className={styles.titleMeasure}>{title || ' '}</span><Pencil size={15} aria-hidden="true" className={styles.titleEditingMark} onPointerDown={event => event.preventDefault()} /><textarea ref={titleInputRef} id="card-title" aria-label="Название" rows={1} className={styles.inlineTitleEditor} value={title} disabled={!writable || createChild.isPending || deleteBusy}
                   onChange={event => setTitle(event.target.value.replace(/[\r\n]+/g, ' '))}
                   onBlur={() => setEditingTitle(false)}
                   onKeyDown={event => {
@@ -250,7 +251,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
             </div>
             <p id="card-move-hint" className={styles.agentHint}>Подзадачи и история повторений тоже переедут. Связь с родительской задачей в исходном пространстве снимется.</p>
           </div>}
-          {!occurrence && <div className={controls.actions}>
+          {!occurrence && <div className={`${controls.actions} ${styles.cardFooter}`}>
             <button type="button" className={controls.deleteButton} disabled={busy || !writable} onClick={() => setDeleting(true)}><Trash2 size={16} aria-hidden="true" />Удалить задачу</button>
             <div className={controls.saveActions}>
               <button type="button" className={styles.secondary} disabled={!valid || busy || !writable || Boolean(conflictView) || !canComplete} onClick={changeCompletion}>{base.task.status === 'done' ? 'Открыть задачу' : 'Завершить задачу'}</button>
@@ -264,7 +265,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           <h3 id="recurrence-history-heading">История повторений ({history.length}{hasMore ? '+' : ''})</h3>
           <ul className={styles.tasks}>{history.map(item => {
             const occurrenceDay = recurrenceOccurrence(item.task)!.scheduled_on;
-            return <li key={item.task.id} className={styles.childRow}><button type="button" className={styles.cardTaskLink} onClick={() => navigate(item)}>
+            return <li key={item.task.id} className={`${styles.childRow} ${rows.row} ${rows.singleAction}`}><button type="button" className={`${styles.cardTaskLink} ${rows.title}`} onClick={() => navigate(item)}>
               <time dateTime={occurrenceDay}>{formatDate(occurrenceDay)}</time> · {item.task.title}
             </button></li>;
           })}</ul>
@@ -273,7 +274,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
         </section>}
         {!occurrence && <section className={styles.subtasks} aria-labelledby="subtasks-heading">
           <Tooltip content="Каждая подзадача имеет собственный статус и дедлайн."><h3 id="subtasks-heading">Подзадачи ({children.length}{hasMore ? '+' : ''})</h3></Tooltip>
-          <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button type="button" className={styles.cardTaskLink} onClick={() => navigate(child)}>{child.task.title}{' '}<TaskBadges task={child.task} /></button><span className={styles.status}>{taskCategory(child.task) === 'idea' ? 'Идея' : taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
+          <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${rows.row} ${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button type="button" className={`${styles.cardTaskLink} ${rows.title}`} onClick={() => navigate(child)}>{child.task.title}{' '}<TaskBadges task={child.task} /></button><span className={`${styles.status} ${rows.status}`}>{taskCategory(child.task) === 'idea' ? 'Идея' : taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
           {!children.length && <p className={styles.agentHint}>{hasMore ? 'Подзадачи могут находиться на следующих страницах.' : 'Подзадач пока нет.'}</p>}
           {hasMore && <button type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё задачи пространства</button>}
           <button type="button" className={styles.primary} disabled={busy || !writable || Boolean(conflictView)} onClick={submitChild}>Добавить подзадачу</button>
