@@ -1,0 +1,30 @@
+.settings {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  font-size: 13px;
+}
+.settings > label,
+.settings legend { font-weight: 600; }
+.settings > label:not(:first-child),
+.settings > fieldset { margin-top: 6px; }
+.settings input[type='number'] { width: 7rem; }
+.settings input[type='date'] { width: 10rem; }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+:global([data-design-theme='console']) .actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 2px;
+  line-height: 1.3;
+}

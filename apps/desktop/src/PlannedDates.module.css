@@ -1,6 +1,5 @@
 .planning { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
 .actions { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; }
-.actions input { font: inherit; background: transparent; color: inherit; border: 0; min-width: 0; }
 .actions button, .calendar button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: .3rem; padding: .2rem .4rem; cursor: pointer; }
 .actions button:disabled, .calendar button:disabled { cursor: default; opacity: .5; }
 .calendar { padding: .5rem; border: 1px solid var(--line); border-radius: .4rem; max-width: 22rem; background: var(--surface); user-select: none; }
@@ -9,3 +8,47 @@
 .weekday { text-align: center; font-size: .75rem; opacity: .7; }
 .calendar .selected { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .hint { font-size: .75rem; opacity: .75; margin: .4rem 0 0; }
+
+.actions button {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 32px;
+  padding: 4px 9px; color: var(--text); background: var(--surface);
+  font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.actions svg { color: var(--muted); }
+.actions button:hover:not(:disabled), .actions button[aria-expanded='true'] { background: var(--soft); }
+.calendar .clear { margin-top: .5rem; color: var(--muted); border: none; }
+.calendar {
+  position: fixed;
+  z-index: 90;
+  width: min(18rem, calc(100% - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  box-shadow: 0 6px 22px var(--shadow);
+}
+
+:global([data-design-theme='console']) .actions button { line-height: 1.3; }
+:global([data-design-theme='console']) .actions svg { flex: 0 0 auto; }
+:global([data-design-theme='console']) .calendar { border-radius: 2px; }
+:global([data-design-theme='console']) .grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+:global([data-design-theme='console']) .calendar button {
+  display: inline-grid;
+  place-items: center;
+  min-height: 30px;
+  border-radius: 2px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+:global([data-design-theme='console']) .header button {
+  inline-size: 32px;
+  min-height: 32px;
+}
+:global([data-design-theme='console']) .calendar .clear {
+  min-height: 32px;
+  padding-inline: 8px;
+}
+:global([data-design-theme='console']) .calendar button:hover:not(:disabled, [aria-pressed='true']) {
+  background: var(--soft);
+}
+:global([data-design-theme='console']) .calendar .selected:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 90%, var(--text));
+}

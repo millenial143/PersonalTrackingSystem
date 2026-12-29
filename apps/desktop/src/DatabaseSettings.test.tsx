@@ -198,7 +198,7 @@ describe('application settings sections', () => {
     expect(screen.getByRole('checkbox', { name: 'Проект и трекер' })).not.toBeChecked();
   }
 
-  it('navigates through horizontal sections using one tab stop and hides inactive controls', async () => {
+  it('navigates directly focused horizontal sections with arrow keys and hides inactive controls', async () => {
     const user = userEvent.setup(); await openSettings(user);
     const tabs = screen.getByRole('tablist');
     expect(within(tabs).getAllByRole('tab')).toHaveLength(4);
@@ -217,7 +217,7 @@ describe('application settings sections', () => {
     expect(section('Инструкции')).toHaveFocus();
     await user.keyboard('{Home}');
     expect(section('Данные')).toHaveFocus();
-    expect(within(tabs).getAllByRole('tab').filter(tab => tab.tabIndex === 0)).toEqual([section('Данные')]);
+    expect(within(tabs).getAllByRole('tab').every(tab => tab.tabIndex === -1)).toBe(true);
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Настройки приложения' })).toHaveFocus();

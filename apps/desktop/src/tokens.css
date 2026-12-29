@@ -10,7 +10,7 @@
 /* Explicit light wins over the OS preference. Custom themes inherit this palette. */
 :root[data-color-scheme='light'] { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-color-scheme='light']):not([data-color-scheme='dark']) {
+  :root:not([data-design-theme='redesign'], [data-design-theme='console']):not([data-color-scheme='light']):not([data-color-scheme='dark']) {
     --background: #151c19; --surface: #1e2823; --text: #edf4ef; --muted: #a5b7ab;
     --line: #35473c; --accent: #9bd7ae; --accent-text: #102719; --soft: #243b2d;
     --focus: #9bd7ae; --danger: #ffc5bd; --danger-bg: #3c2422; --success: #81c995;
@@ -21,4 +21,66 @@
   --background: #151c19; --surface: #1e2823; --text: #edf4ef; --muted: #a5b7ab;
   --line: #35473c; --accent: #9bd7ae; --accent-text: #102719; --soft: #243b2d;
   --focus: #9bd7ae; --danger: #ffc5bd; --danger-bg: #3c2422; --success: #81c995;
+}
+
+/* The client can set individual palette values inline from appearance.json. */
+:root[data-design-theme='redesign'] {
+  --background: light-dark(#f7f6f2, #191821);
+  --surface: light-dark(#fffefa, #22212d);
+  --text: light-dark(#262335, #f3eff8);
+  --muted: light-dark(#625e70, #b9b3c5);
+  --line: light-dark(#d5d1da, #444050);
+  --accent: light-dark(#59439a, #c2b0ff);
+  --accent-text: light-dark(#ffffff, #221635);
+  --soft: light-dark(#ebe6f5, #322b43);
+  --focus: light-dark(#7056b6, #ccb8ff);
+  --danger: light-dark(#a02e43, #ffabb7);
+  --danger-bg: light-dark(#fbe9ec, #41242e);
+  --success: light-dark(#256849, #98d7b1);
+  --overlay: #13102280;
+  --shadow: #16102630;
+}
+
+@font-face {
+  font-family: 'Afisha Climate Crisis';
+  src: url('./assets/afisha-climate-crisis.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Afisha Poiret One';
+  src: url('./assets/afisha-poiret-one.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Afisha Marck Script';
+  src: url('./assets/afisha-marck-script.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root[data-design-theme='console'] {
+  --background: light-dark(#e6e3dd, #202426);
+  --surface: light-dark(#f2efe9, #292e30);
+  --text: light-dark(#2b3234, #eee9df);
+  --muted: light-dark(#585e5e, #c0c5bf);
+  --line: light-dark(#aca79b, #5c6261);
+  --accent: light-dark(#76513a, #cdb186);
+  --accent-text: light-dark(#fff6e8, #282820);
+  --soft: light-dark(#ded9cf, #363c3e);
+  --focus: light-dark(#81573c, #d6bb92);
+  --danger: light-dark(#883e42, #dfa7a0);
+  --danger-bg: light-dark(#eedbd3, #443438);
+  --success: light-dark(#446459, #acc6b3);
+  --overlay: #2024268c;
+  --shadow: #2024263b;
+  --afisha-text-font: 'Afisha Poiret One', system-ui, sans-serif;
+  --afisha-display-font: 'Afisha Climate Crisis', var(--afisha-text-font);
+  --afisha-heading-font: 'Afisha Marck Script', var(--afisha-text-font);
 }

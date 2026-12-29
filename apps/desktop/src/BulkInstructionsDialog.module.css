@@ -8,3 +8,13 @@
 .failure { font-size: .8rem; color: var(--danger); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .protected { flex-shrink: 0; color: var(--danger); }
+
+:global([data-design-theme='console']) .actions :where(button) {
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: 6px;
+  border-radius: 2px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

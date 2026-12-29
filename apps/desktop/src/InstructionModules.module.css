@@ -10,3 +10,12 @@
 .fields button { justify-self: start; }
 .preview { border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 18rem; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+
+:global([data-design-theme='console']) :is(.row, .fields) :where(button) {
+  min-height: 32px;
+  max-width: 100%;
+  padding-block: 4px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

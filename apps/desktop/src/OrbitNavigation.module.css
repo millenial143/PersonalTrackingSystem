@@ -1,0 +1,133 @@
+.rail {
+  --rail-selected: var(--soft);
+  --rail-selected-text: var(--accent);
+}
+
+:global([data-design-theme='redesign']) .rail {
+  color-scheme: dark;
+  --rail-selected: #d8c7f1;
+  --rail-selected-text: #2e2043;
+  --background: #312944;
+  --surface: #231e32;
+  --text: #f5efff;
+  --muted: #c4bbd5;
+  --line: #524761;
+  --accent: #e4d8ff;
+  --accent-text: #271d35;
+  --soft: #433653;
+  --focus: #dfc5ff;
+  --danger: #ffb6c4;
+  --danger-bg: #472e3e;
+  color: var(--text);
+  background: radial-gradient(ellipse at 2% 0%, #493355 0%, transparent 48%),
+    linear-gradient(165deg, #30283e, #211e31 56%, #1b1929);
+  scrollbar-color: #675a79 #242031;
+  border-color: #372c45;
+}
+
+.mark { display: none; }
+.rail .brandIcon { width: 34px; height: 34px; flex: none; }
+:global([data-design-theme='redesign']) .brandIcon {
+  background: transparent;
+  color: #ead9ff;
+}
+:global([data-design-theme='redesign']) .brandIcon > svg:first-child { display: none; }
+:global([data-design-theme='redesign']) .mark { display: block; }
+.rail nav button[aria-current='page'] {
+  background: var(--rail-selected);
+  color: var(--rail-selected-text);
+}
+.rail nav button[aria-current='page'] svg { color: inherit; }
+.railFooter {
+  margin-top: 8px;
+  padding: 10px 8px 5px;
+  letter-spacing: .025em;
+}
+:global([data-design-theme='redesign']) .railFooter > span { background: #b7cba8; }
+
+.spacesHeading {
+  margin: 24px 8px 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.rail > button {
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 7px 8px;
+  margin-top: 0;
+  min-height: 36px;
+  line-height: 1.3;
+}
+.rail > button svg { flex: none; }
+.spaces {
+  min-height: 48px;
+  overflow: auto;
+  padding: 3px 2px;
+  margin: 4px -2px 12px;
+}
+.rail > .setting {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.rail > .firstSetting { margin-top: auto; }
+.rail > .setting:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--soft);
+}
+
+:global([data-design-theme='console']) .rail {
+  color-scheme: dark;
+  --background: #232729;
+  --surface: #2c3133;
+  --text: #eee8dd;
+  --muted: #c1c5bd;
+  --line: #626866;
+  --soft: #363e40;
+  --accent: #d3b88f;
+  --accent-text: #292b28;
+  --danger: #e6b29b;
+  --rail-selected: var(--accent);
+  --rail-selected-text: var(--accent-text);
+  --rail-selected-hover: color-mix(in srgb, var(--rail-selected) 90%, var(--text));
+  color: var(--text);
+  background: var(--background);
+}
+:global([data-design-theme='console']) .rail .brandIcon {
+  border: 3px double var(--accent);
+  border-radius: 1px;
+  background: transparent;
+  color: var(--accent);
+}
+:global([data-design-theme='console']) .rail button[aria-current='page'] svg { color: currentColor; }
+:global([data-design-theme='console']) .rail .spacesHeading {
+  margin: 20px 0 6px;
+  padding-top: 14px;
+}
+:global([data-design-theme='console']) .rail .spacesHeading > span:first-child {
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  font-size: 11px;
+}
+:global([data-design-theme='console']) .rail > button {
+  border: 1px solid transparent;
+  border-radius: 2px;
+  padding-inline: 9px;
+}
+:global([data-design-theme='console']) .rail > button:not(.setting) { border: 1px dashed var(--line); }
+:global([data-design-theme='console']) .rail > button:not(.setting):hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--soft);
+}
+:global([data-design-theme='console']) .rail > .firstSetting {
+  position: relative;
+}
+:global([data-design-theme='console']) .rail > .firstSetting::before {
+  content: '';
+  position: absolute;
+  inset: -5px 0 auto;
+  border-top: 1px solid var(--line);
+  pointer-events: none;
+}
+:global([data-design-theme='console']) .railFooter { padding-left: 8px; }

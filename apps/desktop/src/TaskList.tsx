@@ -1,8 +1,9 @@
-import { plannedDates, plannedDatesLabel, nearestPlannedDate, formatDate } from './plannedDates';
+import { plannedDates, nearestPlannedDate, formatDate } from './plannedDates';
 import { useState } from 'react';
 import type { DragEvent } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { TaskView } from './bridge';
+import rows from './TaskRows.module.css';
 import styles from './App.module.css';
 import { TaskBadges } from './userTask';
 import { taskCategory } from './taskActivity';
@@ -59,7 +60,7 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
     const completedAt = done ? view.task.completed_at ?? null : null;
     const days = plannedDates(view.task), nearest = nearestPlannedDate(days);
     const writable = movable && !recurrenceOccurrence(view.task) && view.availability === 'available' && !view.task.deleted_at;
-    return <li key={view.task.id} data-task-id={view.task.id} className={`${styles.taskRow} ${styles.clickableTaskRow} ${done ? styles.taskDone : ''} ${drag.source?.view.task.id === view.task.id ? styles.taskDragging : ''} ${hint?.id === view.task.id ? (hint.placement === 'before' ? styles.dropBefore : styles.dropAfter) : ''}`}
+    return <li key={view.task.id} data-task-id={view.task.id} className={`${rows.row} ${styles.taskRow} ${styles.clickableTaskRow} ${done ? styles.taskDone : ''} ${drag.source?.view.task.id === view.task.id ? styles.taskDragging : ''} ${hint?.id === view.task.id ? (hint.placement === 'before' ? styles.dropBefore : styles.dropAfter) : ''}`}
       draggable={writable}
       onDragStart={event => {
         if (!writable || !orderEtag || (event.target as Element).closest('input, select, textarea')) { event.preventDefault(); return; }
@@ -80,8 +81,8 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
         drag.drop(taskCategory(view.task), view, placement);
       }}>
       <span className={styles.taskNumber} aria-label={`Номер задачи: ${startNumber + index}`}>{startNumber + index}</span>
-      <span className={styles.taskUserMarker}><TaskBadges task={view.task} /></span>
-      <button type="button" id={`task-open-${view.task.id}`} className={`${styles.taskTitle} ${styles.cardTaskLink}`} disabled={openingDisabled} title={view.task.title} aria-keyshortcuts={writable && !done ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      <span className={`${styles.taskUserMarker} ${rows.badges}`}><TaskBadges task={view.task} /></span>
+      <button tabIndex={-1} type="button" id={`task-open-${view.task.id}`} className={`${rows.title} ${styles.taskTitle} ${styles.cardTaskLink}`} disabled={openingDisabled} title={view.task.title} aria-keyshortcuts={writable && !done ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         onKeyDown={event => {
           if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
           event.preventDefault(); event.stopPropagation();
@@ -89,15 +90,15 @@ export function TaskList({ views, startNumber, label, disabled, openingDisabled,
           const target = views[index + (event.key === 'ArrowUp' ? -1 : 1)];
           if (target) onMove(view, target, event.key === 'ArrowUp' ? 'before' : 'after', orderEtag);
         }} onClick={event => { event.stopPropagation(); open(view); }}><span className={styles.taskTitleText}>{view.task.title}</span></button>
-      {view.task.status === 'doing' && <span className={styles.status}>В работе</span>}
-      {view.task.status === 'waiting' && <span className={styles.status}>Ожидание</span>}
-      {view.task.status === 'canceled' && <span className={styles.status}>Отменено</span>}
-      {(nearest || view.task.due || completedAt) && <span className={styles.taskDates}>
+      {view.task.status === 'doing' && <span className={`${styles.status} ${rows.status}`}>В работе</span>}
+      {view.task.status === 'waiting' && <span className={`${styles.status} ${rows.status}`}>Ожидание</span>}
+      {view.task.status === 'canceled' && <span className={`${styles.status} ${rows.status}`}>Отменено</span>}
+      {(nearest || view.task.due || completedAt) && <span className={`${styles.taskDates} ${rows.dates}`}>
         {completedAt && <time dateTime={completedAt} aria-label="Дата завершения">{new Date(completedAt).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
-        {nearest && <time className={styles.taskPlanned} dateTime={nearest} title={days.map(formatDate).join(', ')} aria-label={`План: ${nearest}`}>План: {plannedDatesLabel(days)}</time>}
-        {view.task.due && <time className={styles.taskDue} dateTime={view.task.due.kind === 'date' ? view.task.due.date : view.task.due.at} aria-label={`Дедлайн: ${view.task.due.kind === 'date' ? view.task.due.date : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone })}`}>Срок: {view.task.due.kind === 'date' ? formatDate(view.task.due.date) : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
+        {nearest && <time className={`${styles.taskPlanned} ${rows.dateLine}`} dateTime={nearest} title={days.map(formatDate).join(', ')} aria-label={`План: ${nearest}`}><span>План:</span>{' '}<span>{formatDate(nearest)}</span>{days.length > 1 && <span className={rows.extraDates}>+{days.length - 1}</span>}</time>}
+        {view.task.due && <time className={`${styles.taskDue} ${rows.dateLine}`} dateTime={view.task.due.kind === 'date' ? view.task.due.date : view.task.due.at} aria-label={`Дедлайн: ${view.task.due.kind === 'date' ? view.task.due.date : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone })}`}><span>Срок:</span>{' '}{view.task.due.kind === 'date' ? formatDate(view.task.due.date) : new Date(view.task.due.at).toLocaleDateString('ru-RU', { timeZone: view.task.due.timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
       </span>}
-      <button type="button" className={`${controls.deleteButton} ${controls.rowDelete}`} aria-label={`Удалить задачу: ${view.task.title}`} title="Удалить задачу" disabled={disabled || view.availability !== 'available' || Boolean(view.task.deleted_at)} onClick={event => { event.stopPropagation(); clearDrag(); setDeleting(view); }}><Trash2 size={17} aria-hidden="true" /></button>
+      <button tabIndex={-1} type="button" className={`${controls.deleteButton} ${controls.rowDelete}`} aria-label={`Удалить задачу: ${view.task.title}`} title="Удалить задачу" disabled={disabled || view.availability !== 'available' || Boolean(view.task.deleted_at)} onClick={event => { event.stopPropagation(); clearDrag(); setDeleting(view); }}><Trash2 size={17} aria-hidden="true" /></button>
     </li>;
   })}</ul>{deleting && <DeleteTaskDialog view={deleting} onBusyChange={onBusyChange} onCancel={() => setDeleting(null)} onDeleted={() => setDeleting(null)} />}</>;
 }

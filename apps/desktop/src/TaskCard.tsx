@@ -5,6 +5,7 @@ import { ArrowLeft, Pencil, Trash2, X } from 'lucide-react';
 import { createTask, getTask, normalizeError } from './bridge';
 import type { ProjectView, TaskView } from './bridge';
 import { descendantIds } from './hierarchy';
+import rows from './TaskRows.module.css';
 import styles from './App.module.css';
 import { requiresUser, TaskBadges } from './userTask';
 import { completedNewestFirst, projectTaskPositions } from './TaskList';
@@ -15,13 +16,20 @@ import { Tooltip } from './Tooltip';
 import { useCardWindowClose } from './cardWindowClose';
 import { DeleteTaskDialog } from './DeleteTaskDialog';
 import controls from './TaskControls.module.css';
-import { PlannedDates } from './PlannedDates';
+import { DatePicker } from './PlannedDates';
 import { futureRecurrence, recurrenceOccurrence, recurrenceRule, useCalendarClock } from './recurrence';
 import { NextRecurrenceDate, RecurrenceSettings } from './RecurrenceSettings';
+import { CardChoice } from './CardChoice';
 import { formatDate } from './plannedDates';
 import { TaskVersionComparison } from './TaskVersionComparison';
 
 export type TaskCardHandle = { requestLeave: (action: (saved: TaskView) => void, rejected?: () => void) => void };
+
+const activityOptions = [
+  { value: 'active', label: 'Активная' },
+  { value: 'inactive', label: 'Неактивная' },
+  { value: 'idea', label: 'Идея' },
+];
 
 export function TaskCard({ view, views, canWrite, projectUnavailable = false, hasMore, projectListComplete = !hasMore, loadingMore, loadMore, onNavigate, navigationRef, projectName, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, backLabel = 'Назад к пространству', onBusyChange, initialEditTitle = false, moveTargets = [], movePending = false, onMoveProject }: {
   view: TaskView; views: TaskView[]; canWrite: boolean; projectUnavailable?: boolean; hasMore: boolean; loadingMore: boolean;
@@ -96,6 +104,16 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const history = completedNewestFirst(views.filter(item => !item.task.deleted_at && recurrenceOccurrence(item.task)?.series_id === view.task.id));
   const series = occurrence && views.find(item => item.task.id === occurrence.series_id && !item.task.deleted_at);
   const positions = useMemo(() => projectTaskPositions(views, projectListComplete, now), [views, projectListComplete, now]);
+  const parentOptions = [{ value: '', label: 'Без родительской задачи' }];
+  if (parentId && !possibleParents.some(item => item.task.id === parentId)) {
+    parentOptions.push({ value: parentId, label: 'Родитель не загружен или недоступен' });
+  }
+  for (const item of possibleParents) {
+    const number = positions.get(item.task.id);
+    const title = number === undefined ? item.task.title : `№${number} · ${item.task.title}`;
+    const label = requiresUser(item.task) ? `${title} · Для пользователя` : title;
+    parentOptions.push({ value: item.task.id, label });
+  }
   const position = positions.get(view.task.id);
   const parent = views.find(item => item.task.id === parentId);
   const dueDay = draft.due?.kind === 'datetime'
@@ -150,13 +168,13 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
   const conflictView = editor.conflict;
   return <>
     <section className={styles.taskPage} aria-labelledby="task-page-heading">
-        <button type="button" className={styles.backButton} onClick={() => navigate(null)}><ArrowLeft size={17} />{backLabel}</button>
+        <button tabIndex={-1} type="button" className={styles.backButton} onClick={() => navigate(null)}><ArrowLeft size={17} />{backLabel}</button>
         <form onSubmit={submitSave} className={styles.cardForm} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); submitSave(); } }}>
           {conflictView && <div className={`${styles.warning} ${styles.conflictBanner}`} role="alert"><strong>Ваша версия отличается от обновлённой. Какую сохранить?</strong>
             <TaskVersionComparison base={base} draft={draft} remote={conflictView} views={views} />
             <div className={styles.conflictActions}>
-            <button type="button" className={styles.secondary} disabled={busy || !valid || !writable} onClick={() => void editor.saveMine()}>Сохранить мои правки</button>
-            <button type="button" className={styles.secondary} disabled={busy} onClick={editor.acceptRemote}>Принять обновлённую</button>
+            <button tabIndex={-1} type="button" className={styles.secondary} disabled={busy || !valid || !writable} onClick={() => void editor.saveMine()}>Сохранить мои правки</button>
+            <button tabIndex={-1} type="button" className={styles.secondary} disabled={busy} onClick={editor.acceptRemote}>Принять обновлённую</button>
             </div>
           </div>}
           <header className={styles.taskCardHeader}>
@@ -165,7 +183,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
               {base.task.created_at && <p><time dateTime={base.task.created_at}>Создана: {new Date(base.task.created_at).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time></p>}
               {completedAt && <p><time dateTime={completedAt}>Завершена: {new Date(completedAt).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time></p>}
               <h1 id="task-page-heading" ref={headingRef} tabIndex={-1} aria-label={title.trim() || 'Без названия'}>
-                {!writable ? <span>{title.trim() || 'Без названия'}</span> : editingTitle ? <textarea ref={titleInputRef} id="card-title" aria-label="Название" rows={1} className={styles.inlineTitleEditor} value={title} disabled={!writable || createChild.isPending || deleteBusy}
+                {!writable ? <span>{title.trim() || 'Без названия'}</span> : editingTitle ? <><span aria-hidden="true" className={styles.titleMeasure}>{title || ' '}</span><Pencil size={15} aria-hidden="true" className={styles.titleEditingMark} onPointerDown={event => event.preventDefault()} /><textarea ref={titleInputRef} id="card-title" aria-label="Название" rows={1} className={styles.inlineTitleEditor} value={title} disabled={!writable || createChild.isPending || deleteBusy}
                   onChange={event => setTitle(event.target.value.replace(/[\r\n]+/g, ' '))}
                   onBlur={() => setEditingTitle(false)}
                   onKeyDown={event => {
@@ -175,47 +193,45 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) return;
                     event.preventDefault(); event.stopPropagation();
                     restoreTitleFocus.current = true; setEditingTitle(false);
-                  }} /> : <button ref={titleButtonRef} type="button" className={styles.editableTitle} disabled={!writable || createChild.isPending || deleteBusy} aria-label="Редактировать название" onClick={() => setEditingTitle(true)}>
+                  }} /></> : <button tabIndex={-1} ref={titleButtonRef} type="button" className={styles.editableTitle} disabled={!writable || createChild.isPending || deleteBusy} aria-label="Редактировать название" onClick={() => setEditingTitle(true)}>
                   <span>{title.trim() || 'Без названия'}</span><Pencil size={18} aria-hidden="true" />
                 </button>}
               </h1>
             </div>
             <div className={styles.taskMetadata}>
-              <Tooltip content="Требует вашего участия: агент не сможет выполнить её самостоятельно."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={forUser} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setForUser(event.target.checked)} />Задача для пользователя</label></Tooltip>
-              <Tooltip content="Создана агентом. Пометку можно изменить вручную."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={fromAgent} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setFromAgent(event.target.checked)} />Задача от агента</label></Tooltip>
-              {!occurrence && (base.task.source
-                ? <p className={styles.agentHint}>Повторение календарной задачи задаётся в календаре.</p>
-                : <RecurrenceSettings rule={recurrence} timezone={timezone} now={now} planned={plannedDates[0]}
-                    disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (base.task.status === 'canceled' && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
-              <div className={styles.taskMetadataRow}>
-                {recurrence ? <NextRecurrenceDate day={nextRepeatDay} /> : <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
-                  <label htmlFor="card-planned">Плановая дата (необязательно)</label>
-                  <PlannedDates value={plannedDates} onChange={setPlannedDates} disabled={!writable || createChild.isPending || deleteBusy} />
+              <div className={styles.cardSchedule}>
+                <div className={styles.cardFlags}>
+                  <Tooltip content="Требует вашего участия: агент не сможет выполнить её самостоятельно."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={forUser} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setForUser(event.target.checked)} />Задача для пользователя</label></Tooltip>
+                  <Tooltip content="Создана агентом. Пометку можно изменить вручную."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={fromAgent} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setFromAgent(event.target.checked)} />Задача от агента</label></Tooltip>
+                </div>
+                {recurrence ? <NextRecurrenceDate day={nextRepeatDay} /> : <div className={styles.taskDeadline}>
+                  <label htmlFor="card-planned">Плановая дата</label>
+                  <DatePicker value={plannedDates} onChange={setPlannedDates} disabled={!writable || createChild.isPending || deleteBusy} />
                 </div>}
                 <div className={styles.taskDeadline}>
-                  <label htmlFor="card-due">Дедлайн (необязательно)</label>
+                  <label htmlFor="card-due">Дедлайн</label>
                   {preservedDatetime && draft.due?.kind === 'datetime' ? <div className={styles.dateActions}>
                     <p className={styles.agentHint}>{new Date(draft.due.at).toLocaleString('ru-RU', { timeZone: draft.due.timezone })} · {draft.due.timezone}</p>
-                    <button type="button" className={styles.secondary} disabled={!writable || createChild.isPending || deleteBusy} onClick={() => { setDate(''); }}>Заменить на дату</button>
-                    <button type="button" className={`${styles.dateClearButton} ${styles.dateClearPopulated}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button>
-                  </div> : <div className={styles.dateActions}><input id="card-due" aria-label="Дедлайн (необязательно)" type="date" className={styles.agentInput} value={date} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setDate(event.target.value)} /><button type="button" className={`${styles.dateClearButton} ${date ? styles.dateClearPopulated : ''}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button></div>}
+                    <button tabIndex={-1} type="button" className={styles.secondary} disabled={!writable || createChild.isPending || deleteBusy} onClick={() => { setDate(''); }}>Заменить на дату</button>
+                    <button tabIndex={-1} type="button" className={`${styles.dateClearButton} ${styles.dateClearPopulated}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button>
+                  </div> : <DatePicker deadline value={date ? [date] : []} onChange={days => setDate(days[0] ?? '')} disabled={!writable || createChild.isPending || deleteBusy} />}
                 </div>
               </div>
-              <div className={styles.taskMetadataRow}>
+              <div className={styles.cardProperties}>
+                {!occurrence && (base.task.source
+                  ? <p className={`${styles.agentHint} ${styles.recurrenceHint}`}>Повторение календарной задачи задаётся в календаре.</p>
+                  : <RecurrenceSettings rule={recurrence} timezone={timezone} now={now} planned={plannedDates[0]}
+                      disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (base.task.status === 'canceled' && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
                 <div className={styles.taskDeadline}>
                   <Tooltip className={styles.metadataLabel} content="Неактивные задачи и идеи хранятся отдельно и не попадают в Сегодня и Предстоящие."><label htmlFor="card-activity">Категория задачи</label></Tooltip>
-                  <select id="card-activity" className={styles.agentInput} value={activity} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setActivity(event.target.value as TaskActivity)}>
-                    <option value="active">Активная</option><option value="inactive">Неактивная</option><option value="idea">Идея</option>
-                  </select>
+                  <CardChoice id="card-activity" label="Категория задачи" value={activity} options={activityOptions}
+                    disabled={!writable || createChild.isPending || deleteBusy} onChange={value => setActivity(value as TaskActivity)} />
                 </div>
                 <div className={styles.taskDeadline}>
                   <label htmlFor="card-parent">Родительская задача</label>
-                  <select id="card-parent" className={styles.agentInput} value={parentId} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setParentId(event.target.value)}>
-                    <option value="">Без родительской задачи</option>
-                    {parentId && !possibleParents.some(item => item.task.id === parentId) && <option value={parentId}>Родитель не загружен или недоступен</option>}
-                    {possibleParents.map(item => <option key={item.task.id} value={item.task.id}>{item.task.title}{requiresUser(item.task) ? ' · Для пользователя' : ''}</option>)}
-                  </select>
-                  {parent && <button type="button" className={styles.textButton} onClick={() => navigate(parent)}>К родительской задаче: {parent.task.title}{' '}<TaskBadges task={parent.task} /></button>}
+                  <CardChoice id="card-parent" label="Родительская задача" value={parentId} options={parentOptions} search={{ label: 'Поиск родительской задачи', placeholder: 'Название или номер' }}
+                    disabled={!writable || createChild.isPending || deleteBusy} onChange={setParentId} />
+                  {parent && <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => navigate(parent)}>К родительской задаче: {parent.task.title}{' '}<TaskBadges task={parent.task} /></button>}
                 </div>
               </div>
             </div>
@@ -223,7 +239,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           {plannedAfterDue && <p className={styles.warning}>Плановая дата позже дедлайна. Вы можете сохранить её или выбрать более ранний день.</p>}
           {projectUnavailable && <p className={styles.warning}>Папка пространства недоступна. Черновик сохранён; запись временно отключена.</p>}
           {closeError && <p className={styles.error} role="alert">{closeError}</p>}
-          {detail.error && <p className={styles.error} role="alert">{normalizeError(detail.error).message} <button type="button" className={styles.textButton} onClick={() => void detail.refetch()}>Повторить загрузку карточки</button></p>}
+          {detail.error && <p className={styles.error} role="alert">{normalizeError(detail.error).message} <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => void detail.refetch()}>Повторить загрузку карточки</button></p>}
           {current.task.deleted_at && <p className={styles.warning}>Задача перемещена в корзину. Редактирование недоступно.</p>}
           <div className={styles.cardField}>
             <label htmlFor="card-description" className={styles.descriptionLabel}>Описание</label>
@@ -234,47 +250,46 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
             <textarea ref={outcomeRef} id="card-outcome" className={styles.cardDescription} value={outcome} disabled={!writable || createChild.isPending || deleteBusy} placeholder="Что сделано и какой результат получен?" onChange={event => setOutcome(event.target.value)} />
           </div>
           {!valid && <p className={styles.fieldError} role="alert">Укажите название до 300 символов; описание и итог — до 64 КиБ каждый.</p>}
-          {error && !conflictView && <div className={styles.error} role="alert"><strong>Не удалось сохранить</strong><p>{error.message}</p><p>Черновик сохранён в карточке.</p>{Object.values(error.field_errors).map((message, index) => <p key={index}>{message}</p>)}<button type="button" className={styles.textButton} disabled={busy || !valid || !writable} onClick={() => void editor.save(true)}>Повторить сохранение</button></div>}
+          {error && !conflictView && <div className={styles.error} role="alert"><strong>Не удалось сохранить</strong><p>{error.message}</p><p>Черновик сохранён в карточке.</p>{Object.values(error.field_errors).map((message, index) => <p key={index}>{message}</p>)}<button tabIndex={-1} type="button" className={styles.textButton} disabled={busy || !valid || !writable} onClick={() => void editor.save(true)}>Повторить сохранение</button></div>}
           {onMoveProject && writable && moveTargets.length > 0 && <div className={styles.cardField}>
             <label htmlFor="card-move-project">Перенести в пространство</label>
             <div className={styles.moveProjectControls}>
-              <select id="card-move-project" className={styles.agentInput} value={moveTarget?.project_id ?? ''} aria-describedby="card-move-hint"
-                disabled={movePending} onChange={event => setMoveTargetId(event.target.value)}>
-                <option value="">Выберите пространство</option>
-                {moveTargets.map(project => <option key={project.project_id} value={project.project_id}>{project.name}</option>)}
-              </select>
-              <button type="button" className={styles.secondary} disabled={!moveTarget || !valid || busy || movePending || Boolean(conflictView)}
+              <CardChoice id="card-move-project" label="Перенести в пространство" value={moveTarget?.project_id ?? ''}
+                options={[{ value: '', label: 'Выберите пространство' }, ...moveTargets.map(project => ({ value: project.project_id, label: project.name }))]}
+                search={{ label: 'Поиск пространства', placeholder: 'Название пространства' }}
+                descriptionId="card-move-hint" disabled={movePending} onChange={setMoveTargetId} />
+              <button tabIndex={-1} type="button" className={styles.secondary} disabled={!moveTarget || !valid || busy || movePending || Boolean(conflictView)}
                 onClick={() => { if (moveTarget) onMoveProject(moveTarget.project_id); }}>Перенести задачу</button>
             </div>
             <p id="card-move-hint" className={styles.agentHint}>Подзадачи и история повторений тоже переедут. Связь с родительской задачей в исходном пространстве снимется.</p>
           </div>}
-          {!occurrence && <div className={controls.actions}>
-            <button type="button" className={controls.deleteButton} disabled={busy || !writable} onClick={() => setDeleting(true)}><Trash2 size={16} aria-hidden="true" />Удалить задачу</button>
+          {!occurrence && <div className={`${controls.actions} ${styles.cardFooter}`}>
+            <button tabIndex={-1} type="button" className={controls.deleteButton} disabled={busy || !writable} onClick={() => setDeleting(true)}><Trash2 size={16} aria-hidden="true" />Удалить задачу</button>
             <div className={controls.saveActions}>
-              <button type="button" className={styles.secondary} disabled={!valid || busy || !writable || Boolean(conflictView) || !canComplete} onClick={changeCompletion}>{base.task.status === 'done' ? 'Открыть задачу' : 'Завершить задачу'}</button>
+              <button tabIndex={-1} type="button" className={styles.secondary} disabled={!valid || busy || !writable || Boolean(conflictView) || !canComplete} onClick={changeCompletion}>{base.task.status === 'done' ? 'Открыть задачу' : 'Завершить задачу'}</button>
             </div>
           </div>}
         </form>
         {occurrence && <p className={styles.agentHint}>Повторение за <time dateTime={occurrence.scheduled_on}>{formatDate(occurrence.scheduled_on)}</time>
-          {series && <> · <button type="button" className={styles.textButton} onClick={() => navigate(series)}>К расписанию задачи</button></>}
+          {series && <> · <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => navigate(series)}>К расписанию задачи</button></>}
         </p>}
         {!occurrence && (recurrence || history.length > 0) && <section className={styles.subtasks} aria-labelledby="recurrence-history-heading">
           <h3 id="recurrence-history-heading">История повторений ({history.length}{hasMore ? '+' : ''})</h3>
           <ul className={styles.tasks}>{history.map(item => {
             const occurrenceDay = recurrenceOccurrence(item.task)!.scheduled_on;
-            return <li key={item.task.id} className={styles.childRow}><button type="button" className={styles.cardTaskLink} onClick={() => navigate(item)}>
+            return <li key={item.task.id} className={`${styles.childRow} ${rows.row} ${rows.singleAction}`}><button tabIndex={-1} type="button" className={`${styles.cardTaskLink} ${rows.title}`} onClick={() => navigate(item)}>
               <time dateTime={occurrenceDay}>{formatDate(occurrenceDay)}</time> · {item.task.title}
             </button></li>;
           })}</ul>
           {!history.length && <p className={styles.agentHint}>{hasMore ? 'История может находиться на следующих страницах.' : 'Завершённых повторений пока нет.'}</p>}
-          {hasMore && <button type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё для истории</button>}
+          {hasMore && <button tabIndex={-1} type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё для истории</button>}
         </section>}
         {!occurrence && <section className={styles.subtasks} aria-labelledby="subtasks-heading">
           <Tooltip content="Каждая подзадача имеет собственный статус и дедлайн."><h3 id="subtasks-heading">Подзадачи ({children.length}{hasMore ? '+' : ''})</h3></Tooltip>
-          <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button type="button" className={styles.cardTaskLink} onClick={() => navigate(child)}>{child.task.title}{' '}<TaskBadges task={child.task} /></button><span className={styles.status}>{taskCategory(child.task) === 'idea' ? 'Идея' : taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
+          <ul className={styles.tasks}>{children.map(child => <li key={child.task.id} className={`${rows.row} ${styles.childRow} ${styles.clickableTaskRow}`} onClick={event => { if (!(event.target as Element).closest('button, input, select, textarea, a')) navigate(child); }}>{positions.has(child.task.id) && <span className={styles.taskNumber} aria-label={`Номер задачи: ${positions.get(child.task.id)}`}>{positions.get(child.task.id)}</span>}<button tabIndex={-1} type="button" className={`${styles.cardTaskLink} ${rows.title}`} onClick={() => navigate(child)}>{child.task.title}{' '}<TaskBadges task={child.task} /></button><span className={`${styles.status} ${rows.status}`}>{taskCategory(child.task) === 'idea' ? 'Идея' : taskCategory(child.task) === 'inactive' ? 'Неактивная' : ({ todo: 'Нужно сделать', doing: 'В работе', waiting: 'Ожидание', done: 'Завершена', canceled: 'Отменена' })[child.task.status]}</span></li>)}</ul>
           {!children.length && <p className={styles.agentHint}>{hasMore ? 'Подзадачи могут находиться на следующих страницах.' : 'Подзадач пока нет.'}</p>}
-          {hasMore && <button type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё задачи пространства</button>}
-          <button type="button" className={styles.primary} disabled={busy || !writable || Boolean(conflictView)} onClick={submitChild}>Добавить подзадачу</button>
+          {hasMore && <button tabIndex={-1} type="button" className={styles.secondary} disabled={loadingMore || projectUnavailable} onClick={loadMore}>Загрузить ещё задачи пространства</button>}
+          <button tabIndex={-1} type="button" className={styles.primary} disabled={busy || !writable || Boolean(conflictView)} onClick={submitChild}>Добавить подзадачу</button>
           {createChild.error && <p className={styles.error} role="alert">{normalizeError(createChild.error).message}</p>}
         </section>}
         <p className={styles.notice} role="status">{editor.pending ? 'Сохраняем…' : ''}</p>

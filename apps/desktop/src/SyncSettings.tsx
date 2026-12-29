@@ -227,46 +227,46 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
   function projectName(id: string) { return projects.find(project => project.project_id === id)?.name ?? id; }
   return <section className={`${styles.settingsSection} ${syncStyles.section}`} aria-label="Синхронизация устройств">
     <h3>Синхронизация устройств</h3>
-    {!settings ? <button type="button" className={styles.secondary} disabled={locked} onClick={() => void run(loadSettings)}>Настроить синхронизацию</button> : <>
+    {!settings ? <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked} onClick={() => void run(loadSettings)}>Настроить синхронизацию</button> : <>
       <label className={syncStyles.fieldLabel}>Адрес и порт сервера<input aria-label="Адрес и порт сервера" className={syncStyles.input} value={settings.origin} placeholder="https://server.example:443" disabled={locked} onChange={event => changed({ ...settings, origin: event.target.value })} /></label>
       <label className={syncStyles.fieldLabel}>Ключ устройства<input aria-label="Ключ устройства" className={syncStyles.input} type="password" autoComplete="off" value={token} placeholder={settings.has_token ? 'Ключ сохранён. Оставьте пустым, чтобы сохранить его' : 'Ключ с ролью desktop'} disabled={locked} onChange={event => { setToken(event.target.value); setDirty(true); onDirtyChange(true); }} /></label>
-      <details><summary>Сертификат и локальная разработка</summary>
+      <details><summary tabIndex={-1}>Сертификат и локальная разработка</summary>
         <label className={syncStyles.fieldLabel}>Дополнительный CA (PEM)<textarea aria-label="Дополнительный CA (PEM)" className={syncStyles.textarea} rows={4} value={settings.ca_pem} disabled={locked} onChange={event => changed({ ...settings, ca_pem: event.target.value })} /></label>
         <label><input type="checkbox" checked={settings.allow_loopback_http} disabled={locked} onChange={event => changed({ ...settings, allow_loopback_http: event.target.checked })} />Разрешить HTTP только для localhost (разработка)</label>
       </details>
       <p className={styles.agentHint}>Папка дневника: {settings.diary_folder || 'не выбрана'}</p>
-      <button type="button" className={styles.secondary} disabled={locked} onClick={() => void run(async () => { const folder = await chooseProjectFolder(); if (folder) changed({ ...settings, diary_folder: folder }); })}>Выбрать папку дневника…</button>
+      <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked} onClick={() => void run(async () => { const folder = await chooseProjectFolder(); if (folder) changed({ ...settings, diary_folder: folder }); })}>Выбрать папку дневника…</button>
       <div className={styles.databaseActions}>
-        <button type="button" className={styles.secondary} disabled={locked || !dirty} onClick={() => void run(async () => { setSettings(await syncRequest<Settings>('save', { ...settings, token })); setToken(''); setDirty(false); onDirtyChange(processingDirty); setNotice('Настройки подключения сохранены.'); })}>Сохранить подключение</button>
-        <button type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(async () => { const result = await syncRequest<{ server_id: string }>('test'); setSettings(current => current ? { ...current, server_id: result.server_id } : current); await refreshConflicts(); setNotice('Подключение и ключ проверены.'); })}>Проверить подключение</button>
+        <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || !dirty} onClick={() => void run(async () => { setSettings(await syncRequest<Settings>('save', { ...settings, token })); setToken(''); setDirty(false); onDirtyChange(processingDirty); setNotice('Настройки подключения сохранены.'); })}>Сохранить подключение</button>
+        <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(async () => { const result = await syncRequest<{ server_id: string }>('test'); setSettings(current => current ? { ...current, server_id: result.server_id } : current); await refreshConflicts(); setNotice('Подключение и ключ проверены.'); })}>Проверить подключение</button>
       </div>
       <div className={styles.databaseActions}>
-        <button type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(synchronizeDatabase)}>Синхронизировать базу</button>
-        <button type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token || !settings.diary_folder} onClick={() => void run(() => diary())}>Синхронизировать дневник</button>
-        <button type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token} onClick={() => beforeRestore(() => void run(async () => { const path = await chooseDatabaseFile('create'); if (!path) return; await syncRequest('restore', { path }); const info = await changeDatabase('open', path, crypto.randomUUID()); await onDatabaseChanged(info); setNotice('Создана и открыта отдельная база с сервера.'); }))}>Создать базу с сервера…</button>
+        <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(synchronizeDatabase)}>Синхронизировать базу</button>
+        <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token || !settings.diary_folder} onClick={() => void run(() => diary())}>Синхронизировать дневник</button>
+        <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token} onClick={() => beforeRestore(() => void run(async () => { const path = await chooseDatabaseFile('create'); if (!path) return; await syncRequest('restore', { path }); const info = await changeDatabase('open', path, crypto.randomUUID()); await onDatabaseChanged(info); setNotice('Создана и открыта отдельная база с сервера.'); }))}>Создать базу с сервера…</button>
       </div>
-      {settings.server_id && <button type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(() => saveServerBackup(settings.server_id!))}>Сохранить резервную копию сервера…</button>}
-      <button type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(refreshConflicts)}>Обновить конфликты</button>
-      <button type="button" className={styles.secondary} disabled={locked || processingDirty || !settings.server_id} onClick={() => setResetBindingOpen(true)}>Сбросить привязку к серверу…</button>
+      {settings.server_id && <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(() => saveServerBackup(settings.server_id!))}>Сохранить резервную копию сервера…</button>}
+      <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || dirty || !settings.has_token} onClick={() => void run(refreshConflicts)}>Обновить конфликты</button>
+      <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || processingDirty || !settings.server_id} onClick={() => setResetBindingOpen(true)}>Сбросить привязку к серверу…</button>
       <Dialog.Root open={resetBindingOpen} onOpenChange={open => { if (!locked) setResetBindingOpen(open); }}><Dialog.Portal>
         <Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog} role="alertdialog" onEscapeKeyDown={event => { if (locked) event.preventDefault(); }} onInteractOutside={event => { if (locked) event.preventDefault(); }}>
           <Dialog.Title className={styles.dialogTitle}>Подключить локальную базу к новому серверу?</Dialog.Title>
           <Dialog.Description className={styles.dialogDescription}>Прежняя привязка будет сброшена. Локальные пространства, задачи, база и настройки подключения сохранятся, включая несохранённые изменения. При следующей проверке подключения будет принят идентификатор нового сервера. Затем можно отправить локальную базу на новый пустой сервер. MP3 со старого сервера не переносятся. Синхронизация автоматически не запускается.</Dialog.Description>
           {Boolean(error) && <p role="alert" className={styles.error}>{normalizeError(error).message}</p>}
           <div className={styles.dialogActions}>
-            <button type="button" className={styles.secondary} disabled={locked} onClick={() => setResetBindingOpen(false)}>Отмена</button>
-            <button type="button" className={styles.secondary} disabled={locked || processingDirty || !settings.server_id} onClick={() => void run(resetBinding)}>{busy ? 'Сбрасываем…' : 'Сбросить привязку'}</button>
+            <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked} onClick={() => setResetBindingOpen(false)}>Отмена</button>
+            <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || processingDirty || !settings.server_id} onClick={() => void run(resetBinding)}>{busy ? 'Сбрасываем…' : 'Сбросить привязку'}</button>
           </div>
         </Dialog.Content>
       </Dialog.Portal></Dialog.Root>
-      {deletions.length > 0 && <div role="alert"><p>Удалить с сервера {deletions.length} файлов, удалённых из локальной папки?</p><ul>{deletions.map(file => <li key={file.id}>{file.name}</li>)}</ul><button type="button" disabled={locked} onClick={() => void run(() => diary(deletions.map(file => file.id)))}>Подтвердить удаление файлов</button><button type="button" disabled={locked} onClick={() => setDeletions([])}>Не удалять</button></div>}
+      {deletions.length > 0 && <div role="alert"><p>Удалить с сервера {deletions.length} файлов, удалённых из локальной папки?</p><ul>{deletions.map(file => <li key={file.id}>{file.name}</li>)}</ul><button tabIndex={-1} type="button" disabled={locked} onClick={() => void run(() => diary(deletions.map(file => file.id)))}>Подтвердить удаление файлов</button><button tabIndex={-1} type="button" disabled={locked} onClick={() => setDeletions([])}>Не удалять</button></div>}
       <h4 ref={conflictHeading} tabIndex={-1}>Конфликты синхронизации</h4>
       {selectable.length > 0 && <div className={styles.databaseActions}>
         <label><input type="checkbox" checked={selected.size === selectable.length} disabled={locked}
           onChange={event => setSelected(new Set(event.target.checked ? selectable : []))} /> Выделить все</label>
         <span>Выбрано: {selected.size}</span>
-        <button type="button" disabled={locked || selected.size === 0} onClick={() => void run(() => resolveSelection('local'))}>Оставить локальные выбранные</button>
-        <button type="button" disabled={locked || selected.size === 0} onClick={() => {
+        <button tabIndex={-1} type="button" disabled={locked || selected.size === 0} onClick={() => void run(() => resolveSelection('local'))}>Оставить локальные выбранные</button>
+        <button tabIndex={-1} type="button" disabled={locked || selected.size === 0} onClick={() => {
           if (conflicts.records.some(item => selected.has(recordKey(item)) && item.kind === 'move' && item.accept_requires_confirmation)) {
             setConfirmBulkServer(true);
           } else void run(() => resolveSelection('server'));
@@ -277,8 +277,8 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
           <Dialog.Title className={styles.dialogTitle}>Принять серверные версии выбранных конфликтов?</Dialog.Title>
           <Dialog.Description className={styles.dialogDescription}>Для выбранных переносов решение применится ко всей группе задач. Локальные изменения групп останутся в архиве конфликтов.</Dialog.Description>
           <div className={styles.dialogActions}>
-            <button type="button" className={styles.secondary} onClick={() => setConfirmBulkServer(false)}>Отмена</button>
-            <button type="button" className={styles.primary} onClick={() => {
+            <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => setConfirmBulkServer(false)}>Отмена</button>
+            <button tabIndex={-1} type="button" className={styles.primary} onClick={() => {
               setConfirmBulkServer(false);
               void run(() => resolveSelection('server', true));
             }}>Принять выбранные версии</button>
@@ -299,7 +299,7 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
           </>}
           {item.reason === 'dependent_records' && <p>Изменения затрагивают связанные записи. Если выбор нарушает связи, сначала исправьте их или разрешите связанные конфликты.</p>}
           <details>
-            <summary>Сравнить версии</summary>
+            <summary tabIndex={-1}>Сравнить версии</summary>
             <p>Локальная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{display(item.local)}</pre>
             <p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.remote ? display(item.remote.value) : 'Записи на сервере нет'}</pre>
           </details>
@@ -310,8 +310,8 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
               <p>Принятие серверной версии применится ко всей группе задач. Локальные изменения сохранятся в архиве конфликтов.</p>
             </>}
             <div className={styles.databaseActions}>
-              <button type="button" disabled={locked || (move && item.retry_allowed !== true)} onClick={() => void run(() => resolveRecord(item, 'local'))}>{move ? 'Повторить перенос всей группы' : recurrence ? 'Оставить локальную версию серии' : 'Оставить локальную'}</button>
-              <button type="button" disabled={locked} onClick={() => {
+              <button tabIndex={-1} type="button" disabled={locked || (move && item.retry_allowed !== true)} onClick={() => void run(() => resolveRecord(item, 'local'))}>{move ? 'Повторить перенос всей группы' : recurrence ? 'Оставить локальную версию серии' : 'Оставить локальную'}</button>
+              <button tabIndex={-1} type="button" disabled={locked} onClick={() => {
                 if (move && item.accept_requires_confirmation) setConfirmMove(item);
                 else void run(() => resolveRecord(item, 'server'));
               }}>{move ? 'Принять серверную версию группы' : recurrence ? 'Принять серверную версию серии' : item.remote ? 'Принять серверную' : 'Удалить локальную запись'}</button>
@@ -324,8 +324,8 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
           <Dialog.Title className={styles.dialogTitle}>Принять перенос с сервера?</Dialog.Title>
           <Dialog.Description className={styles.dialogDescription}>Не удалось проверить, что ссылки открывают те же файлы. Если принять перенос, ссылки могут открывать другие файлы. Архив конфликтов сохранит локальные данные задачи. Копии связанных файлов в архиве не создаются.</Dialog.Description>
           <div className={styles.databaseActions}>
-            <Dialog.Close asChild><button type="button" className={styles.secondary}>Отмена</button></Dialog.Close>
-            <button type="button" className={styles.primary} disabled={locked} onClick={() => {
+            <Dialog.Close asChild><button tabIndex={-1} type="button" className={styles.secondary}>Отмена</button></Dialog.Close>
+            <button tabIndex={-1} type="button" className={styles.primary} disabled={locked} onClick={() => {
               if (!confirmMove) return;
               setConfirmMove(null);
               void run(() => resolveRecord(confirmMove, 'server', true));
@@ -333,8 +333,8 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
           </div>
         </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
-      {conflicts.files.slice(0, Math.max(0, visibleCount - conflicts.records.length)).map(item => <article key={fileKey(item)}>{checkbox(fileKey(item), `Выбрать конфликт ${item.name}`)}<h4>Конфликт дневника: {item.name}</h4><p>Серверная копия сохранена: {item.copy_name}</p>{item.path_conflict && <p>Путь занят другим файлом сервера. Локальная версия будет сохранена с новым именем; серверная останется отдельным файлом.</p>}{item.asset ? <p>Локальный файл и серверная копия сохранены для сравнения в папке дневника.</p> : <details><summary>Сравнить версии</summary><p>Локальная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.local_text ?? 'Удалено'}</pre><p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.current.text ?? 'Удалено'}</pre></details>}<div className={styles.databaseActions}>{(['local', 'server'] as const).map(choice => <button key={choice} disabled={locked} onClick={() => void run(async () => { await applyFile(item, choice); await refreshConflicts(); setNotice('Конфликт дневника разрешён.'); })}>{choice === 'local' ? (item.path_conflict ? 'Сохранить локальную с новым именем' : 'Оставить локальную') : 'Принять серверную'}</button>)}</div></article>)}
-      {conflicts.records.length + conflicts.files.length > visibleCount && <button type="button" disabled={locked} onClick={() => setVisibleCount(current => current + 10)}>Показать ещё 10 конфликтов</button>}
+      {conflicts.files.slice(0, Math.max(0, visibleCount - conflicts.records.length)).map(item => <article key={fileKey(item)}>{checkbox(fileKey(item), `Выбрать конфликт ${item.name}`)}<h4>Конфликт дневника: {item.name}</h4><p>Серверная копия сохранена: {item.copy_name}</p>{item.path_conflict && <p>Путь занят другим файлом сервера. Локальная версия будет сохранена с новым именем; серверная останется отдельным файлом.</p>}{item.asset ? <p>Локальный файл и серверная копия сохранены для сравнения в папке дневника.</p> : <details><summary tabIndex={-1}>Сравнить версии</summary><p>Локальная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.local_text ?? 'Удалено'}</pre><p>Серверная</p><pre style={{ whiteSpace: 'pre-wrap' }}>{item.current.text ?? 'Удалено'}</pre></details>}<div className={styles.databaseActions}>{(['local', 'server'] as const).map(choice => <button tabIndex={-1} key={choice} disabled={locked} onClick={() => void run(async () => { await applyFile(item, choice); await refreshConflicts(); setNotice('Конфликт дневника разрешён.'); })}>{choice === 'local' ? (item.path_conflict ? 'Сохранить локальную с новым именем' : 'Оставить локальную') : 'Принять серверную'}</button>)}</div></article>)}
+      {conflicts.records.length + conflicts.files.length > visibleCount && <button tabIndex={-1} type="button" disabled={locked} onClick={() => setVisibleCount(current => current + 10)}>Показать ещё 10 конфликтов</button>}
       {([
         ['Архив конфликтов записей', conflicts.archive?.filter(item => item.kind !== 'recurrence')],
         ['Архив конфликтов повторений', conflicts.archive?.filter(item => item.kind === 'recurrence')],
@@ -342,11 +342,11 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
         <section key={label} aria-label={label}>
           <h4>{label}</h4>
           {entries.map(item => <details key={item.archive_id}>
-            <summary>{archiveTitle(item)}{item.detected_at && <> · <time dateTime={item.detected_at}>{new Date(item.detected_at).toLocaleString('ru-RU')}</time></>}</summary>
+            <summary tabIndex={-1}>{archiveTitle(item)}{item.detected_at && <> · <time dateTime={item.detected_at}>{new Date(item.detected_at).toLocaleString('ru-RU')}</time></>}</summary>
             <pre style={{ whiteSpace: 'pre-wrap' }}>{display(item)}</pre>
           </details>)}
         </section>)}
-      {conflicts.next_archive && <button type="button" disabled={locked} onClick={() => void run(loadArchive)}>Загрузить ещё 10 из архива</button>}
+      {conflicts.next_archive && <button tabIndex={-1} type="button" disabled={locked} onClick={() => void run(loadArchive)}>Загрузить ещё 10 из архива</button>}
       {settings.server_id && settings.diary_folder && <section aria-label="Импорт расшифровок">
         <h4>Импорт расшифровок</h4>
         <p className={styles.agentHint}>Поставьте в очередь сохранённые пары TXT и MP3, у которых ещё нет записи на сервере. Обработка начнётся с готового текста.</p>
@@ -357,9 +357,9 @@ export function SyncSettings({ disabled = false, onBusyChange, onDirtyChange, on
               {importOptions.types.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
             </select>
           </label>}
-          <button type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token || !importType} onClick={() => void run(() => importTranscripts(settings.server_id!))}>Отправить в обработку</button>
-          <button type="button" className={styles.secondary} disabled={locked} onClick={() => setImportOptions(null)}>Отмена</button>
-        </> : <button type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token} onClick={() => void run(() => loadImportOptions(settings.server_id!))}>Обработать существующие расшифровки…</button>}
+          <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token || !importType} onClick={() => void run(() => importTranscripts(settings.server_id!))}>Отправить в обработку</button>
+          <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked} onClick={() => setImportOptions(null)}>Отмена</button>
+        </> : <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || dirty || processingDirty || !settings.has_token} onClick={() => void run(() => loadImportOptions(settings.server_id!))}>Обработать существующие расшифровки…</button>}
       </section>}
       {settings.server_id && <DiaryReprocess key={JSON.stringify([settings.server_id, settings.diary_folder])} serverId={settings.server_id} disabled={locked || dirty || processingDirty || !settings.has_token || !settings.diary_folder} onBusyChange={next => { setProcessingBusy(next); onBusyChange(busy || next); }} onSyncDiary={() => diary()} />}
       {settings.server_id && <ProcessingSettings key={settings.server_id} serverId={settings.server_id} disabled={locked || dirty} onDirtyChange={next => { setProcessingDirty(next); onDirtyChange(dirty || next); }} onBusyChange={next => { setProcessingBusy(next); onBusyChange(busy || next); }} />}

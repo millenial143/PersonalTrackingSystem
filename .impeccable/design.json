@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-29",
+  "title": "PTS Desktop",
+  "extensions": {
+    "breakpoints": [
+      {
+        "name": "orbit-agenda-columns",
+        "value": "1150px"
+      }
+    ],
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Фиолетовый акцент «Орбиты»",
+        "canonical": "#59439a"
+      }
+    }
+  },
+  "narrative": {
+    "northStar": "Личный трекер с тремя темами и общими сценариями работы",
+    "keyCharacteristics": [
+      "«Классика» использует базовую палитру и зелёный акцент.",
+      "«Орбита» использует крупную дату и тёмную панель навигации.",
+      "«Афиша» сочетает сменяемые иллюстрации и нейтральный фон с заголовками Climate Crisis и текстом интерфейса Poiret One."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "f99bdf01f0472006a748d6ee5bb42165096e28c578e14c653dc5d5e711f9b2ef"
+  }
+}

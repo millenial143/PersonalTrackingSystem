@@ -48,7 +48,6 @@
 }
 
 .tab:hover:not(:disabled) { color: var(--accent); background: var(--soft); }
-.tab:focus-visible { outline-offset: -2px; }
 .tabIcon, .dirtyIcon { flex-shrink: 0; }
 .dirtyIcon { color: var(--accent); }
 
@@ -62,7 +61,6 @@
 }
 
 .panel[hidden] { display: none; }
-.panel:focus-visible { outline-offset: -3px; }
 .panel > section:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
 .panel input[type="number"] {
   width: 130px;
@@ -97,4 +95,64 @@
   .tab { gap: 5px; padding-inline: 8px; }
   .tabIcon { display: none; }
   .panel { padding-inline: 16px; }
+}
+
+:global([data-design-theme='redesign']) .header {
+  background: var(--surface);
+  padding-top: 28px;
+}
+:global([data-design-theme='redesign']) .header h2 { letter-spacing: -.025em; font-size: 26px; }
+:global([data-design-theme='redesign']) .tabs {
+  background: var(--surface);
+  gap: 3px;
+  padding-bottom: 0;
+}
+:global([data-design-theme='redesign']) .tab {
+  border-radius: 4px 4px 0 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+:global([data-design-theme='redesign']) .tab[aria-selected="true"] { border-color: var(--accent); }
+:global([data-design-theme='redesign']) .numericFields {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  justify-items: stretch;
+  gap: 14px 18px;
+  margin-top: 12px;
+}
+:global([data-design-theme='redesign']) .numericFields input { width: 100%; }
+:global([data-design-theme='redesign']) .panel select[id='design-theme'] {
+  max-width: 24rem;
+}
+
+:global([data-design-theme='console']) .tab {
+  min-height: 36px;
+  padding-block: 0;
+  border-radius: 2px;
+  line-height: 1.2;
+}
+:global([data-design-theme='console']) .tab[aria-selected='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+:global([data-design-theme='console']) .tab[aria-selected='true'] .dirtyIcon { color: currentColor; }
+:global([data-design-theme='console']) .tab[aria-selected='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 90%, var(--accent-text));
+}
+:global([data-design-theme='console']) .header > button {
+  padding: 0;
+  border-radius: 2px;
+}
+:global([data-design-theme='console']) .header > button:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--text);
+}
+:global([data-design-theme='console']) .panel :where(button) {
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: 6px;
+  border-radius: 2px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

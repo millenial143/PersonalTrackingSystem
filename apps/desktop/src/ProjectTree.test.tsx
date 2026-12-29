@@ -40,6 +40,24 @@ it('restores a custom icon for the existing personal space', () => {
   expect(screen.getByRole('menuitemradio', { name: 'Звезда' })).toHaveAttribute('aria-checked', 'true');
 });
 
+it('opens an icon-only chooser on the selected icon and supports spatial keyboard navigation', () => {
+  mount();
+  const personal = screen.getByRole('button', { name: 'Личное' });
+  fireEvent.contextMenu(personal);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Выбрать иконку' }));
+  const home = screen.getByRole('menuitemradio', { name: 'Дом' });
+  expect(home).toHaveFocus();
+  expect(home.textContent).toBe('');
+  fireEvent.keyDown(home, { key: 'ArrowDown' });
+  const heart = screen.getByRole('menuitemradio', { name: 'Сердце' });
+  expect(heart).toHaveFocus();
+  fireEvent.keyDown(heart, { key: 'ArrowRight' });
+  const star = screen.getByRole('menuitemradio', { name: 'Звезда' });
+  expect(star).toHaveFocus();
+  fireEvent.click(star);
+  expect(personal).toHaveFocus();
+});
+
 it('restores sibling drag order while keeping nested spaces under their existing parent', () => {
   const view = mount();
   const personal = screen.getByRole('button', { name: 'Личное' });
@@ -54,4 +72,17 @@ it('restores sibling drag order while keeping nested spaces under their existing
   expect(within(root).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Работа', 'Личное']);
   fireEvent.click(screen.getByRole('button', { name: 'Развернуть пространство: Работа' }));
   expect(within(within(root).getAllByRole('listitem')[0]).getByRole('button', { name: 'Дочернее' })).toBeInTheDocument();
+});
+
+it('expands a project independently with the trailing button', () => {
+  const onSelect = vi.fn();
+  render(<ProjectTree projects={projects} personalId="personal" selectedId="personal" disabled={false} onSelect={onSelect} />);
+  const project = screen.getByRole('button', { name: 'Работа' });
+  const toggle = screen.getByRole('button', { name: 'Развернуть пространство: Работа' });
+  expect(project.nextElementSibling).toBe(toggle);
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.click(project);
+  expect(onSelect).toHaveBeenCalledWith('work');
 });

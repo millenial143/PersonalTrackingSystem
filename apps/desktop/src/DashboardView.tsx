@@ -1,8 +1,9 @@
-import { plannedDates, plannedDatesLabel, nearestPlannedDate, formatDate } from './plannedDates';
+import { plannedDates, nearestPlannedDate, formatDate } from './plannedDates';
 import { useEffect, useMemo, useRef } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { getDashboard, normalizeError } from './bridge';
 import type { DashboardQuery, DashboardSection, ProjectView, TaskStatus, TaskView } from '../../../packages/contracts';
+import rows from './TaskRows.module.css';
 import styles from './App.module.css';
 import { TaskBadges } from './userTask';
 import { useTaskPageSize } from './TaskDisplaySettings';
@@ -61,11 +62,11 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
       {([['done', 'Завершённые'], ['canceled', 'Отменённые'], ['archived', 'Архивные пространства']] as const).map(([key, title]) => <label key={key}><input type="checkbox" checked={filters[key]} disabled={disabled} onChange={event => onFilters({ ...filters, [key]: event.target.checked })} />{title}</label>)}
     </fieldset>}
     {query.isPending && <p role="status" className={styles.loading}>Загружаем общий список…</p>}
-    {query.error && <div role="alert" className={styles.error}><strong>Не удалось обновить общий список</strong><p>{normalizeError(query.error).message}</p><button className={styles.textButton} type="button" onClick={() => void client.resetQueries({ queryKey: ['dashboard'] })}>Повторить загрузку</button></div>}
+    {query.error && <div role="alert" className={styles.error}><strong>Не удалось обновить общий список</strong><p>{normalizeError(query.error).message}</p><button tabIndex={-1} className={styles.textButton} type="button" onClick={() => void client.resetQueries({ queryKey: ['dashboard'] })}>Повторить загрузку</button></div>}
     {partial && <p className={styles.warning} role="status">Показана доступная часть задач. Некоторые пространства или файлы сейчас недоступны.</p>}
     {!query.isPending && !query.error && !partial && sections.length === 0 && (view === 'today'
       ? <div className={styles.todayEmpty}><h2>На сегодня задач нет</h2><p>Назначьте задаче плановую дату, чтобы увидеть её здесь в нужный день.</p></div>
-      : <div className={styles.empty}><h3>{view === 'upcoming' ? 'Нет задач на ближайшие 30 дней' : 'Пока нет задач'}</h3><p>Добавьте задачу выше или выберите пространство слева.</p></div>)}
+      : <div className={styles.empty}><h3>{view === 'upcoming' ? 'Нет задач на ближайшие 30 дней' : 'Пока нет задач'}</h3><p>Добавьте задачу выше или выберите пространство в меню.</p></div>)}
     {sections.map(section => <section key={section.key} className={styles.dashboardSection} aria-label={sectionNames[section.key] ?? displayDay(section.key)}>
       <div className={styles.sectionHeading}><h2 className={view === 'today' && section.key === 'overdue' ? styles.todayOverdue : undefined}>{sectionNames[section.key] ?? displayDay(section.key)}</h2><span className={styles.count}>{section.count}</span></div>
       <ul className={styles.tasks}>
@@ -76,21 +77,23 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
           const completed = task.status === 'done' || task.status === 'canceled';
           const completedAt = completed ? task.completed_at ?? null : null;
           const writable = owner?.availability === 'available' && !owner.project?.archived_at && item.availability === 'available';
-          return <li key={`${task.project_id}:${task.id}`} className={`${styles.taskRow} ${styles.dashboardRow} ${completed ? styles.taskDone : ''}`} onClick={event => { if (!disabled && !(event.target as HTMLElement).closest('button,input,a,select,textarea')) onOpen(item); }}>
-            <span className={styles.taskUserMarker}><TaskBadges task={task} /></span>
-            <div className={styles.dashboardTaskBody}><button id={`task-open-${task.id}`} type="button" className={`${styles.taskTitle} ${styles.cardTaskLink}`} disabled={disabled} title={view === 'today' ? task.title : undefined} onClick={() => onOpen(item)}><span className={styles.taskTitleText}>{task.title}</span></button>
-              <div className={styles.dashboardMeta}><span>{owner?.name ?? 'Пространство недоступно'}{owner?.project?.archived_at ? ' · Архив' : ''}</span>
-                {nearest && <span title={days.map(formatDate).join(', ')}>{nearest < today ? 'Было запланировано на' : 'План'} {plannedDatesLabel(days, today)}</span>}
-                {task.due && <span>Срок: {task.due.kind === 'date' ? formatDate(task.due.date) : new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(task.due.at))}</span>}
+          return <li key={`${task.project_id}:${task.id}`} className={`${rows.row} ${styles.taskRow} ${styles.dashboardRow} ${completed ? styles.taskDone : ''}`} onClick={event => { if (!disabled && !(event.target as HTMLElement).closest('button,input,a,select,textarea')) onOpen(item); }}>
+            <span className={`${styles.taskUserMarker} ${rows.badges}`}><TaskBadges task={task} /></span>
+            <div className={styles.dashboardTaskBody}><button tabIndex={-1} id={`task-open-${task.id}`} type="button" className={`${rows.title} ${styles.taskTitle} ${styles.cardTaskLink}`} disabled={disabled} title={task.title} onClick={() => onOpen(item)}><span className={styles.taskTitleText}>{task.title}</span></button>
+              <div className={`${styles.dashboardMeta} ${rows.meta}`}><span>{owner?.name ?? 'Пространство недоступно'}{owner?.project?.archived_at ? ' · Архив' : ''}</span>
                 {completedAt && <time dateTime={completedAt}>Завершена: {new Date(completedAt).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
                 {!writable && <span>Только чтение</span>}
               </div>
-            </div><span className={styles.status}>{taskCategory(task) === 'idea' ? `Идея · ${statusNames[task.status]}` : taskCategory(task) === 'inactive' ? `Неактивная · ${statusNames[task.status]}` : statusNames[task.status]}</span>
+            </div><span className={`${styles.status} ${rows.status}`}>{taskCategory(task) === 'idea' ? `Идея · ${statusNames[task.status]}` : taskCategory(task) === 'inactive' ? `Неактивная · ${statusNames[task.status]}` : statusNames[task.status]}</span>
+            {(nearest || task.due) && <span className={rows.dateStack}>
+              {nearest && <span className={rows.dateLine} title={days.map(formatDate).join(', ')}><span>{nearest < today ? 'Было запланировано на' : 'План:'}</span>{' '}<span>{formatDate(nearest)}</span>{days.length > 1 && <span className={rows.extraDates}>+{days.length - 1}</span>}</span>}
+              {task.due && <span className={`${rows.deadline} ${rows.dateLine}`}><span>Срок:</span>{' '}{task.due.kind === 'date' ? formatDate(task.due.date) : new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(task.due.at))}</span>}
+            </span>}
           </li>;
         })}
       </ul>
     </section>)}
-    {query.hasNextPage && <button type="button" className={styles.secondary} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? 'Загружаем…' : 'Загрузить следующие задачи'}</button>}
-    {diagnostics.length > 0 && <details className={styles.warning}><summary>Проблемы файлов ({diagnostics.length})</summary><ul className={styles.diagnostics}>{diagnostics.map(item => <li key={`${item.path}:${item.code}:${item.message}`}><code>{item.path}</code><p>{item.message}</p></li>)}</ul></details>}
+    {query.hasNextPage && <button tabIndex={-1} type="button" className={styles.secondary} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? 'Загружаем…' : 'Загрузить следующие задачи'}</button>}
+    {diagnostics.length > 0 && <details className={styles.warning}><summary tabIndex={-1}>Проблемы файлов ({diagnostics.length})</summary><ul className={styles.diagnostics}>{diagnostics.map(item => <li key={`${item.path}:${item.code}:${item.message}`}><code>{item.path}</code><p>{item.message}</p></li>)}</ul></details>}
   </div>;
 }

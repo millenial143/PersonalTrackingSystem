@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, ReactElement, HTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './Tooltip.module.css';
@@ -81,20 +81,10 @@ export function Tooltip({ content, children, className }: { content: string; chi
   const child = isValidElement(children) ? children as ReactElement<HTMLAttributes<HTMLElement>> : null;
   const focusableChild = child && (typeof child.type !== 'string' || 'tabIndex' in child.props || ['button', 'a', 'input', 'select', 'textarea'].includes(String(child.type)))
     ? cloneElement(child, { ...(visible ? { 'aria-describedby': [child.props['aria-describedby'], id].filter(Boolean).join(' ') } : {}), onKeyDown: event => { child.props.onKeyDown?.(event); escape(event); } } as Partial<HTMLAttributes<HTMLElement>>)
-    : <span tabIndex={child && containsFocusable(child.props.children) ? undefined : 0} onKeyDown={escape} aria-describedby={visible ? id : undefined}>{children}</span>;
+    : <span onKeyDown={escape} aria-describedby={visible ? id : undefined}>{children}</span>;
 
   return <span ref={root} className={`${styles.anchor} ${className ?? ''}`} onMouseEnter={show} onMouseLeave={hide} onFocusCapture={show} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide(); }} onKeyDown={escape}>
     {focusableChild}
     {visible && createPortal(<span ref={tipRef} id={id} role="tooltip" className={styles.tooltip} style={{ left: position.left, top: position.top }}>{content}</span>, document.body)}
   </span>;
-}
-
-function containsFocusable(children: ReactNode): boolean {
-  return Children.toArray(children).some(child => {
-    if (!isValidElement(child)) return false;
-    const element = child as ReactElement<{ children?: ReactNode; tabIndex?: number }>;
-    if (typeof element.type !== 'string') return true;
-    if (['button', 'a', 'input', 'select', 'textarea'].includes(element.type) || element.props.tabIndex !== undefined) return true;
-    return containsFocusable(element.props.children);
-  });
 }

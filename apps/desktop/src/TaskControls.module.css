@@ -6,3 +6,29 @@
 .rowDelete { margin-left: 0; flex: 0 0 auto; padding: .4rem; border-color: transparent; }
 .outcomeHint { margin: 0; font-size: .85rem; opacity: .75; }
 @media (max-width: 600px) { .saveActions { flex: 1 1 100%; } }
+
+:global([data-design-theme='redesign']) .actions > .deleteButton {
+  border-color: transparent;
+  color: var(--muted);
+}
+:global([data-design-theme='redesign']) .actions > .deleteButton:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+:global([data-design-theme='console']) .deleteButton {
+  border-radius: 2px;
+}
+:global([data-design-theme='console']) .actions > .deleteButton {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+:global([data-design-theme='console']) .rowDelete {
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+}
+:global([data-design-theme='console']) .deleteButton:hover:not(:disabled) {
+  background: var(--danger-bg);
+}

@@ -83,14 +83,14 @@ export function DiaryReprocess({ serverId, disabled, onBusyChange, onSyncDiary }
   return <section aria-label="Повторная обработка дневника">
     <h4>Повторная обработка дневника</h4>
     <p className={styles.agentHint}>Выберите TXT-файл расшифровки или укажите UUID вручную. После успешной обработки прежняя заметка сохранится в Old_pages.</p>
-    <button type="button" className={styles.secondary} disabled={disabled || busy} onClick={() => void run(choose)}>Выбрать файл расшифровки…</button>
+    <button tabIndex={-1} type="button" className={styles.secondary} disabled={disabled || busy} onClick={() => void run(choose)}>Выбрать файл расшифровки…</button>
     <label className={syncStyles.fieldLabel}>UUID записи<input className={syncStyles.input} value={id} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" disabled={disabled || busy} onChange={event => changeId(event.target.value)} /></label>
     <div className={styles.databaseActions}>
       {status?.state === 'failed'
-        ? <button type="button" className={styles.secondary} disabled={disabled || busy} onClick={() => void run(retry)}>Повторить попытку</button>
-        : <button type="button" className={styles.secondary} disabled={disabled || busy || !valid} onClick={() => void run(send)}>Обработать повторно</button>}
-      <button type="button" className={styles.secondary} disabled={disabled || busy || !valid} onClick={() => void run(refresh)}>Проверить статус записи</button>
-      {status?.state === 'ready' && <button type="button" className={styles.secondary} disabled={disabled || busy} onClick={() => void run(async () => {
+        ? <button tabIndex={-1} type="button" className={styles.secondary} disabled={disabled || busy} onClick={() => void run(retry)}>Повторить попытку</button>
+        : <button tabIndex={-1} type="button" className={styles.secondary} disabled={disabled || busy || !valid} onClick={() => void run(send)}>Обработать повторно</button>}
+      <button tabIndex={-1} type="button" className={styles.secondary} disabled={disabled || busy || !valid} onClick={() => void run(refresh)}>Проверить статус записи</button>
+      {status?.state === 'ready' && <button tabIndex={-1} type="button" className={styles.secondary} disabled={disabled || busy} onClick={() => void run(async () => {
         setSyncResult('');
         const complete = await onSyncDiary();
         setSyncResult(complete ? 'Синхронизация дневника завершена. Откройте папку дневника, чтобы посмотреть результат.' : 'Для завершения синхронизации проверьте конфликты и удалённые файлы в настройках.');

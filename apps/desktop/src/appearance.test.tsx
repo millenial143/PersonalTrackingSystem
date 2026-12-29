@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { DesignThemeSettings } from './DesignThemeSettings';
 import { applyAppearance, initializeAppearance, reloadAppearance } from './appearance';
 import type { Appearance } from './appearance';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -12,6 +14,7 @@ afterEach(() => {
   delete document.documentElement.dataset.colorScheme;
   document.getElementById('appearance-warning')?.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('file appearance', () => {
@@ -65,4 +68,25 @@ describe('file appearance', () => {
     await reloadAppearance();
     expect(invoke).not.toHaveBeenCalled();
   });
+});
+
+it('switches the design, restores it at startup and keeps file palette overrides', () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+  });
+  render(<DesignThemeSettings disabled={false} />);
+  const select = screen.getByLabelText('Тема');
+  expect(select).toHaveValue('classic');
+  fireEvent.change(select, { target: { value: 'redesign' } });
+  expect(document.documentElement.dataset.designTheme).toBe('redesign');
+  delete document.documentElement.dataset.designTheme;
+  vi.mocked(isTauri).mockReturnValueOnce(false);
+  initializeAppearance();
+  applyAppearance({ ...defaults, colors: { accent: '#CEACFF' } });
+  expect(document.documentElement.dataset.designTheme).toBe('redesign');
+  expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#CEACFF');
+  fireEvent.change(select, { target: { value: 'classic' } });
+  expect(document.documentElement.dataset.designTheme).toBe('classic');
 });

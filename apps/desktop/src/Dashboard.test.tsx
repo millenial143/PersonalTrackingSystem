@@ -211,7 +211,10 @@ describe('recurring tasks across desktop views', () => {
     const history = within(await screen.findByRole('region', { name: 'История повторений (2)' }));
     expect(history.getByRole('button', { name: /Следующее завершение/ })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Завершить задачу' })).toBeDisabled();
-    expect(within(screen.getByRole('combobox', { name: 'Родительская задача' })).queryByRole('option', { name: 'Снимок завершения' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Родительская задача' }));
+    expect(screen.getByRole('listbox')).toBeVisible();
+    expect(screen.queryByRole('option', { name: /Снимок завершения/ })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
     await user.click(history.getByRole('button', { name: /Снимок завершения/ }));
     expect(await screen.findByRole('heading', { name: 'Снимок завершения' })).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Итог' })).toBeDisabled();

@@ -6,7 +6,9 @@ import { projectParents } from './hierarchy';
 import { useProjectTaskDrag } from './TaskDrag';
 import { placeSpace, readSpaceLayout, saveSpaceLayout } from './spaceLayout';
 import styles from './App.module.css';
+import picker from './SpaceIconPicker.module.css';
 
+const iconColumns = 4;
 const spaceIcons = [
   { id: 'folder', title: 'Папка', Icon: Folder },
   { id: 'home', title: 'Дом', Icon: Home },
@@ -44,7 +46,7 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
   function closeMenu() { menu?.trigger.focus(); setMenu(null); }
   useEffect(() => {
     if (!menu) return;
-    (menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? menuRef.current)?.focus();
+    (menuRef.current?.querySelector<HTMLButtonElement>(pickingIcon ? '[aria-checked="true"]' : 'button:not(:disabled)') ?? menuRef.current)?.focus();
     const dismiss = (event: PointerEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenu(null); };
     const close = () => setMenu(null);
     const scroll = (event: Event) => { if (!(event.target instanceof Node && menuRef.current?.contains(event.target))) close(); };
@@ -104,32 +106,37 @@ export function ProjectTree({ projects, personalId, selectedId, disabled, onSele
     <ProjectNode key={project.project_id} project={project} children={children} personalId={personalId}
       selectedId={selectedId} disabled={disabled} onSelect={onSelect} expanded={expanded} onToggle={toggle} icons={layout.icons} spaceDrag={spaceDrag}
       onContext={(project, x, y, trigger) => { if (!disabled) { setPickingIcon(false); setMenu({ project, x, y, trigger }); } }} />)}</ul>
-    {menu && currentMenuProject && !disabled && createPortal(<div ref={menuRef} role="menu" tabIndex={-1} aria-label={`${pickingIcon ? 'Иконка' : 'Меню'} пространства: ${currentMenuProject.name}`} className={styles.projectContextMenu}
-      style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 272)), top: Math.max(8, Math.min(menu.y, window.innerHeight - (pickingIcon ? 280 : (onOpenTerminal ? 125 : 89) + (terminalActions?.length ?? 0) * 36))), maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }}
+    {menu && currentMenuProject && !disabled && createPortal(<div ref={menuRef} role="menu" tabIndex={-1} aria-label={`${pickingIcon ? 'Иконка' : 'Меню'} пространства: ${currentMenuProject.name}`} className={pickingIcon ? `${styles.projectContextMenu} ${picker.grid}` : styles.projectContextMenu}
+      style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - (pickingIcon ? 180 : 272))), top: Math.max(8, Math.min(menu.y, window.innerHeight - (pickingIcon ? 100 : (onOpenTerminal ? 125 : 89) + (terminalActions?.length ?? 0) * 36))), maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }}
       onContextMenu={event => event.preventDefault()} onKeyDown={event => {
         if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); closeMenu(); }
-        if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || (pickingIcon && ['ArrowLeft', 'ArrowRight'].includes(event.key))) {
           event.preventDefault();
           const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
           const position = items.indexOf(document.activeElement as HTMLButtonElement);
-          const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (position + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+          let step = event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1;
+          if (pickingIcon && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+            step = position < iconColumns ? iconColumns : -iconColumns;
+            if (position + step >= items.length) step = 0;
+          }
+          const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (position + step + items.length) % items.length;
           items[index]?.focus();
         }
       }}>
-      {pickingIcon ? spaceIcons.map(({ id, title, Icon }) => <button key={id} type="button" role="menuitemradio"
+      {pickingIcon ? spaceIcons.map(({ id, title, Icon }) => <button tabIndex={-1} key={id} type="button" role="menuitemradio" aria-label={title} title={title}
         aria-checked={(layout.icons[currentMenuProject.project_id] ?? (currentMenuProject.project_id === personalId ? 'home' : 'folder')) === id}
         onClick={() => {
           setLayout(previous => ({ ...previous, icons: { ...previous.icons, [currentMenuProject.project_id]: id } }));
           closeMenu();
-        }}><Icon size={16} aria-hidden="true" />{title}</button>) : <>
-      <button type="button" role="menuitem" disabled={!onOpenFolder || currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
+        }}><Icon size={18} aria-hidden="true" /></button>) : <>
+      <button tabIndex={-1} type="button" role="menuitem" disabled={!onOpenFolder || currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
         onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onOpenFolder?.(id); }}>Открыть в файловом менеджере</button>
-      {onOpenTerminal && <button type="button" role="menuitem" disabled={currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
+      {onOpenTerminal && <button tabIndex={-1} type="button" role="menuitem" disabled={currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
         onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onOpenTerminal(id); }}>Открыть терминал здесь</button>}
-      {onRunTerminalAction && terminalActions?.map(action => <button key={action.id} type="button" role="menuitem"
+      {onRunTerminalAction && terminalActions?.map(action => <button tabIndex={-1} key={action.id} type="button" role="menuitem"
         disabled={currentMenuProject.project_id === personalId || !currentMenuProject.canonical_path || currentMenuProject.availability === 'unavailable'}
         onClick={() => { const id = currentMenuProject.project_id; closeMenu(); onRunTerminalAction(id, action.id); }}>{action.name}</button>)}
-      <button type="button" role="menuitem" aria-haspopup="menu" onClick={() => setPickingIcon(true)}>Выбрать иконку</button>
+      <button tabIndex={-1} type="button" role="menuitem" aria-haspopup="menu" onClick={() => setPickingIcon(true)}>Выбрать иконку</button>
       </>}
     </div>, document.body)}
   </>;
@@ -186,9 +193,8 @@ function ProjectNode(props: NodeProps) {
         setHovering(false);
         drag?.dropOnProject(project.project_id);
       }}>
-      {nested.length > 0 ? <button type="button" className={styles.treeToggle} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} пространство: ${project.name}`} onClick={() => onToggle(project.project_id)}><ChevronDown size={14} className={open ? '' : styles.chevronClosed} /></button> : <span className={styles.treeSpacer} />}
-      <button type="button" className={`${styles.projectButton} ${project.project_id === selectedId ? styles.selected : ''}`}
-        aria-label={project.name} aria-current={project.project_id === selectedId ? 'page' : undefined}
+      <button tabIndex={-1} type="button" className={`${styles.projectButton} ${project.project_id === selectedId ? styles.selected : ''}`}
+        title={project.name} aria-label={project.name} aria-current={project.project_id === selectedId ? 'page' : undefined}
         aria-haspopup="menu"
         draggable={!disabled}
         onDragStart={event => {
@@ -204,6 +210,7 @@ function ProjectNode(props: NodeProps) {
         <Icon size={17} aria-hidden="true" /><span>{project.name}</span>
         {project.availability !== 'available' && <span className={styles.unavailableMark} aria-label="Недоступен для записи">!</span>}
       </button>
+      {nested.length > 0 && <button tabIndex={-1} type="button" className={styles.treeToggle} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} пространство: ${project.name}`} onClick={() => onToggle(project.project_id)}><ChevronDown size={14} className={open ? '' : styles.chevronClosed} /></button>}
     </div>
     {open && nested.length > 0 && <div className={styles.treeBranch}>
       <ul className={styles.treeList}>{nested.map(child => <ProjectNode key={child.project_id} {...props} project={child} />)}</ul>

@@ -27,13 +27,17 @@ function mount(views = [stored], canWrite = true) {
   render(<QueryClientProvider client={client}><TaskCard view={stored} views={views} canWrite={canWrite} hasMore={false} loadingMore={false} loadMore={() => {}} onNavigate={onNavigate} navigationRef={navigationRef} projectName="Проект" /></QueryClientProvider>);
   return { onNavigate, navigationRef, client };
 }
-const category = () => screen.getByRole('combobox', { name: 'Категория задачи' });
+const category = () => screen.getByRole('button', { name: 'Категория задачи' });
+async function chooseCategory(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(category());
+  await user.click(screen.getByRole('option', { name: label }));
+}
 const save = () => fireEvent.keyDown(screen.getByRole('textbox', { name: 'Описание' }), { key: 'Enter', ctrlKey: true });
 
 describe('inactive task card', () => {
   it('saves both flags together, preserving status, dates and unrelated extensions', async () => {
     const user = userEvent.setup(); const ui = mount();
-    await user.selectOptions(category(), 'inactive'); await user.click(screen.getByRole('checkbox', { name: 'Задача для пользователя' }));
+    await chooseCategory(user, 'Неактивная'); await user.click(screen.getByRole('checkbox', { name: 'Задача для пользователя' }));
     save();
     await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledWith(null));
     expect(api.patchTask.mock.calls[0][1]).toEqual({ extensions: { custom: { keep: true }, 'pts.requires_user': true, 'pts.inactive': true, 'pts.idea': false } });
@@ -43,9 +47,9 @@ describe('inactive task card', () => {
   it('keeps the flag draft on failure, guards navigation and reuses the retry request', async () => {
     api.patchTask.mockRejectedValueOnce({ code: 'IO_ERROR', message: 'Запись недоступна', field_errors: {}, current: null, request_id: null, retryable: true } satisfies ApiError);
     const user = userEvent.setup(); const ui = mount();
-    await user.selectOptions(category(), 'inactive'); save();
+    await chooseCategory(user, 'Неактивная'); save();
     await screen.findByText('Запись недоступна');
-    expect(category()).toHaveValue('inactive'); expect(ui.onNavigate).not.toHaveBeenCalled();
+    expect(category()).toHaveTextContent('Неактивная'); expect(ui.onNavigate).not.toHaveBeenCalled();
     const destination = vi.fn(); act(() => ui.navigationRef.current!.requestLeave(destination));
     await waitFor(() => expect(destination).toHaveBeenCalledOnce());
     expect(api.patchTask.mock.calls[0][2]).toBe(api.patchTask.mock.calls[1][2]);
@@ -56,10 +60,10 @@ describe('inactive task card', () => {
     api.getTask.mockResolvedValueOnce(structuredClone(stored)).mockResolvedValue(newer);
     api.patchTask.mockRejectedValueOnce({ code: 'CONFLICT', message: 'Конфликт', field_errors: {}, current: newer, request_id: null, retryable: false } satisfies ApiError);
     const user = userEvent.setup(); const ui = mount();
-    await user.selectOptions(category(), 'inactive'); save();
+    await chooseCategory(user, 'Неактивная'); save();
     await user.click(await screen.findByRole('button', { name: 'Сохранить мои правки' }));
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
-    expect(category()).toHaveValue('inactive'); expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' })).toBeChecked(); expect(ui.onNavigate).not.toHaveBeenCalled();
+    expect(category()).toHaveTextContent('Неактивная'); expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' })).toBeChecked(); expect(ui.onNavigate).not.toHaveBeenCalled();
     expect(api.patchTask.mock.calls[1][0].etag).toBe('concurrent');
     expect(api.patchTask.mock.calls[1][1]).toEqual({ extensions: { custom: 'new', 'pts.requires_user': true, other: 42, 'pts.inactive': true, 'pts.idea': false } });
     expect(api.patchTask.mock.calls[1][2]).not.toBe(api.patchTask.mock.calls[0][2]);
@@ -71,18 +75,18 @@ describe('inactive task card', () => {
     api.getTask.mockResolvedValueOnce(structuredClone(stored)).mockResolvedValue(newer);
     api.patchTask.mockRejectedValueOnce({ code: 'CONFLICT', message: 'Конфликт', field_errors: {}, current: newer, request_id: null, retryable: false } satisfies ApiError);
     const user = userEvent.setup(); mount();
-    expect(category()).toHaveValue('inactive'); await user.selectOptions(category(), 'active'); save();
+    expect(category()).toHaveTextContent('Неактивная'); await chooseCategory(user, 'Активная'); save();
     await user.click(await screen.findByRole('button', { name: 'Принять обновлённую' }));
-    expect(category()).toHaveValue('inactive'); expect(api.patchTask).toHaveBeenCalledTimes(1);
+    expect(category()).toHaveTextContent('Неактивная'); expect(api.patchTask).toHaveBeenCalledTimes(1);
   });
 
   it('refreshes an untouched flag and disables it in a read-only card', async () => {
     const ui = mount([stored], false);
-    expect(category()).toHaveValue('active'); expect(category()).toBeDisabled();
+    expect(category()).toHaveTextContent('Активная'); expect(category()).toBeDisabled();
     await waitFor(() => expect(ui.client.getQueryData<TaskView>(['task', stored.task.project_id, stored.task.id])?.etag).toBe('initial'));
     stored = { ...stored, etag: 'external', task: { ...stored.task, extensions: { ...stored.task.extensions, 'pts.inactive': true } } };
     await act(async () => { await ui.client.invalidateQueries({ queryKey: ['task'] }); });
-    await waitFor(() => expect(category()).toHaveValue('inactive'));
+    await waitFor(() => expect(category()).toHaveTextContent('Неактивная'));
   });
 
   it('shows inactive children without overriding completed status or inheriting the parent flag', async () => {
@@ -102,16 +106,16 @@ describe('inactive task card', () => {
   it('switches every activity exclusively, retaining legacy flags and unrelated data', async () => {
     stored.task.extensions = { custom: 'keep', 'ltt.inactive': true };
     const user = userEvent.setup(); const ui = mount();
-    expect(category()).toHaveValue('inactive');
-    await user.selectOptions(category(), 'idea'); save();
+    expect(category()).toHaveTextContent('Неактивная');
+    await chooseCategory(user, 'Идея'); save();
     await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledWith(null));
     expect(api.patchTask.mock.calls[0][1]).toEqual({ extensions: { custom: 'keep', 'ltt.inactive': false, 'pts.inactive': false, 'pts.idea': true } });
     expect(taskActivity(stored.task)).toBe('idea');
     expect(stored.task.status).toBe('doing'); expect(stored.task.planned_on).toBe('2026-12-10');
-    await user.selectOptions(category(), 'inactive'); save();
+    await chooseCategory(user, 'Неактивная'); save();
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
     expect(stored.task.extensions).toEqual({ custom: 'keep', 'ltt.inactive': true, 'pts.inactive': true, 'pts.idea': false });
-    await user.selectOptions(category(), 'active'); save();
+    await chooseCategory(user, 'Активная'); save();
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(3));
     expect(stored.task.extensions).toEqual({ custom: 'keep', 'ltt.inactive': false, 'pts.inactive': false, 'pts.idea': false });
     expect(isIdea({ extensions: { 'pts.idea': 'true' } })).toBe(false);
@@ -122,11 +126,11 @@ describe('inactive task card', () => {
     api.getTask.mockResolvedValueOnce(structuredClone(stored)).mockResolvedValue(newer);
     api.patchTask.mockRejectedValueOnce({ code: 'CONFLICT', message: 'Конфликт', field_errors: {}, current: newer, request_id: null, retryable: false } satisfies ApiError);
     const user = userEvent.setup(); mount();
-    await user.selectOptions(category(), 'idea'); save();
+    await chooseCategory(user, 'Идея'); save();
     expect(await screen.findByRole('table', { name: 'Различия версий' })).toHaveTextContent('КатегорияИдеяНеактивная');
     await user.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(category()).toHaveValue('idea'));
+    await waitFor(() => expect(category()).toHaveTextContent('Идея'));
     expect(api.patchTask.mock.calls[1][1]).toEqual({ extensions: { custom: 'new', 'pts.inactive': false, 'ltt.inactive': false, other: 42, 'pts.idea': true } });
   });
 
@@ -138,7 +142,7 @@ describe('inactive task card', () => {
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'My draft'); save();
     await user.click(await screen.findByRole('button', { name: 'Сохранить мои правки' }));
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(category()).toHaveValue('idea'));
+    await waitFor(() => expect(category()).toHaveTextContent('Идея'));
     expect(api.patchTask.mock.calls[1][1]).toEqual({ description: 'My draft' });
   });
 

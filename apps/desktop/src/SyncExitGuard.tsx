@@ -110,13 +110,13 @@ export function SyncExitGuard({ children, requestLeave, pendingWrites = false, t
         {hideError && <p role="alert" className={styles.error}>{hideError}</p>}
         <label><input type="checkbox" checked={remember} disabled={hiding} onChange={event => setRemember(event.target.checked)} /> Запомнить выбор</label>
         <div className={styles.databaseActions}>
-          <button type="button" className={styles.primary} disabled={hiding} onClick={() => { if (closeChoice) void hide(closeChoice.action, remember); }}>Свернуть в трей</button>
-          <button type="button" className={styles.secondary} disabled={hiding} onClick={() => {
+          <button tabIndex={-1} type="button" className={styles.primary} disabled={hiding} onClick={() => { if (closeChoice) void hide(closeChoice.action, remember); }}>Свернуть в трей</button>
+          <button tabIndex={-1} type="button" className={styles.secondary} disabled={hiding} onClick={() => {
             if (!closeChoice) return;
             if (remember) saveWindowClosePreference('quit');
             setCloseChoice(null); quit(closeChoice.action);
           }}>Выйти</button>
-          <button type="button" className={styles.secondary} disabled={hiding} onClick={() => setCloseChoice(null)}>Отмена</button>
+          <button tabIndex={-1} type="button" className={styles.secondary} disabled={hiding} onClick={() => setCloseChoice(null)}>Отмена</button>
         </div>
       </Dialog.Content></Dialog.Portal>
     </Dialog.Root>
@@ -128,8 +128,8 @@ export function SyncExitGuard({ children, requestLeave, pendingWrites = false, t
         <Dialog.Description className={styles.dialogDescription}>Закроем приложение после отправки сохранённых изменений на сервер.</Dialog.Description>
         {queuedClose ? <p role="status">Сохраняем изменения на устройстве…</p> : busy ? <p role="status">Отправляем изменения…</p> : error && <p role="alert" className={styles.error}>{error}</p>}
         {!busy && !queuedClose && <div className={styles.databaseActions}>
-          <button type="button" className={styles.primary} onClick={() => void synchronize()}>Повторить отправку</button>
-          <button type="button" className={styles.secondary} onClick={cancel}>Вернуться в приложение</button>
+          <button tabIndex={-1} type="button" className={styles.primary} onClick={() => void synchronize()}>Повторить отправку</button>
+          <button tabIndex={-1} type="button" className={styles.secondary} onClick={cancel}>Вернуться в приложение</button>
         </div>}
       </Dialog.Content></Dialog.Portal>
     </Dialog.Root>
