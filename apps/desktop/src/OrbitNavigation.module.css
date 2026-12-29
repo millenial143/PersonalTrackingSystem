@@ -1,3 +1,8 @@
+.rail {
+  --rail-selected: var(--soft);
+  --rail-selected-text: var(--accent);
+}
+
 :global([data-design-theme='redesign']) .rail {
   color-scheme: dark;
   --rail-selected: #d8c7f1;
@@ -21,35 +26,32 @@
 }
 
 .mark { display: none; }
+.rail .brandIcon { width: 34px; height: 34px; flex: none; }
 :global([data-design-theme='redesign']) .brandIcon {
   background: transparent;
   color: #ead9ff;
-  width: 34px;
-  height: 34px;
-  flex: none;
 }
 :global([data-design-theme='redesign']) .brandIcon > svg:first-child { display: none; }
 :global([data-design-theme='redesign']) .mark { display: block; }
-:global([data-design-theme='redesign']) .rail nav button[aria-current='page'] {
+.rail nav button[aria-current='page'] {
   background: var(--rail-selected);
   color: var(--rail-selected-text);
 }
-:global([data-design-theme='redesign']) .rail nav button[aria-current='page'] svg { color: inherit; }
-:global([data-design-theme='redesign']) .railFooter {
-  margin-top: auto;
-  padding-top: 21px;
-  padding-bottom: 5px;
+.rail nav button[aria-current='page'] svg { color: inherit; }
+.railFooter {
+  margin-top: 8px;
+  padding: 10px 8px 5px;
   letter-spacing: .025em;
 }
 :global([data-design-theme='redesign']) .railFooter > span { background: #b7cba8; }
 
-:global([data-design-theme='redesign']) .spacesHeading {
-  margin: 24px 10px 6px;
+.spacesHeading {
+  margin: 24px 8px 6px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
 
-:global([data-design-theme='redesign']) .rail > button {
+.rail > button {
   flex-shrink: 0;
   gap: 8px;
   padding: 7px 8px;
@@ -57,21 +59,20 @@
   min-height: 36px;
   line-height: 1.3;
 }
-:global([data-design-theme='redesign']) .rail > button svg { flex: none; }
-:global([data-design-theme='redesign']) .spaces {
+.rail > button svg { flex: none; }
+.spaces {
   min-height: 48px;
   overflow: auto;
   padding: 3px 2px;
   margin: 4px -2px 12px;
 }
-:global([data-design-theme='redesign']) .rail > .setting {
+.rail > .setting {
   border: 0;
   background: transparent;
   color: var(--muted);
 }
-:global([data-design-theme='redesign']) .rail > .firstSetting { margin-top: auto; }
-:global([data-design-theme='redesign']) .rail > .setting:hover:not(:disabled) {
+.rail > .firstSetting { margin-top: auto; }
+.rail > .setting:hover:not(:disabled) {
   color: var(--text);
   background: var(--soft);
 }
-:global([data-design-theme='redesign']) .railFooter { margin-top: 8px; padding-top: 10px; }

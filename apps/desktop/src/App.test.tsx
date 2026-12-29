@@ -1085,10 +1085,11 @@ describe('A76 navigation during autosave', () => {
 
 
 describe('A77 compact project task metadata', () => {
-  it('places dates after deletion and a bordered user marker before the title without completion checkboxes', async () => {
+  it('places deletion at the end and a bordered user marker before the title without completion checkboxes', async () => {
     const dated = task('Полное название задачи, которое должно оставаться доступным после визуального сокращения');
     dated.task.planned_on = '2027-01-03'; dated.task.due = { kind: 'date', date: '2027-01-04' };
     dated.task.extensions['pts.requires_user'] = true;
+    dated.task.extensions['pts.planned_dates'] = ['2027-01-03', '2099-01-02'];
     taskViews = [dated, task('Без дат')];
     const user = userEvent.setup(); mount(); await ready();
     const title = screen.getByRole('button', { name: dated.task.title });
@@ -1102,14 +1103,17 @@ describe('A77 compact project task metadata', () => {
     expect(title.querySelectorAll('[tabindex="0"]')).toHaveLength(0);
     const row = title.closest('li')!;
     const deletion = within(row).getByRole('button', { name: `Удалить задачу: ${dated.task.title}` });
-    const plan = within(row).getByLabelText('План: 2027-01-03');
+    const plan = within(row).getByLabelText(/^План:/);
     const deadline = within(row).getByLabelText('Дедлайн: 2027-01-04');
-    expect(deletion.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(deadline.compareDocumentPosition(deletion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.lastElementChild).toBe(deletion);
     expect(plan.parentElement).toBe(deadline.parentElement);
     expect(plan.compareDocumentPosition(deadline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(plan).toHaveAttribute('datetime', '2027-01-03');
+    expect(plan).toHaveTextContent('+1');
     expect(deadline).toHaveAttribute('datetime', '2027-01-04');
-    expect(screen.getByRole('button', { name: 'Без дат' }).closest('li')!.querySelector('time')).toBeNull();
+    const undatedRow = screen.getByRole('button', { name: 'Без дат' }).closest('li')!;
+    expect(undatedRow.querySelector('time')).toBeNull();
+    expect(undatedRow.lastElementChild).toBe(within(undatedRow).getByRole('button', { name: 'Удалить задачу: Без дат' }));
     await user.hover(badge);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Для пользователя');
   });

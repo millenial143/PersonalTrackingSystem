@@ -2,7 +2,7 @@
 .sidebar { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--line); padding: 28px 16px 18px; }
 .brand { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 650; padding: 0 8px; letter-spacing: -.025em; }
 .brandMark { width: 29px; height: 29px; border-radius: 8px; display: grid; place-items: center; background: var(--accent); color: var(--accent-text); }
-.navHeader { display: flex; align-items: center; justify-content: space-between; margin: 42px 12px 12px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.navHeader { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; font-weight: 600; }
 .count { color: var(--muted); font-size: 12px; font-weight: 400; }
 .projectList { display: flex; flex-direction: column; gap: 4px; }
 .projectButton { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 10px 12px; border: 0; border-radius: 7px; text-align: left; color: var(--text); background: transparent; font-size: 14px; }
@@ -14,7 +14,7 @@
 .unavailableMark { margin-left: auto; color: var(--danger); }
 .connectButton { display: flex; align-items: center; gap: 10px; margin-top: 12px; min-height: 40px; border: 1px dashed var(--line); border-radius: 7px; padding: 9px 12px; background: transparent; color: var(--muted); text-align: left; font-size: 13px; }
 .connectButton:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
-.sidebarFooter { margin-top: auto; padding: 36px 12px 0; display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); }
+.sidebarFooter { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); }
 .localDot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 .main { padding: 42px clamp(24px, 4vw, 68px) 24px; min-width: 0; }
 .createTaskActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
@@ -113,13 +113,17 @@
 @media (max-width: 720px) { .agentLayout { grid-template-columns: 1fr; } .agentProfiles { border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 15px; } }
 
 .treeList { list-style: none; margin: 0; padding: 0; min-width: 0; }
-.treeProjectRow { display: flex; align-items: center; min-width: 0; }
-.treeProjectRow .projectButton { flex: 1; min-width: 0; padding-left: 6px; }
+.treeProjectRow { display: flex; align-items: center; min-width: 0; width: 100%; border-radius: 7px; }
+.treeProjectRow:hover { background: var(--background); }
+.treeProjectRow:has([aria-current='page']) { background: var(--rail-selected); color: var(--rail-selected-text); }
+.treeProjectRow .projectButton { flex: 1; min-width: 0; align-self: stretch; gap: 7px; padding: 7px 8px; line-height: 1.35; }
+.treeProjectRow .projectButton > span:first-of-type { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .projectDropTarget .projectButton { background: var(--soft); outline: 2px solid var(--focus); }
-.treeToggle { order: -1; display: grid; place-items: center; flex-shrink: 0; width: 22px; height: 30px; border: 0; color: var(--muted); background: transparent; border-radius: 4px; }
+.treeToggle { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 36px; border: 0; color: inherit; background: transparent; border-radius: 4px; }
 .treeToggle:hover { background: var(--soft); }
-.treeBranch { margin-left: 11px; padding-left: 7px; border-left: 1px solid var(--line); }
-.treeSpacer { order: -1; width: 22px; flex-shrink: 0; }
+.treeProjectRow:has(.selected) .treeToggle:hover { background: var(--soft); }
+:global([data-design-theme='redesign']) .treeProjectRow:has(.selected) .treeToggle:hover { background: rgb(0 0 0 / 8%); }
+.treeBranch { margin-left: 6px; padding-left: 5px; border-left: 1px solid var(--line); }
 .cardTaskLink { padding: 0; text-align: left; border: 0; background: transparent; color: var(--text); overflow-wrap: anywhere; }
 .cardTaskLink:hover { color: var(--accent); }
 .moveProjectControls { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
@@ -209,6 +213,7 @@
 
 /* Shared overview screens. */
 .overviewNav { display: flex; flex-direction: column; gap: 4px; margin-top: 30px; }
+.overviewNav .projectButton { gap: 7px; padding: 7px 8px; line-height: 1.35; }
 .dashboard { margin-top: 16px; }
 .dashboardSection { margin: 24px 0; }
 .dashboardFilters { border: 0; display: flex; flex-wrap: wrap; gap: 12px 20px; padding: 0; margin-bottom: 24px; }
@@ -298,38 +303,6 @@
 .todayEmpty { padding: 25px 24px; }
 .todayEmpty h2 { margin-bottom: 4px; font-size: 16px; font-weight: 600; }
 .todayEmpty p { color: var(--muted); font-size: 13px; }
-
-:global([data-design-theme='redesign']) .treeProjectRow {
-  width: 100%;
-  border-radius: 7px;
-}
-:global([data-design-theme='redesign']) .treeProjectRow:hover { background: var(--background); }
-:global([data-design-theme='redesign']) .treeProjectRow:has([aria-current='page']) {
-  background: var(--rail-selected);
-  color: var(--rail-selected-text);
-}
-:global([data-design-theme='redesign']) .treeProjectRow .projectButton {
-  align-self: stretch;
-  gap: 7px;
-  padding: 7px 8px;
-  line-height: 1.35;
-}
-:global([data-design-theme='redesign']) .treeProjectRow .projectButton > span:first-of-type {
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-:global([data-design-theme='redesign']) .treeSpacer { display: none; }
-:global([data-design-theme='redesign']) .treeToggle {
-  order: 0;
-  width: 28px;
-  height: 36px;
-  color: inherit;
-}
-:global([data-design-theme='redesign']) .treeProjectRow:has(.selected) .treeToggle:hover {
-  background: rgb(0 0 0 / 8%);
-}
-:global([data-design-theme='redesign']) .treeBranch { margin-left: 6px; padding-left: 5px; }
 
 :global([data-design-theme='redesign']) .taskHeading > p {
   margin: 0 0 4px;

@@ -210,7 +210,7 @@ function ProjectNode(props: NodeProps) {
         <Icon size={17} aria-hidden="true" /><span>{project.name}</span>
         {project.availability !== 'available' && <span className={styles.unavailableMark} aria-label="Недоступен для записи">!</span>}
       </button>
-      {nested.length > 0 ? <button tabIndex={-1} type="button" className={styles.treeToggle} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} пространство: ${project.name}`} onClick={() => onToggle(project.project_id)}><ChevronDown size={14} className={open ? '' : styles.chevronClosed} /></button> : <span className={styles.treeSpacer} />}
+      {nested.length > 0 && <button tabIndex={-1} type="button" className={styles.treeToggle} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} пространство: ${project.name}`} onClick={() => onToggle(project.project_id)}><ChevronDown size={14} className={open ? '' : styles.chevronClosed} /></button>}
     </div>
     {open && nested.length > 0 && <div className={styles.treeBranch}>
       <ul className={styles.treeList}>{nested.map(child => <ProjectNode key={child.project_id} {...props} project={child} />)}</ul>
