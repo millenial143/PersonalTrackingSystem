@@ -57,14 +57,6 @@
   font-display: swap;
 }
 
-@font-face {
-  font-family: 'Afisha Marck Script';
-  src: url('./assets/afisha-marck-script.woff2') format('woff2');
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
-
 :root[data-design-theme='console'] {
   --background: light-dark(#e6e3dd, #202426);
   --surface: light-dark(#f2efe9, #292e30);
@@ -82,5 +74,4 @@
   --shadow: #2024263b;
   --afisha-text-font: 'Afisha Poiret One', system-ui, sans-serif;
   --afisha-display-font: 'Afisha Climate Crisis', var(--afisha-text-font);
-  --afisha-heading-font: 'Afisha Marck Script', var(--afisha-text-font);
 }

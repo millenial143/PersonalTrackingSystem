@@ -19,9 +19,11 @@ h1, h2, p { margin: 0; }
   --monospace-font-family: var(--afisha-text-font);
   font: 600 16px/1.5 var(--font-family);
 }
-:root[data-design-theme='console'] :is(h2, h3) {
-  font-family: var(--afisha-heading-font);
+:root[data-design-theme='console'] :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--afisha-display-font);
   font-weight: 400;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 :where(input:not([type]), input:is([type=text], [type=search], [type=password], [type=number], [type=url], [type=date]), textarea, select) {
