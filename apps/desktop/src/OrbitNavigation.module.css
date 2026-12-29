@@ -90,6 +90,7 @@
   --danger: #ffc09c;
   --rail-selected: var(--accent);
   --rail-selected-text: var(--accent-text);
+  --rail-selected-hover: color-mix(in srgb, var(--rail-selected) 90%, var(--text));
   color: var(--text);
   background: var(--background);
 }
