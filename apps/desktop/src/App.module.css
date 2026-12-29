@@ -17,6 +17,55 @@
 .sidebarFooter { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); }
 .localDot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 .main { padding: 42px clamp(24px, 4vw, 68px) 24px; min-width: 0; }
+:global([data-design-theme='console']) .app {
+  grid-template-columns: minmax(0, 1fr) clamp(244px, 21vw, 272px);
+}
+:global([data-design-theme='console']) .app > .main { grid-area: 1 / 1; }
+:global([data-design-theme='console']) .sidebar {
+  grid-area: 1 / 2;
+  padding: 26px 18px 12px;
+  border-right: 0;
+  border-left: 1px solid var(--line);
+}
+:global([data-design-theme='console']) .brand {
+  gap: 12px;
+  padding: 0 0 21px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.15;
+  letter-spacing: -.025em;
+}
+:global([data-design-theme='console']) .overviewNav {
+  gap: 4px;
+  margin-top: 16px;
+}
+:global([data-design-theme='console']) .overviewNav .projectButton,
+:global([data-design-theme='console']) .treeProjectRow .projectButton {
+  gap: 9px;
+  min-height: 38px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  font-weight: 550;
+}
+:global([data-design-theme='console']) .overviewNav .projectButton[aria-current='page'] {
+  border-color: var(--accent);
+}
+:global([data-design-theme='console']) .treeProjectRow {
+  border: 1px solid transparent;
+  border-radius: 2px;
+}
+:global([data-design-theme='console']) .treeProjectRow:has([aria-current='page']) {
+  border-color: var(--accent);
+}
+:global([data-design-theme='console']) .treeProjectRow:has([aria-current='page']) .projectButton {
+  color: inherit;
+  background: transparent;
+}
+:global([data-design-theme='console']) .treeProjectRow:has([aria-current='page']) .treeToggle:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+:global([data-design-theme='console']) .treeToggle { border-radius: 2px; }
 .createTaskActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .header { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .headerTitle { flex: 1; min-width: 0; }
@@ -515,4 +564,136 @@
 }
 @container task-metadata (width < 270px) {
   .cardSchedule, .cardProperties { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The dispatch workspace uses one surface and strong section dividers. */
+:global([data-design-theme='console']) .main {
+  padding: clamp(20px, 2.8vw, 42px) clamp(22px, 3.2vw, 52px) 25px;
+}
+:global([data-design-theme='console']) .header {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 84px;
+  padding: 14px 0;
+  border-block: 4px solid var(--text);
+  border-bottom-width: 1px;
+}
+:global([data-design-theme='console']) .headerTitle { flex: 1 1 260px; margin: 0; }
+:global([data-design-theme='console']) .headerTitle > .eyebrow { display: none; }
+:global([data-design-theme='console']) .header h1,
+:global([data-design-theme='console']) .taskHeading h1 {
+  font-size: clamp(29px, 3.35vw, 48px);
+  font-weight: 720;
+  line-height: 1.07;
+  letter-spacing: -.035em;
+}
+:global([data-design-theme='console']) .todayHeader .headerTitle {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+}
+:global([data-design-theme='console']) .todayHeader time {
+  display: inline-block;
+  margin-top: 0;
+  padding: 3px 7px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+:global([data-design-theme='console']) .todayHeader time [data-part='weekday'] { text-transform: capitalize; }
+:global([data-design-theme='console']) .todayHeader time [data-part='day'] {
+  color: var(--accent);
+  font-weight: 750;
+}
+:global([data-design-theme='console']) .main :is(.primary, .secondary, .iconButton, .agentInput, .createSpacePicker summary),
+:global([data-design-theme='console']) .main .cardField button[aria-haspopup='dialog'],
+:global([data-design-theme='console']) .main .taskMetadata button[aria-haspopup='dialog'] {
+  border-radius: 2px;
+}
+:global([data-design-theme='console']) .main .primary {
+  border: 1px solid var(--accent);
+  box-shadow: none;
+  padding-inline: 12px;
+}
+:global([data-design-theme='console']) .dashboardSection {
+  margin: 0 0 26px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+:global([data-design-theme='console']) .dashboardSection .sectionHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 42px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+}
+:global([data-design-theme='console']) .dashboardSection .sectionHeading h2 {
+  font-size: 13px;
+  font-weight: 730;
+}
+:global([data-design-theme='console']) .sectionHeading .count {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+:global([data-design-theme='console']) .todayDashboard .sectionHeading:has(.todayOverdue) {
+  background: var(--danger-bg);
+}
+:global([data-design-theme='console']) .todayDashboard .tasks { border: 0; border-radius: 0; }
+:global([data-design-theme='console']) .main li.taskRow {
+  border-radius: 0;
+  min-height: 47px;
+  padding: 8px 12px;
+  gap: 9px;
+  background: var(--surface);
+}
+:global([data-design-theme='console']) .main li.taskRow:hover { background: var(--soft); }
+:global([data-design-theme='console']) .dashboardSection li.taskRow:last-child { border-bottom: 0; }
+:global([data-design-theme='console']) .main .taskRow .status { border-radius: 0; }
+:global([data-design-theme='console']) .main .taskDates { font-size: 12px; }
+:global([data-design-theme='console']) .main .taskSection { min-height: 0; }
+:global([data-design-theme='console']) .main .completed { margin-top: 10px; }
+:global([data-design-theme='console']) .main .completedTrigger {
+  min-height: 42px;
+  border-radius: 0;
+  background: var(--soft);
+  font-size: 13px;
+}
+:global([data-design-theme='console']) .main .completedTrigger:hover { background: var(--surface); }
+:global([data-design-theme='console']) .main .todayEmpty {
+  padding: 20px 12px;
+  border-radius: 0;
+  text-align: left;
+}
+:global([data-design-theme='console']) .main .projectInstructions {
+  min-height: 38px;
+  margin: 0 0 18px;
+  border-bottom: 1px solid var(--line);
+}
+:global([data-design-theme='console']) .taskPage { margin-inline: 0; }
+:global([data-design-theme='console']) .taskCardHeader {
+  padding: 14px 0 16px;
+  border-block: 4px solid var(--text);
+  border-bottom-width: 1px;
+}
+:global([data-design-theme='console']) .taskMetadata {
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+}
+:global([data-design-theme='console']) .cardField:has(.cardDescription) {
+  margin-top: 20px;
+}
+:global([data-design-theme='console']) .cardDescription { min-height: 6rem; }
+:global([data-design-theme='console']) .cardForm { margin-top: 14px; }
+:global([data-design-theme='console']) .cardFooter {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }

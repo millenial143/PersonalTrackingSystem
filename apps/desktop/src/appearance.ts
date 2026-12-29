@@ -47,11 +47,21 @@ export function reloadAppearance(): Promise<void> {
 }
 
 const designThemeKey = 'pts.design-theme';
-export type DesignTheme = 'classic' | 'redesign';
+export const designThemes = {
+  classic: 'Классическая',
+  redesign: 'Орбита',
+  console: 'Пульт',
+} as const;
+export type DesignTheme = keyof typeof designThemes;
+
+export function isDesignTheme(value: string | null): value is DesignTheme {
+  return value !== null && Object.hasOwn(designThemes, value);
+}
 
 export function readDesignTheme(): DesignTheme {
   try {
-    return window.localStorage.getItem(designThemeKey) === 'redesign' ? 'redesign' : 'classic';
+    const stored = window.localStorage.getItem(designThemeKey);
+    return isDesignTheme(stored) ? stored : 'classic';
   } catch { return 'classic'; }
 }
 

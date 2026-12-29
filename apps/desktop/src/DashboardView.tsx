@@ -66,7 +66,7 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
     {partial && <p className={styles.warning} role="status">Показана доступная часть задач. Некоторые пространства или файлы сейчас недоступны.</p>}
     {!query.isPending && !query.error && !partial && sections.length === 0 && (view === 'today'
       ? <div className={styles.todayEmpty}><h2>На сегодня задач нет</h2><p>Назначьте задаче плановую дату, чтобы увидеть её здесь в нужный день.</p></div>
-      : <div className={styles.empty}><h3>{view === 'upcoming' ? 'Нет задач на ближайшие 30 дней' : 'Пока нет задач'}</h3><p>Добавьте задачу выше или выберите пространство слева.</p></div>)}
+      : <div className={styles.empty}><h3>{view === 'upcoming' ? 'Нет задач на ближайшие 30 дней' : 'Пока нет задач'}</h3><p>Добавьте задачу выше или выберите пространство в меню.</p></div>)}
     {sections.map(section => <section key={section.key} className={styles.dashboardSection} aria-label={sectionNames[section.key] ?? displayDay(section.key)}>
       <div className={styles.sectionHeading}><h2 className={view === 'today' && section.key === 'overdue' ? styles.todayOverdue : undefined}>{sectionNames[section.key] ?? displayDay(section.key)}</h2><span className={styles.count}>{section.count}</span></div>
       <ul className={styles.tasks}>

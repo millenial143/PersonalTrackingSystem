@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { readDesignTheme, saveDesignTheme } from './appearance';
+import { designThemes, isDesignTheme, readDesignTheme, saveDesignTheme } from './appearance';
 import styles from './App.module.css';
 
 export function DesignThemeSettings({ disabled }: { disabled: boolean }) {
@@ -14,15 +14,15 @@ export function DesignThemeSettings({ disabled }: { disabled: boolean }) {
     <h3>Оформление</h3>
     <label htmlFor="design-theme">Тема</label>
     <select id="design-theme" className={styles.agentInput} disabled={disabled} value={theme} onChange={event => {
-      const next = event.target.value === 'redesign' ? 'redesign' : 'classic';
+      const next = event.target.value;
+      if (!isDesignTheme(next)) return;
       try {
         saveDesignTheme(next);
         setTheme(next);
         setError(false);
       } catch { setError(true); }
     }}>
-      <option value="classic">Классическая</option>
-      <option value="redesign">Орбита</option>
+      {Object.entries(designThemes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
     </select>
     {error && <p role="alert" className={styles.fieldError}>Не удалось сохранить тему на этом устройстве.</p>}
   </section>;

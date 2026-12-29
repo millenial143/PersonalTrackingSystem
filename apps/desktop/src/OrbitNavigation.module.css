@@ -76,3 +76,28 @@
   color: var(--text);
   background: var(--soft);
 }
+
+:global([data-design-theme='console']) .rail {
+  --rail-selected: var(--accent);
+  --rail-selected-text: var(--accent-text);
+}
+:global([data-design-theme='console']) .rail .brandIcon {
+  border-radius: 2px;
+  background: var(--text);
+  color: var(--surface);
+}
+:global([data-design-theme='console']) .rail .spacesHeading {
+  margin: 20px 0 6px;
+  padding-top: 14px;
+}
+:global([data-design-theme='console']) .rail .spacesHeading > span:first-child {
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  font-size: 11px;
+}
+:global([data-design-theme='console']) .rail > button { border-radius: 2px; }
+:global([data-design-theme='console']) .rail > .firstSetting {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+:global([data-design-theme='console']) .railFooter { padding-left: 8px; }

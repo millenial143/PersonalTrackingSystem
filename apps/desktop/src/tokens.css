@@ -10,7 +10,7 @@
 /* Explicit light wins over the OS preference. Custom themes inherit this palette. */
 :root[data-color-scheme='light'] { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-design-theme='redesign']):not([data-color-scheme='light']):not([data-color-scheme='dark']) {
+  :root:not([data-design-theme='redesign'], [data-design-theme='console']):not([data-color-scheme='light']):not([data-color-scheme='dark']) {
     --background: #151c19; --surface: #1e2823; --text: #edf4ef; --muted: #a5b7ab;
     --line: #35473c; --accent: #9bd7ae; --accent-text: #102719; --soft: #243b2d;
     --focus: #9bd7ae; --danger: #ffc5bd; --danger-bg: #3c2422; --success: #81c995;
@@ -39,4 +39,21 @@
   --success: light-dark(#256849, #98d7b1);
   --overlay: #13102280;
   --shadow: #16102630;
+}
+
+:root[data-design-theme='console'] {
+  --background: light-dark(#e4e9dc, #171b19);
+  --surface: light-dark(#f5f8ee, #212824);
+  --text: light-dark(#202922, #e8eee5);
+  --muted: light-dark(#4a594e, #a9b9af);
+  --line: light-dark(#a3ada0, #4a5750);
+  --accent: light-dark(#9f311b, #ffab83);
+  --accent-text: light-dark(#ffffff, #2c130b);
+  --soft: light-dark(#dce4d5, #2d3831);
+  --focus: light-dark(#a3381b, #ffc390);
+  --danger: light-dark(#8a2031, #ffafba);
+  --danger-bg: light-dark(#f2dade, #48262e);
+  --success: light-dark(#266141, #a5d4ad);
+  --overlay: #10191480;
+  --shadow: #10191440;
 }

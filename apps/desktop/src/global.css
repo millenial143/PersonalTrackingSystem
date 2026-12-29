@@ -11,8 +11,8 @@ code { font-size: .9em; }
 h1, h2, p { margin: 0; }
 .appearanceWarning { position: fixed; z-index: 11000; bottom: 12px; left: 12px; max-width: min(680px, calc(100vw - 24px)); max-height: 120px; overflow: auto; margin: 0; padding: 10px 14px; border: 1px solid var(--danger); border-radius: 7px; color: var(--danger); background: var(--danger-bg); font-size: 12px; }
 
-:root[data-design-theme='redesign'] { accent-color: var(--accent); caret-color: var(--accent); }
-:root[data-design-theme='redesign'] ::selection { color: var(--accent-text); background: var(--accent); }
+:root:is([data-design-theme='redesign'], [data-design-theme='console']) { accent-color: var(--accent); caret-color: var(--accent); }
+:root:is([data-design-theme='redesign'], [data-design-theme='console']) ::selection { color: var(--accent-text); background: var(--accent); }
 
 :where(input:not([type]), input:is([type=text], [type=search], [type=password], [type=number], [type=url], [type=date]), textarea, select) {
   min-width: 0;
