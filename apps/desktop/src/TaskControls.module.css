@@ -6,3 +6,12 @@
 .rowDelete { margin-left: 0; flex: 0 0 auto; padding: .4rem; border-color: transparent; }
 .outcomeHint { margin: 0; font-size: .85rem; opacity: .75; }
 @media (max-width: 600px) { .saveActions { flex: 1 1 100%; } }
+
+:global([data-design-theme='redesign']) .actions > .deleteButton {
+  border-color: transparent;
+  color: var(--muted);
+}
+:global([data-design-theme='redesign']) .actions > .deleteButton:hover:not(:disabled),
+:global([data-design-theme='redesign']) .actions > .deleteButton:focus-visible {
+  color: var(--danger);
+}

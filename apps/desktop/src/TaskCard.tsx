@@ -165,7 +165,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
               {base.task.created_at && <p><time dateTime={base.task.created_at}>Создана: {new Date(base.task.created_at).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time></p>}
               {completedAt && <p><time dateTime={completedAt}>Завершена: {new Date(completedAt).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time></p>}
               <h1 id="task-page-heading" ref={headingRef} tabIndex={-1} aria-label={title.trim() || 'Без названия'}>
-                {!writable ? <span>{title.trim() || 'Без названия'}</span> : editingTitle ? <textarea ref={titleInputRef} id="card-title" aria-label="Название" rows={1} className={styles.inlineTitleEditor} value={title} disabled={!writable || createChild.isPending || deleteBusy}
+                {!writable ? <span>{title.trim() || 'Без названия'}</span> : editingTitle ? <><Pencil size={15} aria-hidden="true" className={styles.titleEditingMark} /><textarea ref={titleInputRef} id="card-title" aria-label="Название" rows={1} className={styles.inlineTitleEditor} value={title} disabled={!writable || createChild.isPending || deleteBusy}
                   onChange={event => setTitle(event.target.value.replace(/[\r\n]+/g, ' '))}
                   onBlur={() => setEditingTitle(false)}
                   onKeyDown={event => {
@@ -175,7 +175,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) return;
                     event.preventDefault(); event.stopPropagation();
                     restoreTitleFocus.current = true; setEditingTitle(false);
-                  }} /> : <button ref={titleButtonRef} type="button" className={styles.editableTitle} disabled={!writable || createChild.isPending || deleteBusy} aria-label="Редактировать название" onClick={() => setEditingTitle(true)}>
+                  }} /></> : <button ref={titleButtonRef} type="button" className={styles.editableTitle} disabled={!writable || createChild.isPending || deleteBusy} aria-label="Редактировать название" onClick={() => setEditingTitle(true)}>
                   <span>{title.trim() || 'Без названия'}</span><Pencil size={18} aria-hidden="true" />
                 </button>}
               </h1>

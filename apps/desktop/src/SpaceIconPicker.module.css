@@ -1,0 +1,23 @@
+.grid[role='menu'] {
+  display: grid;
+  grid-template-columns: repeat(4, 36px);
+  gap: 3px;
+  width: max-content;
+  padding: 6px;
+}
+.grid button[role='menuitemradio'] {
+  display: grid;
+  place-items: center;
+  height: 36px;
+  padding: 0;
+  color: var(--muted);
+}
+.grid button[aria-checked='true'] {
+  background: var(--soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.grid button[role='menuitemradio']:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}

@@ -308,6 +308,21 @@
 .todayEmpty h2 { margin-bottom: 4px; font-size: 16px; font-weight: 600; }
 .todayEmpty p { color: var(--muted); font-size: 13px; }
 
+:global([data-design-theme='redesign']) .treeProjectRow .projectButton {
+  gap: 7px;
+  padding: 7px 5px;
+  line-height: 1.35;
+}
+:global([data-design-theme='redesign']) .treeProjectRow .projectButton > span:first-of-type {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:global([data-design-theme='redesign']) .treeBranch { margin-left: 6px; padding-left: 5px; }
+
 .cardFlags { display: contents; }
 :global([data-design-theme='redesign']) .cardFlags {
   display: flex;
@@ -437,4 +452,45 @@
 @media (min-width: 1150px) {
   :global([data-design-theme='redesign']) .todayDashboard { margin-top: 0; }
   :global([data-design-theme='redesign']) .todayDashboard .dashboardSection:first-child { border-top: 0; }
+}
+
+.titleEditingMark { display: none; }
+:global([data-design-theme='redesign']) .taskHeading h1:has(.inlineTitleEditor) {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+:global([data-design-theme='redesign']) .titleEditingMark {
+  display: block;
+  flex: none;
+  order: 1;
+  color: var(--muted);
+}
+:global([data-design-theme='redesign']) .inlineTitleEditor {
+  width: auto;
+  min-width: 0;
+  flex: 1;
+}
+:global([data-design-theme='redesign']) .inlineTitleEditor:focus-visible { box-shadow: none; }
+:global([data-design-theme='redesign']) .taskHeading h1:has(.inlineTitleEditor:focus-visible) .titleEditingMark { color: var(--accent); }
+:global([data-design-theme='redesign']) .editableTitle { width: fit-content; max-width: 100%; }
+:global([data-design-theme='redesign']) .taskPage button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+:global([data-design-theme='redesign']) .taskMetadata .repeatLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+:global([data-design-theme='redesign']) .recurrenceSettings:has(> :only-child) { width: calc(50% - 8px); }
+:global([data-design-theme='redesign']) .taskMetadata .dateClearButton {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+:global([data-design-theme='redesign']) .taskMetadata .dateClearButton:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--soft);
 }

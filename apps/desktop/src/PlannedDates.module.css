@@ -9,3 +9,27 @@
 .weekday { text-align: center; font-size: .75rem; opacity: .7; }
 .calendar .selected { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .hint { font-size: .75rem; opacity: .75; margin: .4rem 0 0; }
+
+:global([data-design-theme='redesign']) .actions input {
+  flex: 1 1 8rem;
+  height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 12px;
+}
+:global([data-design-theme='redesign']) .actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  min-height: 32px;
+  border-color: transparent;
+  color: var(--muted);
+}
+:global([data-design-theme='redesign']) .actions button:hover:not(:disabled),
+:global([data-design-theme='redesign']) .actions button[aria-expanded='true'] {
+  color: var(--text);
+  background: var(--soft);
+}
