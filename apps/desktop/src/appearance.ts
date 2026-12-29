@@ -46,7 +46,25 @@ export function reloadAppearance(): Promise<void> {
   return reloading;
 }
 
+const designThemeKey = 'pts.design-theme';
+export type DesignTheme = 'classic' | 'redesign';
+
+export function readDesignTheme(): DesignTheme {
+  try {
+    return window.localStorage.getItem(designThemeKey) === 'redesign' ? 'redesign' : 'classic';
+  } catch { return 'classic'; }
+}
+
+export function saveDesignTheme(theme: DesignTheme): void {
+  window.localStorage.setItem(designThemeKey, theme);
+  document.documentElement.dataset.designTheme = theme;
+}
+
 export function initializeAppearance(): void {
+  document.documentElement.dataset.designTheme = readDesignTheme();
+  window.addEventListener('storage', event => {
+    if (event.key === designThemeKey || event.key === null) document.documentElement.dataset.designTheme = readDesignTheme();
+  });
   void reloadAppearance();
   // Returning from an external editor applies the updated file without restarting.
   window.addEventListener('focus', () => { void reloadAppearance(); });

@@ -7,6 +7,7 @@ import type { DatabaseInfo } from '../../../packages/contracts';
 import { adoptDatabaseContext, changeDatabase, chooseDatabaseFile, getDatabase, isDesktop, normalizeError } from './bridge';
 import { DiscardDialog, InstructionsEditor } from './ProjectInstructions';
 import styles from './App.module.css';
+import { DesignThemeSettings } from './DesignThemeSettings';
 import { TaskDisplaySettings } from './TaskDisplaySettings';
 import { SyncSettings } from './SyncSettings';
 import { SettingsLeaveContext } from './settingsLeave';
@@ -180,7 +181,7 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
   const panels: Record<SectionId, ReactNode> = {
     database: <DatabaseSettings database={database} onChanged={onChanged} beforeSwitch={switchDatabase} onBusyChange={setDatabaseBusy} disabled={editorBusy || syncBusy} />,
     sync: <SyncSettings focusConflicts={open && openConflicts ? 1 : undefined} disabled={databaseBusy || editorBusy} onBusyChange={setSyncBusy} onDirtyChange={setSyncDirty} onDatabaseChanged={onChanged} beforeRestore={switchDatabase} />,
-    interface: <><TaskDisplaySettings disabled={busy} onDirtyChange={setDisplayDirty} /><TooltipSettings disabled={busy} />
+    interface: <><DesignThemeSettings disabled={busy} /><TaskDisplaySettings disabled={busy} onDirtyChange={setDisplayDirty} /><TooltipSettings disabled={busy} />
       {isDesktop && <label>При закрытии окна
         <select value={windowClosePreference} disabled={busy} onChange={event => saveWindowClosePreference(event.target.value as WindowClosePreference)}>
           <option value="ask">Спрашивать</option>
