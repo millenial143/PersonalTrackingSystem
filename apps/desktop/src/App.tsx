@@ -1,3 +1,4 @@
+import orbit from './OrbitNavigation.module.css';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { FormEvent, Ref } from 'react';
@@ -60,6 +61,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
   const now = useCalendarClock();
+  const dateParts = overview === 'today' ? new Intl.DateTimeFormat('ru-RU', { weekday: 'long', month: 'long', day: 'numeric', timeZone: timezone }).formatToParts(now) : [];
   const [futureOpen, setFutureOpen] = useState(false);
   const [activeOpen, setActiveOpen] = useState(true);
   const [completedOpen, setCompletedOpen] = useState(false);
@@ -434,8 +436,12 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   return <SyncExitGuard requestLeave={requestPageChange} pendingWrites={operationsPending} trayAvailable={tray.data === true}>
     {movePending && <p className={styles.moveProjectStatus} role="status">Переносим задачу…</p>}
     <TaskDragProvider disabled={writing || !canWrite} onDrop={dropTask} onProjectDrop={transferTask}><div className={styles.app} inert={validatingActivation || movePending}>
-    <aside className={styles.sidebar} aria-label="Пространства">
-      <div className={styles.brand}><span className={styles.brandMark}><Check size={20} /></span><span>Personal Tracking System</span></div>
+    <aside className={`${styles.sidebar} ${orbit.rail}`} aria-label="Пространства">
+      <div className={styles.brand}><span className={`${styles.brandMark} ${orbit.brandIcon}`} aria-hidden="true"><Check size={20} />
+        <svg className={orbit.mark} width="34" height="34" viewBox="0 0 34 34" fill="none">
+          <circle cx="17" cy="17" r="8" fill="currentColor" />
+          <ellipse cx="17" cy="17" rx="16" ry="5.6" transform="rotate(-35 17 17)" stroke="currentColor" strokeWidth="1.6" />
+        </svg></span><span>Personal Tracking System</span></div>
       <nav className={styles.overviewNav} aria-label="Общие представления">
         {([['today', Sun], ['upcoming', CalendarDays], ['all', ListTodo]] as const).map(([view, Icon]) => <button key={view} type="button" className={`${styles.projectButton} ${overview === view ? styles.selected : ''}`} aria-current={overview === view ? 'page' : undefined} disabled={navigationDisabled} onClick={() => selectOverview(view)}><Icon size={18} /><span>{overviewNames[view]}</span></button>)}
       </nav>
@@ -450,7 +456,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       </nav>
       <button type="button" className={styles.connectButton} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
       {databaseSession && <button type="button" ref={settingsButtonRef} className={styles.connectButton} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
-      <div className={styles.sidebarFooter}><span className={styles.localDot} />На вашем устройстве</div>
+      <div className={`${styles.sidebarFooter} ${orbit.railFooter}`}><span className={styles.localDot} />На вашем устройстве</div>
     </aside>
     <main className={styles.main}>
       {moveError && <ErrorMessage error={moveError} />}
@@ -480,7 +486,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
         <div className={styles.headerTitle}>
           {overview !== 'today' && <p className={styles.eyebrow}>{overview ? 'ОБЩИЙ ОБЗОР' : 'ПРОЕКТ'}</p>}
           <h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1>
-          {overview === 'today' && <time dateTime={calendarDay(now, timezone)}>{new Intl.DateTimeFormat('ru-RU', { weekday: 'long', month: 'long', day: 'numeric', timeZone: timezone }).format(now)}</time>}
+          {overview === 'today' && <time dateTime={calendarDay(now, timezone)} aria-label={dateParts.map(part => part.value).join('')}>{dateParts.map((part, index) => <span key={index} data-part={part.type}>{part.value}</span>)}</time>}
         </div>
         <button id="refresh-tasks-button" type="button" className={styles.iconButton} aria-label="Обновить задачи" title="Обновить задачи" disabled={writing || manualRefreshing} onClick={() => { changeOrder.reset(); void refresh(); }}><RefreshCw size={18} className={manualRefreshing ? styles.spinning : ''} /></button>
         <div className={styles.createTaskActions}>

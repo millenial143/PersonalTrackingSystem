@@ -10,7 +10,7 @@
 /* Explicit light wins over the OS preference. Custom themes inherit this palette. */
 :root[data-color-scheme='light'] { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-color-scheme='light']):not([data-color-scheme='dark']) {
+  :root:not([data-design-theme='redesign']):not([data-color-scheme='light']):not([data-color-scheme='dark']) {
     --background: #151c19; --surface: #1e2823; --text: #edf4ef; --muted: #a5b7ab;
     --line: #35473c; --accent: #9bd7ae; --accent-text: #102719; --soft: #243b2d;
     --focus: #9bd7ae; --danger: #ffc5bd; --danger-bg: #3c2422; --success: #81c995;
@@ -21,4 +21,22 @@
   --background: #151c19; --surface: #1e2823; --text: #edf4ef; --muted: #a5b7ab;
   --line: #35473c; --accent: #9bd7ae; --accent-text: #102719; --soft: #243b2d;
   --focus: #9bd7ae; --danger: #ffc5bd; --danger-bg: #3c2422; --success: #81c995;
+}
+
+/* The client can set individual palette values inline from appearance.json. */
+:root[data-design-theme='redesign'] {
+  --background: light-dark(#f7f6f2, #191821);
+  --surface: light-dark(#fffefa, #22212d);
+  --text: light-dark(#262335, #f3eff8);
+  --muted: light-dark(#625e70, #b9b3c5);
+  --line: light-dark(#d5d1da, #444050);
+  --accent: light-dark(#59439a, #c2b0ff);
+  --accent-text: light-dark(#ffffff, #221635);
+  --soft: light-dark(#ebe6f5, #322b43);
+  --focus: light-dark(#7056b6, #ccb8ff);
+  --danger: light-dark(#a02e43, #ffabb7);
+  --danger-bg: light-dark(#fbe9ec, #41242e);
+  --success: light-dark(#256849, #98d7b1);
+  --overlay: #13102280;
+  --shadow: #16102630;
 }

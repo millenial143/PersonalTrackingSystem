@@ -22,7 +22,7 @@ export function DesignThemeSettings({ disabled }: { disabled: boolean }) {
       } catch { setError(true); }
     }}>
       <option value="classic">Классическая</option>
-      <option value="redesign">Новая (в разработке)</option>
+      <option value="redesign">Орбита</option>
     </select>
     {error && <p role="alert" className={styles.fieldError}>Не удалось сохранить тему на этом устройстве.</p>}
   </section>;

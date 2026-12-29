@@ -1,0 +1,42 @@
+:global([data-design-theme='redesign']) .rail {
+  color-scheme: dark;
+  --background: #312944;
+  --surface: #231e32;
+  --text: #f5efff;
+  --muted: #c4bbd5;
+  --line: #524761;
+  --accent: #e4d8ff;
+  --accent-text: #271d35;
+  --soft: #433653;
+  --focus: #dfc5ff;
+  --danger: #ffb6c4;
+  --danger-bg: #472e3e;
+  color: var(--text);
+  background: radial-gradient(ellipse at 2% 0%, #493355 0%, transparent 48%),
+    linear-gradient(165deg, #30283e, #211e31 56%, #1b1929);
+  scrollbar-color: #675a79 #242031;
+  border-color: #372c45;
+}
+
+.mark { display: none; }
+:global([data-design-theme='redesign']) .brandIcon {
+  background: transparent;
+  color: #ead9ff;
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+:global([data-design-theme='redesign']) .brandIcon > svg:first-child { display: none; }
+:global([data-design-theme='redesign']) .mark { display: block; }
+:global([data-design-theme='redesign']) .rail nav button[aria-current='page'] {
+  background: #d8c7f1;
+  color: #2e2043;
+}
+:global([data-design-theme='redesign']) .rail nav button[aria-current='page'] svg { color: inherit; }
+:global([data-design-theme='redesign']) .railFooter {
+  margin-top: auto;
+  padding-top: 21px;
+  padding-bottom: 5px;
+  letter-spacing: .025em;
+}
+:global([data-design-theme='redesign']) .railFooter > span { background: #b7cba8; }

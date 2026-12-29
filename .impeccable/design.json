@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-29",
+  "title": "PTS Desktop · Орбита",
+  "extensions": {
+    "breakpoints": [
+      {
+        "name": "agenda-columns",
+        "value": "1150px"
+      }
+    ],
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Фиолетовый",
+        "canonical": "#59439a"
+      }
+    }
+  },
+  "narrative": {
+    "northStar": "Рабочий ежедневник с тёмным указателем проектов"
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "359ca81f251ddb9b62b7c8300850cb06e3f01b4821d8bf67cea5aa2aaffe08f1"
+  }
+}

@@ -98,3 +98,20 @@
   .tabIcon { display: none; }
   .panel { padding-inline: 16px; }
 }
+
+:global([data-design-theme='redesign']) .header {
+  background: var(--surface);
+  padding-top: 28px;
+}
+:global([data-design-theme='redesign']) .header h2 { letter-spacing: -.025em; font-size: 26px; }
+:global([data-design-theme='redesign']) .tabs {
+  background: var(--surface);
+  gap: 3px;
+  padding-bottom: 0;
+}
+:global([data-design-theme='redesign']) .tab {
+  border-radius: 4px 4px 0 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+:global([data-design-theme='redesign']) .tab[aria-selected="true"] { border-color: var(--accent); }

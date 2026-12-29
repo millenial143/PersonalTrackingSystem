@@ -307,3 +307,93 @@
 .todayEmpty { padding: 25px 24px; }
 .todayEmpty h2 { margin-bottom: 4px; font-size: 16px; font-weight: 600; }
 .todayEmpty p { color: var(--muted); font-size: 13px; }
+
+/* Orbit uses the main page as a daybook: a dated masthead and ruled entries. */
+:global([data-design-theme='redesign']) .header {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  row-gap: 12px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+:global([data-design-theme='redesign']) .headerTitle { flex: 1 1 220px; }
+:global([data-design-theme='redesign']) .header h1,
+:global([data-design-theme='redesign']) .taskHeading h1 {
+  font-size: clamp(26px, 3.1vw, 42px);
+  font-weight: 600;
+  line-height: 1.12;
+}
+:global([data-design-theme='redesign']) .todayHeader h1 {
+  font-size: 15px;
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: normal;
+}
+:global([data-design-theme='redesign']) .todayHeader time {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  width: fit-content;
+  margin-top: 12px;
+  gap: 0 12px;
+  align-items: center;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+:global([data-design-theme='redesign']) .todayHeader time [data-part='day'] {
+  grid-area: 1 / 1 / 3;
+  font: 500 clamp(54px, 6vw, 84px)/.95 var(--font-family);
+  letter-spacing: -.04em;
+  color: var(--text);
+}
+:global([data-design-theme='redesign']) .todayHeader time [data-part='month'] {
+  grid-area: 1 / 2;
+  align-self: end;
+  font-size: 21px;
+  color: var(--text);
+}
+:global([data-design-theme='redesign']) .todayHeader time [data-part='weekday'] {
+  grid-area: 2 / 2;
+  align-self: start;
+  margin-top: 2px;
+  font-size: 14px;
+}
+:global([data-design-theme='redesign']) .todayHeader time [data-part='literal'] { display: none; }
+:global([data-design-theme='redesign']) .sectionHeading {
+  justify-content: space-between;
+  padding-block: 0 9px;
+  border-bottom: 1px solid var(--line);
+}
+:global([data-design-theme='redesign']) .sectionHeading h2 { font-size: 16px; }
+:global([data-design-theme='redesign']) .sectionHeading .count { font-variant-numeric: tabular-nums; }
+:global([data-design-theme='redesign']) .todayDashboard { margin-top: 28px; }
+:global([data-design-theme='redesign']) .todayDashboard .dashboardSection { margin-bottom: 32px; }
+:global([data-design-theme='redesign']) .todayDashboard .tasks {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+:global([data-design-theme='redesign']) .todayDashboard .dashboardRow {
+  border-radius: 0;
+  padding: 12px 4px;
+}
+:global([data-design-theme='redesign']) .todayEmpty {
+  padding: clamp(22px, 4vw, 48px) 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+:global([data-design-theme='redesign']) .todayEmpty h2 { font-size: 22px; margin-bottom: 8px; }
+:global([data-design-theme='redesign']) .taskNumber { font-variant-numeric: tabular-nums; color: var(--muted); }
+:global([data-design-theme='redesign']) .taskCardHeader { padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+:global([data-design-theme='redesign']) .cardDescription { line-height: 1.6; }
+@media (min-width: 1150px) {
+  :global([data-design-theme='redesign']) .todayDashboard .dashboardSection {
+    display: grid;
+    grid-template-columns: minmax(140px, 21%) minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+    border-top: 1px solid var(--line);
+  }
+  :global([data-design-theme='redesign']) .todayDashboard .sectionHeading { padding-top: 14px; border: 0; }
+}
