@@ -357,8 +357,11 @@
 .todayDashboard .dashboardRow:first-child { border-radius: 11px 11px 0 0; }
 .todayDashboard .dashboardRow:last-child { border-radius: 0 0 11px 11px; border-bottom: 0; }
 .todayDashboard .dashboardRow:only-child { border-radius: 11px; }
-.todayDashboard .taskTitle { max-width: 100%; font-weight: 600; }
-.todayDashboard .taskTitleText { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.todayDashboard .taskTitle { font-weight: 600; }
+.todayDashboard .taskTitle,
+:global([data-design-theme='console']) .dashboardTaskBody .taskTitle { max-width: 100%; }
+.todayDashboard .taskTitleText,
+:global([data-design-theme='console']) .dashboardTaskBody .taskTitleText { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .todayDashboard .dashboardMeta { gap: 2px 12px; margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .todayEmpty { padding: 25px 24px; }
 .todayEmpty h2 { margin-bottom: 4px; font-size: 16px; font-weight: 600; }
@@ -591,23 +594,21 @@
 }
 :global([data-design-theme='console']) .headerTitle { flex: 1 1 260px; margin: 0; }
 :global([data-design-theme='console']) .headerTitle > .eyebrow { display: none; }
-:global([data-design-theme='console']) .header[data-overview='today'] {
-  --afisha-heading-font: 'Afisha Neucha', var(--afisha-display-font);
+:global([data-design-theme='console']) .header[data-overview='upcoming'] {
+  --afisha-heading-font: 'Afisha Jost', var(--font-family);
 }
 :global([data-design-theme='console']) .header[data-overview='all'] {
-  --afisha-heading-font: 'Afisha Rubik Dirt', var(--afisha-display-font);
+  --afisha-heading-font: 'Afisha Onest', var(--font-family);
 }
 :global([data-design-theme='console']) .header h1,
 :global([data-design-theme='console']) .taskHeading h1 {
-  font: 400 clamp(32px, 3.7vw, 54px)/1.08 var(--afisha-heading-font);
+  font: 600 clamp(32px, 3.7vw, 54px)/1.1 var(--afisha-heading-font);
   overflow-wrap: anywhere;
 }
 :global([data-design-theme='console']) .todayHeader {
   border-top: 0;
   padding-top: 0;
 }
-:global([data-design-theme='console']) .todayHeader h1 { font-size: clamp(43px, 5.3vw, 76px); }
-:global([data-design-theme='console']) .header[data-overview='all'] h1 { font-size: clamp(30px, 3.5vw, 50px); }
 :global([data-design-theme='console']) .todayHeader .headerTitle {
   display: flex;
   align-items: center;

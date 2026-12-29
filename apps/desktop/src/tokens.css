@@ -42,26 +42,26 @@
 }
 
 @font-face {
-  font-family: 'Afisha Neucha';
-  src: url('./assets/afisha-neucha.woff2') format('woff2');
+  font-family: 'Afisha Commissioner';
+  src: url('./assets/afisha-commissioner.woff2') format('woff2');
   font-style: normal;
-  font-weight: 400;
+  font-weight: 600;
   font-display: swap;
 }
 
 @font-face {
-  font-family: 'Afisha Uneven';
-  src: url('./assets/afisha-underdog.woff2') format('woff2');
+  font-family: 'Afisha Jost';
+  src: url('./assets/afisha-jost.woff2') format('woff2');
   font-style: normal;
-  font-weight: 400;
+  font-weight: 600;
   font-display: swap;
 }
 
 @font-face {
-  font-family: 'Afisha Rubik Dirt';
-  src: url('./assets/afisha-rubik-dirt.woff2') format('woff2');
+  font-family: 'Afisha Onest';
+  src: url('./assets/afisha-onest.woff2') format('woff2');
   font-style: normal;
-  font-weight: 400;
+  font-weight: 600;
   font-display: swap;
 }
 
@@ -81,5 +81,5 @@
   --overlay: #1725288c;
   --shadow: #1524283b;
   --afisha-display-font: Georgia, 'Liberation Serif', 'Times New Roman', serif;
-  --afisha-heading-font: 'Afisha Uneven', var(--afisha-display-font);
+  --afisha-heading-font: 'Afisha Commissioner', var(--font-family);
 }
