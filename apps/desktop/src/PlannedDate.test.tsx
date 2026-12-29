@@ -21,7 +21,7 @@ function mount(options: { canWrite?: boolean; timezone?: string; backLabel?: str
   const ui = render(<QueryClientProvider client={client}><TaskCard view={structuredClone(stored)} views={[structuredClone(stored)]} canWrite={options.canWrite ?? true} hasMore={false} loadingMore={false} loadMore={() => {}} onNavigate={onNavigate} navigationRef={navigationRef} projectName="Проект" timezone={options.timezone ?? 'Asia/Yekaterinburg'} backLabel={options.backLabel} /></QueryClientProvider>);
   return { ...ui, client, onNavigate };
 }
-const planned = () => screen.getByLabelText('Плановая дата (необязательно)');
+const planned = () => screen.getByLabelText('Плановая дата');
 function selectPlan(day: string) {
   fireEvent.click(planned());
   const previous = screen.queryByRole('button', { pressed: true });
@@ -56,7 +56,7 @@ describe('planned date in task card', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['dashboard'] });
     ui.unmount(); mount();
     expect(planned()).toHaveTextContent('05.12.2026');
-    expect(screen.getByLabelText('Дедлайн (необязательно)')).toHaveTextContent('10.12.2026');
+    expect(screen.getByLabelText('Дедлайн')).toHaveTextContent('10.12.2026');
     selectPlan('06.12.2026');
     save(); await saved(2);
     expect(api.patchTask.mock.calls[1][1]).toEqual({ planned_on: '2026-12-06' });
@@ -127,7 +127,7 @@ describe('planned date in task card', () => {
     await user.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
     await saved(2);
     expect(planned()).toHaveTextContent('Выбрать дату');
-    expect(screen.getByLabelText('Дедлайн (необязательно)')).toHaveTextContent('20.12.2026');
+    expect(screen.getByLabelText('Дедлайн')).toHaveTextContent('20.12.2026');
     expect(api.patchTask.mock.calls[1][0].etag).toBe('external');
     expect(api.patchTask.mock.calls[1][1]).toEqual({ planned_on: null });
     expect(stored.task.due).toEqual({ kind: 'date', date: '2026-12-20' });
@@ -152,7 +152,7 @@ it('autosaves painted dates with unrelated extensions and preserves them after a
   stored.task.planned_on = '2026-12-01';
   stored.task.extensions = { custom: 'preserve' };
   mount();
-  fireEvent.click(screen.getByLabelText('Плановая дата (необязательно)'));
+  fireEvent.click(screen.getByLabelText('Плановая дата'));
   fireEvent.mouseDown(screen.getByRole('button', { name: '07.12.2026' }), { button: 0 });
   fireEvent.mouseEnter(screen.getByRole('button', { name: '09.12.2026' }));
   fireEvent.mouseUp(window);
@@ -201,7 +201,7 @@ it('rebases dirty multiple dates onto an external version without erasing its ot
   stored.task.planned_on = '2026-12-01';
   stored.task.extensions = { custom: 'old', 'pts.planned_dates': ['2026-12-01', '2026-12-03'] };
   const ui = mount(); await waitFor(() => expect(api.getTask).toHaveBeenCalled());
-  fireEvent.click(screen.getByLabelText('Плановая дата (необязательно)'));
+  fireEvent.click(screen.getByLabelText('Плановая дата'));
   fireEvent.mouseDown(screen.getByRole('button', { name: '07.12.2026' }), { button: 0 }); fireEvent.mouseUp(window);
   stored = { ...stored, etag: 'fresh-multi', task: { ...stored.task, planned_on: '2026-12-02', extensions: { custom: 'fresh', remote: true, 'pts.planned_dates': ['2026-12-02', '2026-12-04'] } } };
   await act(async () => { await ui.client.invalidateQueries({ queryKey: ['task'] }); });

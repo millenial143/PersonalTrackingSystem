@@ -204,24 +204,22 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                   <Tooltip content="Требует вашего участия: агент не сможет выполнить её самостоятельно."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={forUser} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setForUser(event.target.checked)} />Задача для пользователя</label></Tooltip>
                   <Tooltip content="Создана агентом. Пометку можно изменить вручную."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={fromAgent} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setFromAgent(event.target.checked)} />Задача от агента</label></Tooltip>
                 </div>
-                <div className={`${styles.taskMetadataRow} ${styles.compactDates}`}>
-                  {recurrence ? <NextRecurrenceDate day={nextRepeatDay} /> : <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
-                    <label htmlFor="card-planned">Плановая дата (необязательно)</label>
-                    <DatePicker value={plannedDates} onChange={setPlannedDates} disabled={!writable || createChild.isPending || deleteBusy} />
-                  </div>}
-                  <div className={styles.taskDeadline}>
-                    <label htmlFor="card-due">Дедлайн (необязательно)</label>
-                    {preservedDatetime && draft.due?.kind === 'datetime' ? <div className={styles.dateActions}>
-                      <p className={styles.agentHint}>{new Date(draft.due.at).toLocaleString('ru-RU', { timeZone: draft.due.timezone })} · {draft.due.timezone}</p>
-                      <button tabIndex={-1} type="button" className={styles.secondary} disabled={!writable || createChild.isPending || deleteBusy} onClick={() => { setDate(''); }}>Заменить на дату</button>
-                      <button tabIndex={-1} type="button" className={`${styles.dateClearButton} ${styles.dateClearPopulated}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button>
-                    </div> : <DatePicker deadline value={date ? [date] : []} onChange={days => setDate(days[0] ?? '')} disabled={!writable || createChild.isPending || deleteBusy} />}
-                  </div>
+                {recurrence ? <NextRecurrenceDate day={nextRepeatDay} /> : <div className={styles.taskDeadline}>
+                  <label htmlFor="card-planned">Плановая дата</label>
+                  <DatePicker value={plannedDates} onChange={setPlannedDates} disabled={!writable || createChild.isPending || deleteBusy} />
+                </div>}
+                <div className={styles.taskDeadline}>
+                  <label htmlFor="card-due">Дедлайн</label>
+                  {preservedDatetime && draft.due?.kind === 'datetime' ? <div className={styles.dateActions}>
+                    <p className={styles.agentHint}>{new Date(draft.due.at).toLocaleString('ru-RU', { timeZone: draft.due.timezone })} · {draft.due.timezone}</p>
+                    <button tabIndex={-1} type="button" className={styles.secondary} disabled={!writable || createChild.isPending || deleteBusy} onClick={() => { setDate(''); }}>Заменить на дату</button>
+                    <button tabIndex={-1} type="button" className={`${styles.dateClearButton} ${styles.dateClearPopulated}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button>
+                  </div> : <DatePicker deadline value={date ? [date] : []} onChange={days => setDate(days[0] ?? '')} disabled={!writable || createChild.isPending || deleteBusy} />}
                 </div>
               </div>
               <div className={styles.cardProperties}>
                 {!occurrence && (base.task.source
-                  ? <p className={styles.agentHint}>Повторение календарной задачи задаётся в календаре.</p>
+                  ? <p className={`${styles.agentHint} ${styles.recurrenceHint}`}>Повторение календарной задачи задаётся в календаре.</p>
                   : <RecurrenceSettings rule={recurrence} timezone={timezone} now={now} planned={plannedDates[0]}
                       disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (base.task.status === 'canceled' && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
                 <div className={styles.taskDeadline}>

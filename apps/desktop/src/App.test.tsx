@@ -491,11 +491,11 @@ describe('Task card', () => {
     const user = userEvent.setup(); mount(); await ready();
     await user.click(await screen.findByRole('button', { name: 'Карточка' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Проверить результат');
-    fireEvent.click(screen.getByLabelText('Дедлайн (необязательно)'));
+    fireEvent.click(screen.getByLabelText('Дедлайн'));
     fireEvent.click(screen.getByRole('button', { name: '20.12.2026' }));
     await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledWith(expect.objectContaining({ etag: 'etag-one' }), { description: 'Проверить результат', due: { kind: 'date', date: '2026-12-20' } }, expect.any(String)));
-    await user.click(screen.getByLabelText('Дедлайн (необязательно)'));
+    await user.click(screen.getByLabelText('Дедлайн'));
     await user.click(screen.getByRole('button', { name: 'Убрать дедлайн' }));
     await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask.mock.calls[1][1]).toEqual({ due: null }));
@@ -548,7 +548,7 @@ describe('Task card concurrency and drafts', () => {
     await user.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
     expect(screen.getByRole('heading', { name: 'Новое название извне', level: 1 })).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Моя правка');
-    expect(screen.getByLabelText('Дедлайн (необязательно)')).toHaveTextContent('03.01.2027');
+    expect(screen.getByLabelText('Дедлайн')).toHaveTextContent('03.01.2027');
     await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
     expect(api.patchTask.mock.calls[1][0].etag).toBe('latest-etag');
@@ -1134,11 +1134,14 @@ describe('A77 compact project task metadata', () => {
   it('groups the card date controls before category and parent below the user checkbox', async () => {
     taskViews = [task('Карточка')]; const user = userEvent.setup(); mount(); await ready();
     await user.click(screen.getByRole('button', { name: 'Карточка' }));
-    const planGroup = screen.getByLabelText('Плановая дата (необязательно)').closest('[class*="taskDeadline"]')!.parentElement!;
+    const planGroup = screen.getByLabelText('Плановая дата').closest('[class*="taskDeadline"]')!.parentElement!;
     const categoryGroup = screen.getByLabelText('Категория задачи').closest<HTMLElement>('[class*="cardProperties"]')!;
-    expect(within(planGroup).getByLabelText('Дедлайн (необязательно)')).toBeVisible();
+    expect(within(planGroup).getByLabelText('Дедлайн')).toBeVisible();
     expect(within(categoryGroup).getByLabelText('Родительская задача')).toBeVisible();
     expect(planGroup.compareDocumentPosition(categoryGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Задача для пользователя' }).compareDocumentPosition(planGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const userFlag = within(planGroup).getByRole('checkbox', { name: 'Задача для пользователя' });
+    const agentFlag = within(planGroup).getByRole('checkbox', { name: 'Задача от агента' });
+    expect(userFlag.compareDocumentPosition(agentFlag) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(agentFlag.compareDocumentPosition(screen.getByLabelText('Плановая дата')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

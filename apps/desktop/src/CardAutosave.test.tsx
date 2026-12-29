@@ -194,7 +194,7 @@ describe('recurring tasks in the card', () => {
     const apply = () => screen.getByRole('button', { name: 'Применить' });
     open();
     fireEvent.change(mode(), { target: { value: 'interval' } });
-    expect(screen.getByLabelText('Плановая дата (необязательно)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Плановая дата')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Интервал в днях' }), { target: { value: '' } });
     expect(apply()).toBeDisabled();
     await tick();
@@ -204,7 +204,7 @@ describe('recurring tasks in the card', () => {
     expect(mode()).toHaveValue('off');
     fireEvent.change(mode(), { target: { value: 'interval' } });
     fireEvent.click(apply());
-    expect(screen.queryByLabelText('Плановая дата (необязательно)')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Плановая дата')).not.toBeInTheDocument();
     await tick();
     expect(api.patchTask.mock.calls[0][1]).toEqual({ extensions: {
       custom: 'keep', 'ltt.requires_user': true, 'pts.recurrence': { kind: 'interval', every_days: 1, start_on: '2026-12-17', timezone },
