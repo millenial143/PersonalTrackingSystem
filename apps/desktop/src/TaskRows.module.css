@@ -12,11 +12,6 @@
 :global([data-design-theme='redesign']) .row:hover {
   background-color: color-mix(in srgb, var(--soft) 58%, transparent);
 }
-:global([data-design-theme='redesign']) .row button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: 3px;
-}
 :global([data-design-theme='redesign']) .row .status {
   color: var(--muted);
   border: none;

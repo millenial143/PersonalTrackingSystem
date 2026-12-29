@@ -17,7 +17,6 @@
 .actions svg { color: var(--muted); }
 .actions button:hover:not(:disabled), .actions button[aria-expanded='true'] { background: var(--soft); }
 .calendar .clear { margin-top: .5rem; color: var(--muted); border: none; }
-.actions button:focus-visible, .calendar button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .calendar {
   position: fixed;
   z-index: 90;

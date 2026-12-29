@@ -74,5 +74,4 @@
   color: var(--text);
   background: var(--soft);
 }
-:global([data-design-theme='redesign']) .rail :focus-visible { outline-offset: -2px; }
 :global([data-design-theme='redesign']) .railFooter { margin-top: 8px; padding-top: 10px; }

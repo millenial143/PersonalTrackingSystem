@@ -28,7 +28,6 @@
 .quickAdd > svg { color: var(--muted); flex-shrink: 0; }
 .quickAdd input { flex: 1; min-width: 0; border: 0; padding: 8px 0; background: transparent; color: var(--text); font-size: 14px; }
 .quickAdd input::placeholder { color: var(--muted); }
-.quickAdd input:focus-visible { outline-offset: 5px; border-radius: 2px; }
 .quickAdd button, .primary { border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); border-radius: 7px; padding: 8px 13px; font-size: 13px; min-height: 36px; white-space: nowrap; }
 .notice { color: var(--muted); font-size: 12px; min-height: 18px; margin: 10px 0 17px; }
 .taskSection { min-height: 230px; }
@@ -49,7 +48,7 @@
 .empty p { font-size: 13px; color: var(--muted); }
 .completed { margin-top: 25px; }
 .completedTrigger { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--text); font-size: 16px; font-weight: 600; text-align: left; cursor: pointer; }
-.completedTrigger:hover, .completedTrigger:focus-visible { background: var(--soft); border-color: var(--focus); }
+.completedTrigger:hover { background: var(--soft); border-color: var(--focus); }
 .chevronClosed { transform: rotate(-90deg); }
 .completedEmpty { font-size: 13px; color: var(--muted); padding: 12px 0; }
 .projectFooter { display: flex; align-items: center; gap: 7px; margin-top: 44px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
@@ -139,7 +138,6 @@
 .editableTitle svg { flex-shrink: 0; margin-top: 10px; color: var(--muted); }
 .editableTitle:hover:not(:disabled) svg { color: var(--accent); }
 .inlineTitleEditor { display: block; width: 100%; min-height: 1.3em; padding: 0; border: 0; border-radius: 0; resize: none; overflow: hidden; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; overflow-wrap: anywhere; }
-.inlineTitleEditor:focus-visible { outline: none; box-shadow: 0 2px var(--accent); }
 .taskMetadata { flex: 1 1 100%; min-width: 0; display: grid; gap: 6px; margin: 0; padding: 0; }
 .taskDeadline { width: 100%; min-width: 0; }
 .taskDeadline .dateActions { gap: 8px; }
@@ -172,9 +170,7 @@
 .cardForm { margin-top: 24px; }
 .cardField { margin-top: 28px; }
 .cardDescription { display: block; width: 100%; min-height: 160px; resize: none; overflow: hidden; border: 0; background: transparent; color: var(--text); padding: 4px 0; border-radius: 0; font: inherit; font-size: 14px; line-height: 1.7; }
-.cardDescription:focus-visible { outline: none; }
 .cardDescription::placeholder { color: var(--muted); }
-.cardField:focus-within > label { color: var(--accent); }
 .dateActions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .dateActions input { width: auto; }
 .dateActions .agentHint { width: 100%; margin-bottom: 0; }
@@ -238,7 +234,7 @@
 .projectDropActive { outline: 2px solid var(--focus); outline-offset: 3px; background: var(--soft); }
 .projectContextMenu { position: fixed; z-index: 80; width: 256px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 28px color-mix(in srgb, var(--shadow) 67%, transparent); }
 .projectContextMenu button { display: block; width: 100%; padding: 6px 9px; border: 0; border-radius: 5px; background: transparent; color: inherit; text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
-.projectContextMenu button:hover:not(:disabled), .projectContextMenu button:focus-visible { background: var(--soft); outline: none; }
+.projectContextMenu button:hover:not(:disabled) { background: var(--soft); outline: none; }
 .projectContextMenu button:disabled { opacity: .5; cursor: default; }
 
 .recurrenceSettings {
@@ -289,7 +285,6 @@
 .todayHeader .primary { display: inline-flex; align-items: center; gap: 6px; }
 .todayHeader .createSpacePicker summary { cursor: pointer; }
 .todayHeader .createSpacePicker summary[aria-disabled='true'] { cursor: default; }
-.todayHeader .createSpacePicker summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .todayDashboard { margin-top: 20px; }
 .todayDashboard .dashboardSection { margin: 0 0 24px; }
 .todayDashboard .sectionHeading { padding: 0 0 8px; border: 0; }
@@ -300,7 +295,6 @@
 .todayDashboard .dashboardRow:first-child { border-radius: 11px 11px 0 0; }
 .todayDashboard .dashboardRow:last-child { border-radius: 0 0 11px 11px; border-bottom: 0; }
 .todayDashboard .dashboardRow:only-child { border-radius: 11px; }
-.todayDashboard .dashboardRow:focus-within { background: var(--soft); }
 .todayDashboard .taskTitle { max-width: 100%; font-weight: 600; }
 .todayDashboard .taskTitleText { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .todayDashboard .dashboardMeta { gap: 2px 12px; margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -361,11 +355,6 @@
 :global([data-design-theme='redesign']) .taskMetadataRow label { font-size: 12px; }
 :global([data-design-theme='redesign']) .cardDescription {
   min-height: 5.5em;
-}
-:global([data-design-theme='redesign']) .cardDescription:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
-  border-radius: 2px;
 }
 
 /* Orbit uses the main page as a daybook: a dated masthead and ruled entries. */
@@ -468,26 +457,12 @@
 :global([data-design-theme='redesign']) .dashboardRow .taskUserMarker { order: 1; }
 :global([data-design-theme='redesign']) .dashboardRow .status { order: 2; }
 :global([data-design-theme='redesign']) .taskUserMarker:empty { display: none; }
-:global([data-design-theme='redesign']) .taskRow:focus-within { background: var(--soft); }
 @media (min-width: 1150px) {
   :global([data-design-theme='redesign']) .todayDashboard { margin-top: 0; }
   :global([data-design-theme='redesign']) .todayDashboard .dashboardSection:first-child { border-top: 0; }
 }
 
-:global([data-design-theme='redesign']) .inlineTitleEditor:focus-visible { box-shadow: none; }
-:global([data-design-theme='redesign']) .taskHeading h1:has(.inlineTitleEditor:focus-visible) .titleEditingMark { color: var(--accent); }
 :global([data-design-theme='redesign']) .editableTitle { width: fit-content; max-width: 100%; }
-:global([data-design-theme='redesign']) .taskPage button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-:global([data-design-theme='redesign']) .taskMetadata .repeatLabel {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-:global([data-design-theme='redesign']) .recurrenceSettings:has(> :only-child) { width: calc(50% - 8px); }
 :global([data-design-theme='redesign']) .taskMetadata .dateClearButton {
   border-color: transparent;
   background: transparent;
@@ -558,22 +533,29 @@
 
 .taskMetadata .compactDates { align-items: start; gap: 6px 16px; }
 .compactDates > div { width: auto; max-width: 100%; }
-:global([data-design-theme='redesign']) .taskMetadata select[id='card-activity'] {
+.cardProperties {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 16px;
+}
+.cardProperties > .taskDeadline { width: auto; max-width: 100%; }
+.cardProperties > .taskDeadline:last-child { flex: 1 1 14rem; }
+.cardProperties label { display: block; margin: 0 0 3px; font-size: 12px; line-height: 18px; }
+.cardProperties .repeatLabel { display: flex; }
+.taskMetadata .cardProperties select {
+  display: block;
   width: auto;
-  border-color: transparent;
-  background: var(--soft);
-  color: var(--accent);
-  border-radius: 6px;
-  font-weight: 600;
-}
-:global([data-design-theme='redesign']) .taskMetadata select[id='card-parent'] {
-  background: transparent;
-  border-width: 0 0 1px;
-  border-radius: 0;
-}
-:global([data-design-theme='redesign']) .taskMetadata select[id='card-recurrence'] {
   max-width: 100%;
-  width: auto;
-  border-radius: 20px;
-  padding-inline: 12px;
+  min-height: 32px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: .3rem;
+  color: var(--text);
+  background-color: var(--surface);
+  font-size: 13px;
+  text-overflow: ellipsis;
 }
+.taskMetadata .cardProperties select[id='card-parent'] { width: 100%; max-width: 24rem; }
+.taskMetadata .cardProperties select:hover:not(:disabled) { background-color: var(--soft); }

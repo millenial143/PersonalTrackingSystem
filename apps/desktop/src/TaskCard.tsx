@@ -18,7 +18,7 @@ import { DeleteTaskDialog } from './DeleteTaskDialog';
 import controls from './TaskControls.module.css';
 import { DatePicker } from './PlannedDates';
 import { futureRecurrence, recurrenceOccurrence, recurrenceRule, useCalendarClock } from './recurrence';
-import { NextRecurrenceDate, RecurrenceSettings } from './RecurrenceSettings';
+import { NextRecurrenceDate, RecurrenceDetails, RecurrenceSettings } from './RecurrenceSettings';
 import { formatDate } from './plannedDates';
 import { TaskVersionComparison } from './TaskVersionComparison';
 
@@ -202,11 +202,11 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                   </div>
                 </div>
               </div>
-              {!occurrence && (base.task.source
-                ? <p className={styles.agentHint}>Повторение календарной задачи задаётся в календаре.</p>
-                : <RecurrenceSettings rule={recurrence} timezone={timezone} now={now} planned={plannedDates[0]}
-                    disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (base.task.status === 'canceled' && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
-              <div className={styles.taskMetadataRow}>
+              <div className={styles.cardProperties}>
+                {!occurrence && (base.task.source
+                  ? <p className={styles.agentHint}>Повторение календарной задачи задаётся в календаре.</p>
+                  : <RecurrenceSettings rule={recurrence} timezone={timezone} now={now} planned={plannedDates[0]}
+                      disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (base.task.status === 'canceled' && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
                 <div className={styles.taskDeadline}>
                   <Tooltip className={styles.metadataLabel} content="Неактивные задачи и идеи хранятся отдельно и не попадают в Сегодня и Предстоящие."><label htmlFor="card-activity">Категория задачи</label></Tooltip>
                   <select id="card-activity" className={styles.agentInput} value={activity} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setActivity(event.target.value as TaskActivity)}>
@@ -223,6 +223,8 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                   {parent && <button type="button" className={styles.textButton} onClick={() => navigate(parent)}>К родительской задаче: {parent.task.title}{' '}<TaskBadges task={parent.task} /></button>}
                 </div>
               </div>
+              {!occurrence && !base.task.source && recurrence && <RecurrenceDetails key={recurrence.kind} rule={recurrence}
+                disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done'} onChange={value => editor.change('recurrence', value)} />}
             </div>
           </header>
           {plannedAfterDue && <p className={styles.warning}>Плановая дата позже дедлайна. Вы можете сохранить её или выбрать более ранний день.</p>}
