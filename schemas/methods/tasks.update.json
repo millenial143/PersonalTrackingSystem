@@ -472,7 +472,10 @@
             ]
           },
           "created_at": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "deleted_at": {
             "type": [

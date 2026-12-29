@@ -35,7 +35,7 @@ def test_generic_wire_contract_raw_content_and_completion_reason(reason, schema)
         assert len(sent) == 1
         data = sent[0]
         assert data["truncate"] is False and data["shift"] is False and data["stream"] is True
-        assert data["options"] == {"temperature":0,"num_ctx":4096,"num_predict":1024}
+        assert data["options"] == {"temperature":0,"num_ctx":16384,"num_predict":4096}
         if schema is None:
             assert "format" not in data
         else:

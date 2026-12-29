@@ -34,6 +34,120 @@
     }
   ],
   "paths": {
+    "/v1/backup": {
+      "get": {
+        "tags": [
+          "Database"
+        ],
+        "summary": "Download a recoverable sync data backup",
+        "description": "Desktop device only. Streams an uncompressed tar containing a consistent SQLite snapshot, recording audio and referenced diary blobs. Requires info.capabilities.server_backup.",
+        "responses": {
+          "200": {
+            "description": "Complete archive",
+            "content": {
+              "application/x-tar": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid device key"
+          },
+          "403": {
+            "description": "Desktop role required"
+          }
+        }
+      }
+    },
+    "/v1/diary/import-transcripts": {
+      "post": {
+        "tags": [
+          "Diary"
+        ],
+        "summary": "Queue existing audio and transcript pairs for diary processing",
+        "description": "Desktop device only. Pairs active Texts/<UUID>.txt and Recordings/<UUID>.mp3 files. An existing recording is not queued again. Requires info.capabilities.diary_transcript_import.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "diary_type": {
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "description": "Historical metadata keyed by canonical recording UUID. Requires info.capabilities.diary_transcript_import_metadata. A pair with a different audio digest is skipped.",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "audio_sha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "diary_type": {
+                          "type": "string"
+                        },
+                        "diary_date": {
+                          "type": "string",
+                          "format": "date"
+                        }
+                      },
+                      "required": ["audio_sha256", "diary_type"]
+                    }
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "diary_type"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Import counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "queued": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "skipped": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "queued",
+                    "skipped"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid device key"
+          },
+          "403": {
+            "description": "Desktop role required"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -174,7 +288,17 @@
           "Database"
         ],
         "summary": "Full database snapshot",
-        "description": "Full logical record snapshot, including tombstones. Maximum 64 MiB / 50000 records. Missing records do not imply deletion. Local device paths and secrets are excluded.\n\nRole: desktop only.",
+        "description": "Full logical record snapshot, including tombstones. Maximum 64 MiB / 50000 records. Missing records do not imply deletion. Local device paths and secrets are excluded. Task move cursor, journal and retired keys describe the same snapshot.\n\nRole: desktop only.",
+        "parameters": [
+          { "$ref": "#/components/parameters/TaskMoveSupport" },
+          { "$ref": "#/components/parameters/InstructionModulesSupport" },
+          {
+            "name": "after_move_seq",
+            "in": "query",
+            "description": "Return task move events strictly after this cursor, in ascending order. Omit for a restore snapshot with an empty moves array and the current cursor and retired keys.",
+            "schema": { "type": "integer", "format": "int64", "minimum": 0 }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success.",
@@ -203,6 +327,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
+              }
+            }
+          },
+          "409": {
+            "description": "TASK_MOVE_UPGRADE_REQUIRED or INSTRUCTION_MODULES_UPGRADE_REQUIRED. A committed feature requires compatible desktop clients.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
           },
@@ -250,7 +382,21 @@
           "Database"
         ],
         "summary": "Apply record changes with CAS",
-        "description": "At most 64 MiB JSON / 50000 changes. First valid sync adopts database_id and personal_project_id, and must include the personal Project record. base_revision=0 creates a new record. Changes and receipt commit in one transaction. CAS conflicts are returned inside a 200 response; they do not overwrite current values. Invalid data/reference graphs roll back the whole request. Same current value may be accepted without a new revision. Repeat identical request_id + body after lost response; a changed body under the same ID returns 409 IDEMPOTENCY_MISMATCH. Server record revision differs from Task.revision.\n\nRole: desktop only.",
+        "parameters": [
+          { "$ref": "#/components/parameters/TaskMoveSupport" },
+          { "$ref": "#/components/parameters/InstructionModulesSupport" },
+          {
+            "name": "X-PTS-Recurrence-Fence",
+            "in": "header",
+            "required": false,
+            "description": "Set to 1 when the client can handle recurrence_conflicts, including for previously queued request bodies without recurrence_bases. A legacy client without either signal receives 409 RECURRENCE_UPGRADE_REQUIRED when a family change is refused. Exact stored receipts replay first.",
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            }
+          }
+        ],
+        "description": "At most 64 MiB JSON / 50000 changes. First valid sync adopts database_id and personal_project_id, and must include the personal Project record. base_revision=0 creates a never-written record. Changes and receipt commit in one transaction. CAS conflicts are returned inside a 200 response; they do not overwrite current values. Invalid data/reference graphs roll back the proposal. Ordinary changes with the same current value may be accepted without a new revision. Repeat identical request_id + body after lost response; a changed body under the same ID returns 409 IDEMPOTENCY_MISMATCH. Server record revision differs from Task.revision.\n\nWhen the server advertises recurrence_fence_v1, provide recurrence_bases and include the series master with changed history records. Each family commits atomically. Published runs are immutable and unique by series and scheduled day. Missing or stale family baselines result in recurrence_conflicts.\n\nTask move clients must confirm task_move_v1 before proposing a move or seed. Exact stored receipts replay before capability and cursor checks. An out-of-date accepted_move_seq returns a consistent snapshot with move_result.status=stale and applies no changes. For a move, changes contains frozen ordinary edits to apply before relocation. Server CAS is strict and the server computes the move. Relocation, orders, retired addresses, journal, recording pointers and receipt commit together. Ordinary writes cannot revive a retired task address or reference it as a parent or series owner.\n\nRole: desktop only.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -283,7 +429,7 @@
             }
           },
           "409": {
-            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "description": "Conflict, database identity mismatch, changed idempotency request, TASK_MOVE_UPGRADE_REQUIRED or INSTRUCTION_MODULES_UPGRADE_REQUIRED.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1433,7 +1579,7 @@
             }
           },
           "409": {
-            "description": "Conflict, database identity mismatch or changed idempotency request.",
+            "description": "Revision conflict, PATH_CONFLICT before mutation, or changed idempotency request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1512,7 +1658,7 @@
           "Diary"
         ],
         "summary": "Create, edit, rename or delete diary asset",
-        "description": "Desktop only. Raw stream limited to 128 MiB. base_revision=0 creates a UUID. Revision CAS and durable request_id receipt prevent duplicate retries. 409 current is the current DiaryAsset. Paths are safe relative Unicode names; traversal and symlinks are rejected. deleted=true requires an empty body. Every committed version retains immutable bytes for crash recovery.",
+        "description": "Desktop only. Raw stream limited to 128 MiB. base_revision=0 creates a UUID. Revision CAS and durable request_id receipt prevent duplicate retries. For 409 PATH_CONFLICT, current is present only when the conflicting DiaryAsset is known. Paths are safe relative Unicode names; traversal and symlinks are rejected. deleted=true requires an empty body. Existing bytes are preserved on path conflicts; renames check the base revision and old blobs are retained.",
         "security": [
           {
             "deviceKey": []
@@ -1777,6 +1923,22 @@
     }
   },
   "components": {
+    "parameters": {
+      "TaskMoveSupport": {
+        "name": "X-PTS-Task-Move",
+        "in": "header",
+        "required": false,
+        "description": "Set to 1 for task move support. Required for move or seed requests and for desktop task snapshots and sync after the first committed move or seed.",
+        "schema": { "type": "string", "enum": ["1"] }
+      },
+      "InstructionModulesSupport": {
+        "name": "X-PTS-Instruction-Modules",
+        "in": "header",
+        "required": false,
+        "description": "Set to 1 for instruction module support. Required to activate the floor and thereafter for current desktop task snapshots and writes. Historical exact receipts from before the floor can still replay without this header.",
+        "schema": { "type": "string", "enum": ["1"] }
+      }
+    },
     "securitySchemes": {
       "deviceKey": {
         "type": "http",
@@ -1862,6 +2024,27 @@
           "capabilities": {
             "type": "object",
             "properties": {
+              "server_backup": {
+                "type": "boolean"
+              },
+              "diary_transcript_import": {
+                "type": "boolean"
+              },
+              "diary_transcript_import_metadata": {
+                "type": "boolean"
+              },
+              "recurrence_fence_v1": {
+                "type": "boolean",
+                "description": "Supports atomic synchronization of recurring series and their history."
+              },
+              "task_move_v1": {
+                "type": "boolean",
+                "description": "Supports atomic task relocation, retired addresses and move journal cursors."
+              },
+              "instruction_modules_v1": {
+                "type": "boolean",
+                "description": "Supports structured instruction templates and the durable compatibility floor."
+              },
               "recording_task_categories": {
                 "type": "array",
                 "items": {
@@ -2360,15 +2543,105 @@
       },
       "TemplateValue": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string",
-            "description": "At most 65536 UTF-8 bytes."
+            "description": "Legacy opaque text, at most 65536 UTF-8 bytes. Text is preserved exactly."
           }
         },
         "required": [
           "text"
         ]
+      },
+      "StructuredTemplateValue": {
+        "type": "object",
+        "required": ["format", "value"],
+        "additionalProperties": false,
+        "description": "Portable module settings without rendered text or local file state. Use global scope for template:global and project scope for a project UUID.",
+        "properties": {
+          "format": { "type": "string", "enum": ["modules/1"] },
+          "value": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["scope", "book"],
+                "additionalProperties": false,
+                "properties": {
+                  "scope": { "type": "string", "enum": ["global"] },
+                  "book": { "$ref": "#/components/schemas/InstructionBook" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["scope", "mode", "protected"],
+                "additionalProperties": false,
+                "properties": {
+                  "scope": { "type": "string", "enum": ["project"] },
+                  "mode": { "type": "string", "enum": ["inherit", "own"] },
+                  "own": {
+                    "description": "Own book or null. Required in own mode and retained independently in inherit mode.",
+                    "oneOf": [
+                      { "$ref": "#/components/schemas/InstructionBook" },
+                      { "$ref": "#/components/schemas/Null" }
+                    ]
+                  },
+                  "protected": { "type": "boolean", "description": "Excluded from bulk application of global instructions." }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "InstructionBook": {
+        "type": "object",
+        "required": ["modules"],
+        "additionalProperties": false,
+        "description": "Ordered book, at most 400 KiB encoded. Contains each builtin exactly once and at most one legacy entry.",
+        "properties": {
+          "modules": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 64,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["kind", "id", "enabled"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": { "type": "string", "enum": ["builtin"] },
+                    "id": { "type": "string", "enum": ["tracker-v1", "workflow-v1", "revisions-v1", "categories-v1"] },
+                    "enabled": { "type": "boolean" }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["kind", "id", "enabled", "title", "text"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": { "type": "string", "enum": ["custom"] },
+                    "id": { "type": "string", "format": "uuid" },
+                    "enabled": { "type": "boolean" },
+                    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+                    "text": { "type": "string", "description": "At most 65536 UTF-8 bytes, without managed markers." }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["kind", "id", "enabled", "text"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": { "type": "string", "enum": ["legacy"] },
+                    "id": { "type": "string", "enum": ["legacy"] },
+                    "enabled": { "type": "boolean" },
+                    "text": { "type": "string", "description": "Opaque legacy text, at most 65536 UTF-8 bytes." }
+                  }
+                }
+              ]
+            }
+          }
+        }
       },
       "RecordValue": {
         "oneOf": [
@@ -2383,6 +2656,9 @@
           },
           {
             "$ref": "#/components/schemas/TemplateValue"
+          },
+          {
+            "$ref": "#/components/schemas/StructuredTemplateValue"
           },
           {
             "$ref": "#/components/schemas/Null"
@@ -2495,6 +2771,49 @@
               "$ref": "#/components/schemas/Record"
             },
             "maxItems": 50000
+          },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "recurrence_fence_v1": {
+                "type": "boolean"
+              },
+              "task_move_v1": {
+                "type": "boolean"
+              },
+              "instruction_modules_v1": {
+                "type": "boolean"
+              }
+            }
+          },
+          "recurrence_issues": {
+            "type": "array",
+            "description": "Previously published inconsistent families. Existing records remain in the snapshot.",
+            "items": {
+              "$ref": "#/components/schemas/RecurrenceStatus"
+            }
+          },
+          "requires_instruction_modules": {
+            "type": "boolean",
+            "default": false,
+            "description": "Durable compatibility floor. True after activation even if all structured templates are removed. A historical receipt can precede activation."
+          },
+          "move_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Newest committed task move or seed sequence. Zero before any move or seed."
+          },
+          "retired_task_keys": {
+            "type": "array",
+            "uniqueItems": true,
+            "description": "Current retired physical task addresses, formatted as task:projectUUID/taskUUID.",
+            "items": { "type": "string" }
+          },
+          "moves": {
+            "type": "array",
+            "description": "Journal entries since after_move_seq for snapshot GET or accepted_move_seq for sync POST. Omitted GET cursor requests no journal entries; the moves array is then empty.",
+            "items": { "$ref": "#/components/schemas/TaskMoveEvent" }
           }
         },
         "required": [
@@ -2526,6 +2845,33 @@
               "$ref": "#/components/schemas/Change"
             },
             "maxItems": 50000
+          },
+          "recurrence_bases": {
+            "type": "object",
+            "maxProperties": 50000,
+            "description": "Maps projectUUID/seriesUUID to the maximum known server revision of the family, including history. Use zero for a new family.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          },
+          "accepted_move_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Last task move sequence incorporated locally. Defaults to zero and must match the server cursor for a new write."
+          },
+          "requires_instruction_modules": {
+            "type": "boolean",
+            "description": "Set to true for structured template changes or to preserve the feature floor during restore or rebinding. Activation requires X-PTS-Instruction-Modules: 1. Valid ordinary sync commits the floor even when individual changes conflict and no records are written. A stale cursor or refused move does not activate the floor. False or omitted cannot clear a committed floor."
+          },
+          "move_v1": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/TaskMoveProposal" },
+              { "$ref": "#/components/schemas/TaskMoveSeed" }
+            ]
           }
         },
         "required": [
@@ -2535,6 +2881,137 @@
           "changes"
         ],
         "additionalProperties": false
+      },
+      "TaskMoveProposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "intent", "members", "source_order", "target_order", "fences"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["move"] },
+          "intent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "from", "to", "root", "at", "links"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid", "description": "Stable move ID." },
+              "from": { "type": "string", "format": "uuid", "description": "Source project ID." },
+              "to": { "type": "string", "format": "uuid", "description": "Destination project ID." },
+              "root": { "type": "string", "format": "uuid", "description": "Root task ID in the source project." },
+              "at": { "type": "string", "format": "date-time" },
+              "links": {
+                "type": "object",
+                "description": "Maps task UUID to ordered replacement file links. Preserve labels and use relative paths. The sending device verifies that each path still identifies the same file.",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["path", "label"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "path": { "type": "string" },
+                      "label": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "members": {
+            "type": "array",
+            "description": "Expected moved task IDs in UUID order, including deleted descendants and recurrence history.",
+            "items": { "type": "string", "format": "uuid" },
+            "uniqueItems": true
+          },
+          "source_order": {
+            "type": "array",
+            "description": "Expected pre-move merged order in the source project, excluding recurrence history.",
+            "items": { "type": "string", "format": "uuid" },
+            "uniqueItems": true
+          },
+          "target_order": {
+            "type": "array",
+            "description": "Expected pre-move merged order in the destination project, excluding recurrence history.",
+            "items": { "type": "string", "format": "uuid" },
+            "uniqueItems": true
+          },
+          "fences": {
+            "type": "object",
+            "description": "Exact server revision by kind:id key. Include both projects and orders, every scoped task and destination address, and every record in changes. Use the tombstone revision if present and zero only for never-written keys.",
+            "maxProperties": 50000,
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          }
+        }
+      },
+      "TaskMoveSeed": {
+        "type": "object",
+        "description": "Bind a pristine server and import a canonical projection plus retired addresses in one transaction. Supply the live projection in changes with zero base revisions. The seed establishes move sequence 1.",
+        "additionalProperties": false,
+        "required": ["kind", "id", "retired"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["seed"] },
+          "id": { "type": "string", "format": "uuid" },
+          "retired": {
+            "type": "array",
+            "description": "Retired task:projectUUID/taskUUID keys. A seed key cannot also be live.",
+            "uniqueItems": true,
+            "maxItems": 50000,
+            "items": { "type": "string" }
+          }
+        }
+      },
+      "TaskMoveEvent": {
+        "type": "object",
+        "required": ["seq", "id", "keys", "members", "links"],
+        "properties": {
+          "seq": { "type": "integer", "format": "int64", "minimum": 1 },
+          "id": { "type": "string", "format": "uuid" },
+          "keys": {
+            "type": "array",
+            "description": "Affected kind:id keys in sorted order, including orders and accepted prerequisite records.",
+            "uniqueItems": true,
+            "items": { "type": "string" }
+          },
+          "from": { "type": "string", "format": "uuid", "description": "Source project. Omitted for seed." },
+          "to": { "type": "string", "format": "uuid", "description": "Destination project. Omitted for seed." },
+          "members": {
+            "type": "array",
+            "description": "Moved task IDs. Empty for seed.",
+            "items": { "type": "string", "format": "uuid" }
+          },
+          "links": {
+            "type": "array",
+            "description": "Relative file path pairs for affected links. Empty for seed.",
+            "items": {
+              "type": "object",
+              "required": ["task", "index", "from", "to"],
+              "properties": {
+                "task": { "type": "string", "format": "uuid" },
+                "index": { "type": "integer", "minimum": 0, "description": "Zero-based link index." },
+                "from": { "type": "string" },
+                "to": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "TaskMoveResult": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["applied", "conflict", "stale"],
+            "description": "Applied confirms the move or seed. Conflict refuses the complete proposal. Stale indicates a cursor mismatch before write validation."
+          },
+          "id": { "type": "string", "format": "uuid", "description": "Request move or seed ID. Omitted for stale." },
+          "seq": { "type": "integer", "format": "int64", "minimum": 1, "description": "Committed journal sequence. Present on applied." },
+          "reason": { "type": "string", "description": "Reason for refusal. Present on conflict." }
+        }
       },
       "Applied": {
         "type": "object",
@@ -2567,6 +3044,23 @@
         ]
       },
       "SyncConflict": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/SyncConflictFull" },
+          { "$ref": "#/components/schemas/SyncConflictDependent" }
+        ]
+      },
+      "SyncConflictDependent": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["project", "task", "order", "template"] },
+          "id": { "type": "string", "maxLength": 80 },
+          "base_revision": { "type": "integer", "format": "int64", "minimum": 0, "maximum": 9223372036854775807 },
+          "reason": { "type": "string", "enum": ["dependent_records", "retired_task_address"] }
+        },
+        "required": ["kind", "id", "base_revision", "reason"],
+        "additionalProperties": false
+      },
+      "SyncConflictFull": {
         "type": "object",
         "properties": {
           "kind": {
@@ -2612,6 +3106,7 @@
         ]
       },
       "SyncResult": {
+        "description": "A dependent_records graph conflict rolls back the whole proposal and returns a durable HTTP 200 receipt with compact conflict hints. Invalid first binding returns an error without binding the database.",
         "allOf": [
           {
             "$ref": "#/components/schemas/Snapshot"
@@ -2621,6 +3116,7 @@
             "properties": {
               "applied": {
                 "type": "array",
+                "description": "Acknowledged records with their revisions from this receipt. For a move, revisions are from the committed final projection.",
                 "items": {
                   "$ref": "#/components/schemas/Applied"
                 }
@@ -2630,6 +3126,16 @@
                 "items": {
                   "$ref": "#/components/schemas/SyncConflict"
                 }
+              },
+              "recurrence_conflicts": {
+                "type": "array",
+                "description": "Families refused by this request. No changes in a refused family were applied.",
+                "items": {
+                  "$ref": "#/components/schemas/RecurrenceStatus"
+                }
+              },
+              "move_result": {
+                "$ref": "#/components/schemas/TaskMoveResult"
               }
             },
             "required": [
@@ -2638,6 +3144,25 @@
             ]
           }
         ]
+      },
+      "RecurrenceStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "projectUUID/seriesUUID"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Current family revision, returned for a refused proposal."
+          }
+        },
+        "required": ["id", "reason"]
       },
       "Recording": {
         "type": "object",
@@ -2696,6 +3221,12 @@
             "format": "uuid",
             "nullable": true,
             "description": "Exposed only after ready, null before publication and for diary."
+          },
+          "task_project_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "Effective project of the ready task, with fallback to project_id. Only present for a ready task recording with a task ID. project_id remains the original upload identity."
           },
           "error": {
             "oneOf": [
@@ -2980,6 +3511,11 @@
       "DiaryAssetList": {
         "type": "object",
         "properties": {
+          "projection_conflicts": {
+            "type": "array",
+            "description": "Sorted UUIDs of records whose path projection is deferred without choosing a winner.",
+            "items": { "type": "string", "format": "uuid" }
+          },
           "files": {
             "type": "array",
             "items": {
@@ -3020,6 +3556,12 @@
             "type": "string",
             "minLength": 1,
             "description": "At most 32768 UTF-8 bytes."
+          },
+          "metadata_prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768,
+            "description": "Optional combined title and themes prompt (at most 32768 UTF-8 bytes). Includes {text}, may use {category} and {themes}. When present, replaces both separate metadata stages."
           },
           "themes_prompt": {
             "type": "string",

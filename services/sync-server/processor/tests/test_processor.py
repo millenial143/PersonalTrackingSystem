@@ -197,8 +197,11 @@ def test_invalid_task_logs_only_rejected_output_and_fixed_reason(raw, done_reaso
     assert event["model_output_bytes"] == len(raw.encode())
     assert event["model_output_truncated"] is False and event["output_available"] is True
     assert event["reason"] == reason and event["stage"] == "task" and event["attempt"] == 1
-    assert event["gateway_request_id"] == body["request_id"]
-    assert event["recording_id"] == body["recording_id"] and event["request_id"] == body["request_id"]
+    assert event["recording_id"] == body["recording_id"] and event["level"] == "error"
+    assert list(event)[:5] == ["timestamp", "level", "service", "event", "message"]
+    assert event["timestamp"].endswith("Z") and event["service"] == "processor"
+    assert not any(key.endswith("request_id") for key in event)
+    assert body["request_id"] not in "\n".join(lines)
     for private in ("PRIVATE_INPUT_DO_NOT_LOG", "PRIVATE_PROMPT_DO_NOT_LOG", "gateway-test", "processor-test"):
         assert private not in "\n".join(lines)
 

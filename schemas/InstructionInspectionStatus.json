@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InstructionInspectionStatus",
+  "type": "string",
+  "enum": [
+    "missing",
+    "current",
+    "outdated",
+    "conflict",
+    "unavailable",
+    "read_only",
+    "excluded"
+  ]
+}

@@ -22,6 +22,24 @@ describe('processing settings', () => {
     expect(api.syncRequest).toHaveBeenCalledWith('processing.save', { server_id: 'server', local_hash: 'hash-one', config: { ...config, diary_types: [config.diary_types[0], { ...config.diary_types[1], enabled: false, correct_prompt: 'Only thought correction' }] } });
     expect(api.syncRequest).not.toHaveBeenCalledWith('processing.sync');
   });
+  it('saves the combined metadata prompt and inherits it for newly created types', async () => {
+    const current = { ...config, diary_types: [{ ...config.diary_types[0], metadata_prompt: 'JSON metadata' }, config.diary_types[1]] };
+    api.syncRequest.mockResolvedValue({ ...initial, config: current });
+    const user = userEvent.setup();
+    mount();
+    await user.click(screen.getByRole('button', { name: 'Открыть настройки обработки' }));
+    await user.click(screen.getByText('Дневник'));
+    expect(screen.queryByLabelText('Промпт тем 1')).toBeNull();
+    await user.type(screen.getByLabelText('Промпт заголовка и тем 1'), ' revised');
+    await user.click(screen.getByRole('button', { name: 'Добавить тип' }));
+    expect(screen.getByLabelText('Промпт заголовка и тем 3')).toHaveValue('JSON metadata revised');
+    await user.click(screen.getByRole('button', { name: 'Сохранить настройки обработки' }));
+    expect(api.syncRequest).toHaveBeenLastCalledWith('processing.save', expect.objectContaining({
+      config: expect.objectContaining({ diary_types: expect.arrayContaining([
+        expect.objectContaining({ id: 'diary', metadata_prompt: 'JSON metadata revised' }),
+      ]) }),
+    }));
+  });
   it('creates a type with a unique stable ID and usable copied prompts using only a name', async () => {
     const user = userEvent.setup(); mount(); await user.click(screen.getByRole('button', { name: 'Открыть настройки обработки' }));
     await user.click(screen.getByRole('button', { name: 'Добавить тип' })); await user.click(screen.getByText('Новый тип'));

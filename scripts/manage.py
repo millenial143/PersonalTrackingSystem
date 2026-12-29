@@ -492,6 +492,53 @@ class Manager:
                 gui.terminate()  # Only the child created by this invocation.
             raise
 
+    def open_from_terminal(self, cwd, init):
+        data = self.data_dir()
+        ticket = str(uuid.uuid4())
+        pending = False
+        connected = False
+        image = None
+
+        def request(action, *args, timeout=15):
+            return subprocess.run(
+                [str(image), self.cli_marker(image), action, "--data-dir", str(data),
+                 "--id", ticket, *args],
+                cwd=self.root, env=self.env, capture_output=True, text=True, timeout=timeout,
+            )
+
+        try:
+            with self.runtime_lock(data):
+                image = self.image()
+                args = ["--cwd", str(cwd), *(["--init"] if init else [])]
+                queued = request("desktop-open", *args)
+                if queued.returncode:
+                    detail = queued.stderr.strip()
+                    if "unrecognized subcommand" in detail or "METHOD_NOT_FOUND" in detail:
+                        raise CommandError("Сборка или локальная служба устарела. Выполните build.sh и restart.sh.")
+                    raise CommandError(detail)
+                pending = True
+                connected = json.loads(queued.stdout)["connected"]
+                self.run(data)
+            result = request("desktop-open-wait", timeout=33)
+            if result.returncode:
+                raise CommandError(result.stderr.strip())
+            pending = False
+            print("Проект открыт.")
+        except (CommandError, OSError, subprocess.SubprocessError) as error:
+            if connected:
+                raise CommandError(f"{error}\nПапка подключена. Для открытия повторите pts.") from error
+            raise
+        except KeyboardInterrupt:
+            if connected:
+                print("Папка подключена. Для открытия повторите pts.", file=sys.stderr)
+            raise
+        finally:
+            if pending:
+                try:
+                    request("desktop-open-cancel", timeout=3)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+
     def stop(self, data):
         processes = self.processes(data)
         image, info = self.service(data)
@@ -545,6 +592,22 @@ class Manager:
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["terminal"]:
+        manager = Manager()
+        args = argv[1:]
+        try:
+            if not args or args == ["--init"]:
+                manager.open_from_terminal(Path.cwd(), bool(args))
+                return 0
+            image = manager.image()
+            os.execve(image, [str(image), manager.cli_marker(image), *args], manager.env)
+            return 0
+        except (CommandError, OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Ошибка: {error}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            return 130
     parser = argparse.ArgumentParser(description="Управление Personal Tracking System из папки проекта. Зависимости не устанавливаются автоматически.")
     sub = parser.add_subparsers(dest="action", required=True)
     descriptions = {"run": "Открыть готовую сборку", "restart": "Закрыть окно и службу выбранного хранилища, затем открыть актуальную сборку", "stop": "Остановить окно и службу выбранного хранилища", "status": "Показать состояние службы", "build": "Собрать AppImage и сохранить предыдущую сборку", "check": "Выполнить проверки без изменения пользовательских задач", "dev": "Запустить разработку с отдельными данными pts-dev"}

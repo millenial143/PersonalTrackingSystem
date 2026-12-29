@@ -1,12 +1,77 @@
 @import './tokens.css';
 
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 960px; font: 15px/1.5 var(--font-family); background: var(--background); color: var(--text); }
+/* The native window enforces its minimum width before the scrollbar is reserved. */
+body { margin: 0; font: 15px/1.5 var(--font-family); background: var(--background); color: var(--text); }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
-button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 code, pre { font-family: var(--monospace-font-family); }
 code { font-size: .9em; }
 h1, h2, p { margin: 0; }
 .appearanceWarning { position: fixed; z-index: 11000; bottom: 12px; left: 12px; max-width: min(680px, calc(100vw - 24px)); max-height: 120px; overflow: auto; margin: 0; padding: 10px 14px; border: 1px solid var(--danger); border-radius: 7px; color: var(--danger); background: var(--danger-bg); font-size: 12px; }
+
+:root:is([data-design-theme='redesign'], [data-design-theme='console']) { accent-color: var(--accent); caret-color: var(--accent); }
+:root:is([data-design-theme='redesign'], [data-design-theme='console']) ::selection { color: var(--accent-text); background: var(--accent); }
+
+:root[data-design-theme='console'] body {
+  --font-family: var(--afisha-text-font);
+  --monospace-font-family: var(--afisha-text-font);
+  font: 600 16px/1.5 var(--font-family);
+}
+:root[data-design-theme='console'] :where(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--afisha-heading-font);
+  font-weight: 400;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+:root[data-design-theme='console'] :where(h1) {
+  font-family: var(--afisha-display-font);
+}
+
+:where(input:not([type]), input:is([type=text], [type=search], [type=password], [type=number], [type=url], [type=date]), textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background-color: var(--surface);
+  color: var(--text);
+  caret-color: var(--accent);
+}
+:where(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+:where(input, select, textarea):disabled { cursor: default; opacity: .65; }
+:where(input[type=checkbox], input[type=radio], input[type=range]) { accent-color: var(--accent); }
+input[type=checkbox] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  inline-size: 1rem;
+  block-size: 1rem;
+  padding: 0;
+  vertical-align: middle;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+input[type=checkbox]:is(:checked, :indeterminate) { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:checked::before {
+  content: '';
+  inline-size: .29rem;
+  block-size: .52rem;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+input[type=checkbox]:indeterminate::before { content: ''; inline-size: .5rem; border-top: 2px solid currentColor; }
+input[type=checkbox]:disabled { cursor: default; }
+@media (forced-colors: active) {
+  input[type=checkbox] { appearance: auto; }
+  input[type=checkbox]::before { display: none; }
+}
+
+@media (forced-colors: none) {
+  :focus-visible { outline: none; }
+}

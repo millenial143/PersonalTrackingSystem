@@ -36,6 +36,13 @@ class DeviceTests {
             compose.onNodeWithTag("tab-2").performClick()
             compose.onNodeWithTag("server-address").performTextReplacement(server.endpoint)
             compose.onNodeWithTag("server-token").performTextInput(server.token)
+            compose.onNodeWithTag("server-port").performTextReplacement("0")
+            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("connect"))
+            compose.onNodeWithTag("connect").performClick()
+            compose.waitUntil(10000) { compose.onAllNodesWithTag("connection-error").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("connection-error").assertTextEquals("Порт должен быть от 1 до 65535")
+            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("server-port"))
+            compose.onNodeWithTag("server-port").performTextReplacement("")
             compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("connect"))
             compose.onNodeWithTag("connect").performClick()
             compose.waitUntil(15000) { repo.connected.value?.endpoint == server.endpoint }
@@ -51,21 +58,23 @@ class DeviceTests {
             assertEquals(TaskCategory.IDEA, row.category)
             compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("pause-${row.id}"))
             compose.onNodeWithTag("pause-${row.id}").performClick()
-            compose.waitUntil(10000) { repo.dao.recording(row.id)?.status == "paused" }
+            compose.waitUntil(10000) { repo.dao.recording(row.id)?.status == "paused" && RecordingService.activeId == null }
+            compose.onNodeWithTag("main-list").performScrollToNode(hasText("Отложить черновик"))
+            compose.onNodeWithText("Отложить черновик").performClick()
+            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("start-recording"))
+            compose.onNodeWithTag("start-recording").assertIsEnabled()
+            assertEquals("paused", repo.dao.recording(row.id)?.status)
             compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("category-selector"))
             compose.onNodeWithTag("category-selector").performClick()
             compose.onNodeWithTag("category-inactive").performClick()
+            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("open-draft-${row.id}"))
+            compose.onNodeWithTag("open-draft-${row.id}").performClick()
             compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("resume-${row.id}"))
             val before = repo.pcm(row.id).length()
             compose.onNodeWithTag("resume-${row.id}").performClick()
             compose.waitUntil(15000) { (repo.dao.recording(row.id)?.pcmBytes ?: 0) > before + 16000 }
             assertEquals(TaskCategory.IDEA, repo.dao.recording(row.id)?.category)
-            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("pause-${row.id}"))
-            compose.onNodeWithTag("pause-${row.id}").performClick()
-            compose.waitUntil(10000) { repo.dao.recording(row.id)?.status == "paused" }
-            compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("recording-${row.id}"))
-            // Room persistence can finish before its Flow has recomposed the paused controls.
-            compose.waitUntil(10000) { compose.onAllNodesWithTag("finish-${row.id}").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("tab-1").performClick()
             compose.onNodeWithTag("main-list").performScrollToNode(hasTestTag("finish-${row.id}"))
             compose.onNodeWithTag("finish-${row.id}").assertIsDisplayed().assertIsEnabled().performClick()
             compose.waitUntil(30000) { repo.dao.recording(row.id)?.serverAck == true }

@@ -1,3 +1,4 @@
+use pts_domain::instruction_modules::*;
 use pts_domain::*;
 use schemars::schema_for;
 fn main() {
@@ -25,6 +26,7 @@ fn main() {
         ProjectId,
         MutateTask,
         CopyTask,
+        MoveTask,
         DashboardQuery,
         Dashboard,
         AccessProfile,
@@ -39,7 +41,24 @@ fn main() {
         InstructionsSettings,
         UpdateInstructions,
         InstructionsStatus,
-        ApplyInstructions
+        ApplyInstructions,
+        BuiltinInstruction,
+        InstructionBook,
+        InstructionModule,
+        InstructionMode,
+        InstructionValue,
+        GlobalInstructionBook,
+        InstructionSettingsV2,
+        SaveInstructionsV2,
+        PreviewInstructionsV2,
+        InstructionPreview,
+        InstructionIntent,
+        InspectInstructionsV2,
+        InstructionTicket,
+        InstructionInspectionStatus,
+        InstructionAction,
+        InstructionInspection,
+        PublishInstructionsV2
     );
     let methods = root.join("schemas/methods");
     std::fs::create_dir_all(&methods).unwrap();
@@ -55,6 +74,7 @@ fn main() {
     method!("tasks.delete", MutateTask, TaskView);
     method!("tasks.restore", MutateTask, TaskView);
     method!("tasks.copy", CopyTask, TaskView);
+    method!("tasks.move", MoveTask, TaskView);
     method!("dashboard.get", DashboardQuery, Dashboard);
     method!("access.list", Empty, AccessList);
     method!("access.create", AccessCreate, ProfileView);
@@ -72,4 +92,29 @@ fn main() {
     );
     method!("instructions.status", ProjectId, InstructionsStatus);
     method!("instructions.apply", ApplyInstructions, InstructionsStatus);
+    method!(
+        "instructions.v2.get",
+        InstructionsQuery,
+        InstructionSettingsV2
+    );
+    method!(
+        "instructions.v2.preview",
+        PreviewInstructionsV2,
+        InstructionPreview
+    );
+    method!(
+        "instructions.v2.save",
+        SaveInstructionsV2,
+        InstructionSettingsV2
+    );
+    method!(
+        "instructions.v2.inspect",
+        InspectInstructionsV2,
+        InstructionInspection
+    );
+    method!(
+        "instructions.v2.publish",
+        PublishInstructionsV2,
+        InstructionInspection
+    );
 }

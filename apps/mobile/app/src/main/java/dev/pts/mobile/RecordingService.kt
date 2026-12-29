@@ -9,16 +9,22 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.PowerManager
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class RecordingService : Service() {
     private val executor = Executors.newSingleThreadExecutor()
-    private val capturing = AtomicBoolean(false)
+    private enum class CaptureCommand { RECORD, PAUSE, FINISH }
+    private val command = AtomicReference(CaptureCommand.PAUSE)
+    private val main = Handler(Looper.getMainLooper())
     @Volatile private var recorder: AudioRecord? = null
     private val repo get() = applicationContext.repository()
 
@@ -29,23 +35,31 @@ class RecordingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == PAUSE) { capturing.set(false); return START_NOT_STICKY }
+        if (intent?.action == PAUSE || intent?.action == FINISH) {
+            val id = intent.getStringExtra("id")
+            if (id == activeId && id != null) command.compareAndSet(CaptureCommand.RECORD,
+                if (intent.action == FINISH) CaptureCommand.FINISH else CaptureCommand.PAUSE)
+            if (activeId == null) stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val id = intent?.getStringExtra("id") ?: run { stopSelf(); return START_NOT_STICKY }
         if (activeId != null) return START_NOT_STICKY
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { stopSelf(); return START_NOT_STICKY }
-        activeId = id
-        capturing.set(true)
+        currentRecording.value = id
+        command.set(CaptureCommand.RECORD)
         try {
             val notification = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_record).setContentTitle("Идёт запись голоса")
                 .setContentText("Нажмите «Пауза», чтобы продолжить позже").setOngoing(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-                .addAction(Notification.Action.Builder(null, "Пауза", PendingIntent.getService(this, 1, Intent(this, RecordingService::class.java).setAction(PAUSE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()).build()
+                .addAction(Notification.Action.Builder(null, "Пауза", PendingIntent.getService(this, 1, Intent(this, RecordingService::class.java).setAction(PAUSE).putExtra("id", id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()).build()
             if (Build.VERSION.SDK_INT >= 30) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(1, notification)
             executor.execute { capture(id) }
         } catch (error: Exception) {
-            activeId = null; capturing.set(false)
-            executor.execute { repo.dao.recording(id)?.let { repo.dao.update(it.copy(status = "paused", error = Repository.safeMessage(error))) } }
-            stopSelf()
+            command.set(CaptureCommand.PAUSE)
+            executor.execute {
+                try { repo.dao.recording(id)?.let { repo.dao.update(it.copy(status = "paused", error = Repository.safeMessage(error))) } }
+                finally { main.post { stopSession() } }
+            }
         }
         return START_NOT_STICKY
     }
@@ -75,7 +89,7 @@ class RecordingService : Service() {
             FileOutputStream(file, true).use { output ->
                 val buffer = ByteArray(4096)
                 var synced = bytes
-                while (capturing.get()) {
+                while (command.get() == CaptureCommand.RECORD) {
                     val count = device.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                     check(count >= 0) { "Микрофон прервал запись. Черновик сохранён." }
                     if (count == 0) continue
@@ -97,20 +111,38 @@ class RecordingService : Service() {
                 val device = recorder; recorder = null
                 try { device?.stop() } finally { device?.release() }
             }, persist = {
-                repo.dao.recording(id)?.let { repo.dao.update(it.copy(status = "paused", pcmBytes = repo.pcm(id).length(), error = problem)) }
+                val finish = command.getAndSet(CaptureCommand.PAUSE) == CaptureCommand.FINISH
+                repo.dao.recording(id)?.let { row ->
+                    repo.dao.update(row.copy(status = "paused", pcmBytes = repo.pcm(id).length(), error = problem))
+                    if (finish && problem == null) {
+                        try { repo.finish(id) }
+                        catch (error: Exception) {
+                            val paused = repo.dao.recording(id)
+                            if (paused?.status == "paused") repo.dao.update(paused.copy(error = Repository.safeMessage(error)))
+                        }
+                    }
+                }
             }, releaseCpu = { if (wakeLock?.isHeld == true) wakeLock?.release() }, finishService = {
-                capturing.set(false); activeId = null
-                try { stopForeground(STOP_FOREGROUND_REMOVE) } finally { stopSelf() }
+                main.post { stopSession() }
             }, report = { repo.message.value = "Запись остановлена. Черновик сохранён; состояние будет восстановлено при следующем запуске." })
         }
     }
 
-    override fun onDestroy() { capturing.set(false); executor.shutdown(); super.onDestroy() }
+    private fun stopSession() {
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } finally {
+            stopSelf()
+            currentRecording.value = null
+        }
+    }
+
+    override fun onDestroy() { command.compareAndSet(CaptureCommand.RECORD, CaptureCommand.PAUSE); executor.shutdown(); super.onDestroy() }
     companion object {
         const val START = "dev.pts.mobile.START"
         const val PAUSE = "dev.pts.mobile.PAUSE"
+        const val FINISH = "dev.pts.mobile.FINISH"
         private const val CHANNEL = "voice-recording"
-        @Volatile var activeId: String? = null
-            private set
+        private val currentRecording = MutableStateFlow<String?>(null)
+        val activeRecording = currentRecording.asStateFlow()
+        val activeId: String? get() = currentRecording.value
     }
 }

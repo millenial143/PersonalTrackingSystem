@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PublishInstructionsV2",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ticket": {
+      "$ref": "#/$defs/InstructionTicket"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "ticket",
+    "request_id"
+  ],
+  "$defs": {
+    "InstructionIntent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "direct"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "global_etag": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bulk"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "global_etag"
+          ]
+        }
+      ]
+    },
+    "InstructionTicket": {
+      "type": "object",
+      "properties": {
+        "file_etag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "intent": {
+          "$ref": "#/$defs/InstructionIntent"
+        },
+        "project_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "template_etag": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file_etag",
+        "intent",
+        "project_id",
+        "template_etag"
+      ]
+    }
+  }
+}

@@ -1,15 +1,58 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, path::PathBuf, thread, time::Duration};
 
 use serde_json::{Value, json};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 mod appearance;
 mod external_launch;
+mod tray;
 
 struct TrackerState {
     data_dir: PathBuf,
     executable: PathBuf,
+}
+
+#[tauri::command]
+async fn project_activation(
+    state: State<'_, TrackerState>,
+    action: String,
+    params: Value,
+) -> Result<Value, Value> {
+    let method = match action.as_str() {
+        "claim" => "desktop.claim",
+        "validate" => "desktop.validate",
+        "finish" => "desktop.finish",
+        _ => return Err(bridge_error("Неизвестная команда открытия проекта")),
+    };
+    let root = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        pts_service::tracker_request(&root, method, params).map_err(|error| {
+            serde_json::to_value(error).unwrap_or_else(|_| bridge_error("Ошибка службы"))
+        })
+    })
+    .await
+    .map_err(|error| bridge_error(format!("Ошибка открытия проекта: {error}")))?
+}
+
+fn watch_project_activation(app: tauri::AppHandle, root: PathBuf) {
+    thread::spawn(move || {
+        let mut last = String::new();
+        loop {
+            if let Ok(value) = pts_service::tracker_request(&root, "desktop.peek", json!({}))
+                && let Some(id) = value.as_str().filter(|id| *id != last)
+            {
+                last = id.into();
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Ok(window) = tray::show_main_window(&handle) {
+                        let _ = window.emit("pts-project-activation", ());
+                    }
+                });
+            }
+            thread::sleep(Duration::from_millis(750));
+        }
+    });
 }
 
 #[tauri::command]
@@ -69,6 +112,7 @@ fn interface_method_allowed(method: &str) -> bool {
             | "tasks.get"
             | "tasks.create"
             | "tasks.update"
+            | "tasks.move"
             | "tasks.delete"
             | "tasks.reorder"
             | "dashboard.get"
@@ -80,6 +124,11 @@ fn interface_method_allowed(method: &str) -> bool {
             | "instructions.update"
             | "instructions.status"
             | "instructions.apply"
+            | "instructions.v2.get"
+            | "instructions.v2.preview"
+            | "instructions.v2.save"
+            | "instructions.v2.inspect"
+            | "instructions.v2.publish"
             | "access.list"
             | "access.create"
             | "access.update"
@@ -230,6 +279,8 @@ async fn open_project_terminal(
     state: State<'_, TrackerState>,
     project_id: String,
     expected_database: Option<String>,
+    command: Option<String>,
+    keep_open: Option<bool>,
 ) -> Result<(), Value> {
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -245,8 +296,12 @@ async fn open_project_terminal(
             serde_json::to_value(error).unwrap_or_else(|_| bridge_error("Ошибка службы"))
         })?;
         let path = checked_project_folder(&view, &project_id)?;
-        let mut child = external_launch::terminal_command(&path)
-            .map_err(bridge_error)?
+        let mut terminal = external_launch::terminal_command(&path).map_err(bridge_error)?;
+        if let Some(script) = command {
+            external_launch::terminal_action(&mut terminal, &script, keep_open.unwrap_or(false))
+                .map_err(bridge_error)?;
+        }
+        let mut child = terminal
             .spawn()
             .map_err(|error| bridge_error(format!("Не удалось открыть терминал: {error}")))?;
         // Reap the GUI child without waiting for the user to close their terminal.
@@ -298,15 +353,27 @@ async fn choose_database_file(
     app: tauri::AppHandle,
     mode: String,
 ) -> Result<Option<String>, String> {
-    if !matches!(mode.as_str(), "create" | "open" | "export") {
+    if !matches!(
+        mode.as_str(),
+        "create" | "open" | "export" | "server-backup"
+    ) {
         return Err("Неизвестный режим выбора базы".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let picker = app.dialog().file().add_filter(
-            "База Personal Tracking System",
-            &["sqlite3", "sqlite", "db"],
-        );
+        let backup = mode == "server-backup";
+        let picker = if backup {
+            app.dialog().file().add_filter("Архив PTS", &["tar"])
+        } else {
+            app.dialog().file().add_filter(
+                "База Personal Tracking System",
+                &["sqlite3", "sqlite", "db"],
+            )
+        };
         let selected = match mode.as_str() {
+            "server-backup" => picker
+                .set_title("Сохранить резервную копию сервера")
+                .set_file_name("pts-server-backup.tar")
+                .blocking_save_file(),
             "open" => picker.set_title("Открыть базу задач").blocking_pick_file(),
             "create" => picker
                 .set_title("Создать базу задач")
@@ -324,6 +391,29 @@ async fn choose_database_file(
                     .into_os_string()
                     .into_string()
                     .map_err(|_| "Путь должен быть в UTF-8".to_string())
+            })
+            .transpose()
+    })
+    .await
+    .map_err(|error| format!("Не удалось открыть выбор файла: {error}"))?
+}
+
+#[tauri::command]
+async fn choose_diary_transcript(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Выберите файл расшифровки")
+            .add_filter("Расшифровка", &["txt"])
+            .blocking_pick_file()
+            .map(|file| {
+                file.into_path()
+                    .ok()
+                    .as_deref()
+                    .and_then(std::path::Path::file_name)
+                    .and_then(std::ffi::OsStr::to_str)
+                    .map(str::to_owned)
+                    .ok_or_else(|| "Не удалось прочитать имя файла расшифровки".to_string())
             })
             .transpose()
     })
@@ -361,22 +451,31 @@ fn main() {
                 None => std::env::current_exe()?,
             };
             app.manage(TrackerState {
-                data_dir,
+                data_dir: data_dir.clone(),
                 executable,
             });
+            tray::setup(app);
+            watch_project_activation(app.handle().clone(), data_dir);
             Ok(())
         })
+        .on_window_event(tray::window_event)
         .invoke_handler(tauri::generate_handler![
+            tray::desktop_tray_available,
+            tray::set_tray_exit_ready,
+            tray::hide_main_to_tray,
+            tray::take_tray_quit_request,
             desktop_appearance,
             sync_request,
             tracker_bootstrap,
             tracker_request,
+            project_activation,
             agent_configuration,
             agent_test_service,
             choose_project_folder,
             open_project_folder,
             open_project_terminal,
-            choose_database_file
+            choose_database_file,
+            choose_diary_transcript
         ])
         .run(tauri::generate_context!())
         .expect("Не удалось запустить окно Personal Tracking System");

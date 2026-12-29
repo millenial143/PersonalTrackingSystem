@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getTask, normalizeError, patchTask, type ApiError, type TaskView } from './bridge';
 import { cardPatch, rebaseDraft, taskDraft, validCardDraft, type CardDraft } from './cardDraft';
 
-export function useCardAutosave(initial: TaskView, remote: TaskView | undefined, writable: boolean, paused: boolean) {
+export function useCardAutosave(initial: TaskView, remote: TaskView | undefined, writable: boolean, paused: boolean, editingLocked = false) {
   const client = useQueryClient();
   const [base, setBase] = useState(initial), [draft, setDraft] = useState(() => taskDraft(initial));
   const [pending, setPending] = useState(false), [error, setError] = useState<ApiError | null>(null);
@@ -12,7 +12,7 @@ export function useCardAutosave(initial: TaskView, remote: TaskView | undefined,
   const write = useRef<Promise<boolean> | null>(null);
   const inFlight = useRef<{ base: TaskView; draft: CardDraft } | null>(null);
   const attempts = useRef(new Map<string, string>());
-  const leaveAction = useRef<(() => void) | null>(null);
+  const leaveAction = useRef<{ action: (saved: TaskView) => void; rejected?: () => void } | null>(null);
   const settings = useRef({ writable, paused }); settings.current = { writable, paused };
   const taskKey = ['task', initial.task.project_id, initial.task.id];
   function updateError(value: ApiError | null) { errorRef.current = value; setError(value); }
@@ -73,16 +73,21 @@ export function useCardAutosave(initial: TaskView, remote: TaskView | undefined,
     write.current = operation;
     return operation;
   }
-  async function flushLeave(action: () => void) {
-    leaveAction.current = action;
-    if (write.current && !await write.current) { leaveAction.current = null; return; }
-    while (Object.keys(cardPatch(baseRef.current, draftRef.current)).length || (settings.current.writable && draftRef.current.title !== draftRef.current.title.trim())) {
-      if (!await save(true, true)) { leaveAction.current = null; return; }
-    }
-    if (conflictRef.current || settings.current.paused) { leaveAction.current = null; return; }
-    const next = leaveAction.current; leaveAction.current = null; next?.();
+  function rejectLeave() {
+    const next = leaveAction.current; leaveAction.current = null;
+    next?.rejected?.();
   }
-  function requestLeave(action: () => void) { void flushLeave(action); }
+  async function flushLeave(action: (saved: TaskView) => void, rejected?: () => void) {
+    leaveAction.current?.rejected?.();
+    leaveAction.current = { action, rejected };
+    if (write.current && !await write.current) { rejectLeave(); return; }
+    while (Object.keys(cardPatch(baseRef.current, draftRef.current)).length || (settings.current.writable && draftRef.current.title !== draftRef.current.title.trim())) {
+      if (!await save(true, true)) { rejectLeave(); return; }
+    }
+    if (conflictRef.current || settings.current.paused) { rejectLeave(); return; }
+    const next = leaveAction.current; leaveAction.current = null; next?.action(baseRef.current);
+  }
+  function requestLeave(action: (saved: TaskView) => void, rejected?: () => void) { void flushLeave(action, rejected); }
   async function saveMine() {
     const selected = conflictRef.current; if (!selected || write.current || !settings.current.writable) return;
     // Check once more before the explicit overwrite choice; a later writer requires another choice.
@@ -106,10 +111,24 @@ export function useCardAutosave(initial: TaskView, remote: TaskView | undefined,
     if (!dirty && !write.current) { accept(remote); return; }
     if (!Object.keys(cardPatch(remote, draftRef.current)).length && !write.current) { accept(remote); return; }
     // Polling may observe this very request before its response arrives.
-    if (inFlight.current && !Object.keys(cardPatch(remote, inFlight.current.draft)).length) return;
+    if (inFlight.current) {
+      const { base: previous, draft: sent } = inFlight.current;
+      if (!Object.keys(cardPatch(remote, sent)).length) return;
+      if (sent.recurrence && sent.status === 'done' && previous.task.status !== 'done'
+        && remote.task.revision === previous.task.revision + 1 && remote.task.status === 'todo'
+        && !remote.task.outcome && remote.task.planned_on && previous.task.planned_on
+        && remote.task.planned_on > previous.task.planned_on) {
+        const observed = taskDraft(remote);
+        const advanced = { ...sent, status: observed.status, plannedDates: observed.plannedDates, outcome: observed.outcome };
+        if (!Object.keys(cardPatch(remote, advanced)).length) return;
+      }
+    }
     updateConflict(remote);
   }, [remote]);
   const callbacks = useRef({ save, requestLeave }); callbacks.current = { save, requestLeave };
   useEffect(() => { const timer = window.setInterval(() => { if (!conflictRef.current && !errorRef.current && !settings.current.paused) void callbacks.current.save(); }, 1000); return () => window.clearInterval(timer); }, []);
-  return { base, draft, change, pending, error, conflict, save, requestLeave, saveMine, acceptRemote, dirty: Object.keys(cardPatch(base, draft)).length > 0, valid: validCardDraft(draft) };
+  function changeWhileEditable<K extends keyof CardDraft>(key: K, value: CardDraft[K]) {
+    if (!editingLocked) change(key, value);
+  }
+  return { base, draft, change: changeWhileEditable, pending, error, conflict, save, requestLeave, saveMine, acceptRemote, dirty: Object.keys(cardPatch(base, draft)).length > 0, valid: validCardDraft(draft) };
 }

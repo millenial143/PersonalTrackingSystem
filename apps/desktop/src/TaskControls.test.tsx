@@ -70,7 +70,7 @@ describe('task outcome and card actions', () => {
     const user = userEvent.setup(); const ui = mountCard();
     fireEvent.change(outcome(), { target: { value: 'Мой итог' } }); await user.click(complete());
     await screen.findByText('Ваша версия отличается от обновлённой. Какую сохранить?'); expect(outcome()).toHaveValue('Мой итог'); expect(ui.onNavigate).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Сохранить мою' }));
+    await user.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
     expect(outcome()).toHaveValue('Мой итог'); expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Чужое описание');
     await waitFor(() => expect(api.patchTask.mock.calls[1]).toEqual([expect.objectContaining({ etag: 'fresh' }), { outcome: 'Мой итог', status: 'done' }, expect.any(String)]));
   });
@@ -85,7 +85,7 @@ describe('task outcome and card actions', () => {
 
   it('flushes outcome drafts on navigation and enforces the UTF-8 length limit', async () => {
     const user = userEvent.setup(); const ui = mountCard(); fireEvent.change(outcome(), { target: { value: 'Не потерять' } });
-    await user.click(screen.getByRole('button', { name: 'Назад к проекту' })); await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledWith(null));
+    await user.click(screen.getByRole('button', { name: 'Назад к пространству' })); await waitFor(() => expect(ui.onNavigate).toHaveBeenCalledWith(null));
     expect(api.patchTask.mock.calls[0][1]).toEqual({ outcome: 'Не потерять' });
     fireEvent.change(outcome(), { target: { value: 'я'.repeat(32769) } });
     expect(complete()).toBeDisabled(); expect(screen.getByRole('alert')).toHaveTextContent('до 64 КиБ');

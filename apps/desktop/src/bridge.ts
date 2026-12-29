@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import type { AccessCreate, AccessList, AccessRevoke, AccessUpdate, ApiError, ApplyInstructions, CreateTask, DatabaseInfo, Dashboard, DashboardQuery, InstructionsSettings, InstructionsStatus, ReorderTask, TaskOrderResult, TaskPatch, ProfileView, ProjectsListResult, ProjectView, TasksListResult, TaskView, UpdateInstructions } from '../../../packages/contracts';
+import type { AccessCreate, AccessList, AccessRevoke, AccessUpdate, ApiError, CreateTask, DatabaseInfo, Dashboard, DashboardQuery, InstructionBook, InstructionInspection, InstructionIntent, InstructionPreview, InstructionSettingsV2, PublishInstructionsV2, SaveInstructionsV2, ReorderTask, TaskOrderResult, TaskPatch, ProfileView, ProjectsListResult, ProjectView, TasksListResult, TaskView } from '../../../packages/contracts';
 
 export type { ApiError, ProjectView, TaskView } from '../../../packages/contracts';
 export const isDesktop = isTauri();
@@ -27,12 +27,33 @@ export function connectProject(path: string, requestId: string): Promise<Project
   return request('projects.connect', { path, request_id: requestId });
 }
 export function chooseProjectFolder(): Promise<string | null> { return invoke('choose_project_folder'); }
+export function desktopTrayAvailable(): Promise<boolean> { return invoke<boolean>('desktop_tray_available').catch(() => false); }
+export function setTrayExitReady(ready: boolean): Promise<void> { return invoke('set_tray_exit_ready', { ready }); }
+export function hideMainToTray(): Promise<void> { return invoke('hide_main_to_tray'); }
+export function takeTrayQuitRequest(): Promise<boolean> { return invoke('take_tray_quit_request'); }
+export type ProjectActivation = { id: string; project_id: string; expires_in_ms: number };
+export function listenProjectActivation(handler: () => void): Promise<() => void> {
+  return getCurrentWebview().listen('pts-project-activation', handler);
+}
+export function claimProjectActivation(database: string): Promise<ProjectActivation | null> {
+  return invoke('project_activation', { action: 'claim', params: { database } });
+}
+export function validateProjectActivation(database: string, id: string): Promise<boolean> {
+  return invoke('project_activation', { action: 'validate', params: { database, id } });
+}
+export function finishProjectActivation(database: string, id: string, opened: boolean): Promise<string> {
+  return invoke('project_activation', { action: 'finish', params: { database, id, opened } });
+}
 export async function openProjectFolder(projectId: string): Promise<void> {
   try { await invoke('open_project_folder', { projectId, expectedDatabase: databaseContext ?? null }); }
   catch (error) { throw normalizeError(error); }
 }
 export async function openProjectTerminal(projectId: string): Promise<void> {
   try { await invoke('open_project_terminal', { projectId, expectedDatabase: databaseContext ?? null }); }
+  catch (error) { throw normalizeError(error); }
+}
+export async function runProjectTerminalAction(projectId: string, command: string, keepOpen: boolean): Promise<void> {
+  try { await invoke('open_project_terminal', { projectId, command, keepOpen, expectedDatabase: databaseContext ?? null }); }
   catch (error) { throw normalizeError(error); }
 }
 export type ProjectDropEvent = { type: 'leave' } | { type: 'enter' | 'over' | 'drop'; x: number; y: number; paths?: string[] };
@@ -59,12 +80,16 @@ export async function syncRequest<T>(method: string, params: Record<string, unkn
   try { return await invoke<T>('sync_request', { expectedDatabase: databaseContext, method, params }); }
   catch (error) { throw normalizeError(error); }
 }
-export function chooseDatabaseFile(mode: 'create' | 'open' | 'export'): Promise<string | null> { return invoke('choose_database_file', { mode }); }
+export function chooseDatabaseFile(mode: 'create' | 'open' | 'export' | 'server-backup'): Promise<string | null> { return invoke('choose_database_file', { mode }); }
+export function chooseDiaryTranscript(): Promise<string | null> { return invoke('choose_diary_transcript'); }
 export function changeDatabase(mode: 'create' | 'open' | 'export', path: string, requestId: string): Promise<DatabaseInfo> { return request(`database.${mode}`, { path, request_id: requestId }); }
-export function getInstructions(projectId?: string): Promise<InstructionsSettings> { return request('instructions.get', { ...(projectId ? { project_id: projectId } : {}) }); }
-export function saveInstructions(params: UpdateInstructions): Promise<InstructionsSettings> { return request('instructions.update', params); }
-export function getInstructionsStatus(projectId: string): Promise<InstructionsStatus> { return request('instructions.status', { project_id: projectId }); }
-export function applyInstructions(params: ApplyInstructions): Promise<InstructionsStatus> { return request('instructions.apply', params); }
+export type InstructionSaveRequest = SaveInstructionsV2;
+export type InstructionPublishRequest = PublishInstructionsV2;
+export function getInstructions(projectId?: string): Promise<InstructionSettingsV2> { return request('instructions.v2.get', { ...(projectId ? { project_id: projectId } : {}) }); }
+export function previewInstructions(book: InstructionBook): Promise<InstructionPreview> { return request('instructions.v2.preview', { book }); }
+export function saveInstructions(params: InstructionSaveRequest): Promise<InstructionSettingsV2> { return request('instructions.v2.save', params); }
+export function getInstructionsStatus(projectId: string, intent: InstructionIntent = { kind: 'direct' }): Promise<InstructionInspection> { return request('instructions.v2.inspect', { project_id: projectId, intent }); }
+export function applyInstructions(params: InstructionPublishRequest): Promise<InstructionInspection> { return request('instructions.v2.publish', params); }
 export function getDashboard(query: DashboardQuery): Promise<Dashboard> { return request('dashboard.get', query); }
 export function listTasks(projectId: string, cursor?: string): Promise<TasksListResult> {
   return request('tasks.list', { project_id: projectId, include_done: true, limit: 100, ...(cursor ? { cursor } : {}) });
@@ -77,6 +102,9 @@ export function getTask(projectId: string, taskId: string): Promise<TaskView> {
 }
 export function patchTask(view: TaskView, patch: TaskPatch, requestId: string): Promise<TaskView> {
   return request('tasks.update', { project_id: view.task.project_id, task_id: view.task.id, expected_etag: view.etag, patch, request_id: requestId });
+}
+export function moveTaskToProject(view: TaskView, targetProjectId: string, requestId: string): Promise<TaskView> {
+  return request('tasks.move', { project_id: view.task.project_id, task_id: view.task.id, target_project_id: targetProjectId, expected_etag: view.etag, request_id: requestId });
 }
 export function deleteTask(view: TaskView, requestId: string): Promise<TaskView> {
   return request('tasks.delete', { project_id: view.task.project_id, task_id: view.task.id, expected_etag: view.etag, request_id: requestId });

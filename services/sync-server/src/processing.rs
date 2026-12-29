@@ -183,7 +183,7 @@ fn configuration(read: impl Fn(&str) -> Option<String>) -> crate::Result<Configu
 pub fn from_environment() -> crate::Result<Option<Models>> {
     let config = configuration(|name| env::var(name).ok())?;
     for warning in config.warnings {
-        eprintln!("{warning}");
+        crate::logging::write(warning);
     }
     Ok(config.models)
 }

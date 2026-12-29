@@ -198,4 +198,11 @@ def test_control_http_auth_validation_and_no_arbitrary_command(capsys):
             server.shutdown()
             server.server_close()
         state.close()
+    lines = capsys.readouterr().err
+    lifecycle = [event for line in lines.splitlines() if line.startswith("{")
+                 and (event := json.loads(line))["event"] == "ollama_restart_completed"]
+    assert len(lifecycle) == 1
+    assert lifecycle[0]["service"] == "ollama-supervisor" and lifecycle[0]["level"] == "info"
+    assert lifecycle[0]["timestamp"].endswith("Z") and "request_id" not in lifecycle[0]
+    assert ident not in lines and lifecycle[0]["epoch"] == result["epoch"]
     assert "private-control-key" not in capsys.readouterr().err

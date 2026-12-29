@@ -1,5 +1,8 @@
 pub mod api;
+mod backup;
 pub mod diary;
+mod diary_import;
+mod logging;
 pub mod processing;
 mod request_log;
 pub mod store;

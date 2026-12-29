@@ -50,7 +50,7 @@ python3 configure.py --non-interactive \
   --address 192.168.0.47 --bind 0.0.0.0 --https-port 18002 \
   --tls internal --model phi4 --gpu-mode shared \
   --gpu-directory /srv/pts/gpu0 --gpu-device 0 --init-gpu-state \
-  --context 4096 --output-tokens 1024 --timeout 1740
+  --context 16384 --output-tokens 4096 --timeout 1740
 ```
 
 `address` — имя/IP, по которому processor подключится к шлюзу и проверит сертификат.
@@ -147,6 +147,11 @@ HTTP остаётся открыт до результата. Роли: `system`
 В журнале `context_check_failed` поле `reasons` указывает конкретные причины
 (например, `unsupported_template`, `unsupported_tokenizer_pre` или
 `requested_context_exceeds_model`) без исходного текста и секретов.
+
+Новые установки используют Phi4, контекст 16384 и лимит вывода 4096.
+Перезапуск конфигуратора сохраняет заданные ранее модель и лимиты.
+Чтобы обновить старую установку с меньшим окном для обработки дневника,
+запустите конфигуратор с `--context 16384 --output-tokens 4096` и пересоздайте контейнер API.
 
 Одна генерация одновременно; остальные получают `SERVICE_BUSY`. Занятую GPU API ждёт
 до 30 секунд (`GPU_BUSY`). После последнего запроса модель остаётся 10 секунд,

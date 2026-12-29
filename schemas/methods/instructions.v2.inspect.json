@@ -1,0 +1,248 @@
+{
+  "error": {
+    "$defs": {
+      "ErrorCode": {
+        "enum": [
+          "VALIDATION_ERROR",
+          "NOT_FOUND",
+          "ACCESS_DENIED",
+          "PROJECT_UNAVAILABLE",
+          "STORAGE_UNAVAILABLE",
+          "READ_ONLY",
+          "CONFLICT",
+          "IDEMPOTENCY_MISMATCH",
+          "UNSUPPORTED_SCHEMA",
+          "BUSY",
+          "DISK_FULL",
+          "IO_ERROR",
+          "RECOVERY_REQUIRED",
+          "CURSOR_EXPIRED",
+          "INTEGRATION_UNAVAILABLE"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "code": {
+        "$ref": "#/$defs/ErrorCode"
+      },
+      "current": true,
+      "field_errors": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "message": {
+        "type": "string"
+      },
+      "request_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "retryable": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "code",
+      "current",
+      "field_errors",
+      "message",
+      "request_id",
+      "retryable"
+    ],
+    "title": "ApiError",
+    "type": "object"
+  },
+  "method": "instructions.v2.inspect",
+  "params": {
+    "$defs": {
+      "InstructionIntent": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "direct",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "global_etag": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "bulk",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "global_etag"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "intent": {
+        "$ref": "#/$defs/InstructionIntent"
+      },
+      "project_id": {
+        "format": "uuid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "intent"
+    ],
+    "title": "InspectInstructionsV2",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "InstructionAction": {
+        "enum": [
+          "write",
+          "clear",
+          "none"
+        ],
+        "type": "string"
+      },
+      "InstructionInspectionStatus": {
+        "enum": [
+          "missing",
+          "current",
+          "outdated",
+          "conflict",
+          "unavailable",
+          "read_only",
+          "excluded"
+        ],
+        "type": "string"
+      },
+      "InstructionIntent": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "direct",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "global_etag": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "bulk",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "global_etag"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "InstructionTicket": {
+        "additionalProperties": false,
+        "properties": {
+          "file_etag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "intent": {
+            "$ref": "#/$defs/InstructionIntent"
+          },
+          "project_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "template_etag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_etag",
+          "intent",
+          "project_id",
+          "template_etag"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "$ref": "#/$defs/InstructionAction"
+      },
+      "message": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "project_id": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "protected": {
+        "type": "boolean"
+      },
+      "status": {
+        "$ref": "#/$defs/InstructionInspectionStatus"
+      },
+      "ticket": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/InstructionTicket"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "action",
+      "message",
+      "path",
+      "project_id",
+      "protected",
+      "status",
+      "ticket"
+    ],
+    "title": "InstructionInspection",
+    "type": "object"
+  }
+}

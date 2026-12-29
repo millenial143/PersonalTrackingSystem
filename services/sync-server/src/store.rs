@@ -1,8 +1,8 @@
 use crate::*;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -10,6 +10,12 @@ use std::{
     sync::Arc,
 };
 use uuid::Uuid;
+mod instruction_modules;
+mod recurrence;
+mod task_move;
+pub use task_move::MoveRequest;
+
+const DEPENDENT_RECORDS: &str = "dependent_records";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +41,25 @@ pub struct SyncRequest {
     pub database_id: Uuid,
     pub personal_project_id: Uuid,
     pub changes: Vec<Change>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recurrence_bases: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_move_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_v1: Option<MoveRequest>,
+    #[serde(
+        default,
+        deserialize_with = "instruction_modules::deserialize_floor",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub requires_instruction_modules: Option<bool>,
+}
+
+#[derive(Default)]
+pub struct ClientCapabilities {
+    pub recurrence: bool,
+    pub task_move: bool,
+    pub instruction_modules: bool,
 }
 
 pub fn open(root: PathBuf, models: Option<Models>) -> Result<Shared> {
@@ -75,6 +100,7 @@ pub fn open(root: PathBuf, models: Option<Models>) -> Result<Shared> {
         "blocked_protocol",
         "diary_type",
         "diary_date",
+        "task_project_id",
     ] {
         let exists: bool = migration
             .prepare("PRAGMA table_info(recordings)")?
@@ -112,6 +138,7 @@ pub fn open(root: PathBuf, models: Option<Models>) -> Result<Shared> {
         migration.execute_batch("ALTER TABLE recordings ADD COLUMN queue_order INTEGER NOT NULL DEFAULT 0; UPDATE recordings SET queue_order=rowid;")?;
     }
     migration.execute_batch("CREATE TABLE IF NOT EXISTS diary_reprocess(recording_id TEXT PRIMARY KEY,request_id TEXT NOT NULL);")?;
+    task_move::migrate(&migration)?;
     migration.commit()?;
     conn.execute(
         "INSERT OR IGNORE INTO meta VALUES('server_id',?1)",
@@ -150,7 +177,7 @@ pub fn bump(conn: &Connection) -> Result<u64> {
 }
 pub fn info(conn: &Connection) -> Result<Value> {
     Ok(
-        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"diary_reprocess":true,"diary_types":true,"diary_assets":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
+        json!({"api_version":1,"server_id":meta(conn,"server_id")?,"database_id":meta(conn,"database_id")?,"personal_project_id":meta(conn,"personal_project_id")?,"capabilities":{"recurrence_fence_v1":true,"task_move_v1":true,"instruction_modules_v1":true,"diary_reprocess":true,"diary_transcript_import":true,"diary_transcript_import_metadata":true,"diary_types":true,"diary_assets":true,"server_backup":true,"processing_config":true,"recording_task_categories":["active","inactive","idea"]}}),
     )
 }
 pub fn record(conn: &Connection, kind: &str, id: &str) -> Result<Option<Record>> {
@@ -205,23 +232,50 @@ pub fn records(conn: &Connection) -> Result<Vec<Record>> {
     Ok(result)
 }
 pub fn snapshot(conn: &Connection) -> Result<Value> {
+    snapshot_since(conn, None)
+}
+pub fn client_snapshot(
+    conn: &mut Connection,
+    client: ClientCapabilities,
+    after: Option<u64>,
+) -> Result<Value> {
+    let tx = conn.transaction()?;
+    task_move::check_capability(client.task_move, task_move::sequence(&tx)?)?;
+    instruction_modules::check_capability(
+        client.instruction_modules,
+        instruction_modules::required(&tx)?,
+    )?;
+    snapshot_since(&tx, after)
+}
+fn snapshot_since(conn: &Connection, after: Option<u64>) -> Result<Value> {
     let mut out = info(conn)?;
     out.as_object_mut().unwrap().remove("api_version");
-    out.as_object_mut().unwrap().remove("capabilities");
+    out["capabilities"] =
+        json!({"recurrence_fence_v1":true,"task_move_v1":true,"instruction_modules_v1":true});
+    out["requires_instruction_modules"] = json!(instruction_modules::required(conn)?);
     out["revision"] = json!(revision(conn)?);
     let values = records(conn)?;
     if values.len() > RECORD_LIMIT {
         return Err(Error::bad("Snapshot record limit exceeded"));
     }
+    let issues = recurrence::Families::new(&values).issues();
+    if !issues.is_empty() {
+        out["recurrence_issues"] = json!(issues);
+    }
     out["records"] = serde_json::to_value(values)?;
-    if serde_json::to_vec(&out)?.len() > SNAPSHOT_LIMIT {
+    task_move::snapshot_fields(conn, after, &mut out)?;
+    check_response_size(&out)?;
+    Ok(out)
+}
+fn check_response_size(out: &Value) -> Result<()> {
+    if serde_json::to_vec(out)?.len() > SNAPSHOT_LIMIT {
         return Err(Error::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "LIMIT_EXCEEDED",
             "Snapshot exceeds 64 MiB",
         ));
     }
-    Ok(out)
+    Ok(())
 }
 pub fn put(conn: &Connection, kind: &str, id: &str, value: &Value) -> Result<u64> {
     let revision = bump(conn)?;
@@ -329,17 +383,22 @@ fn validate_change(c: &Change) -> Result<()> {
                 return Err(Error::bad("Invalid task order"));
             }
         }
-        "template" => {
-            if c.value["text"].as_str().is_none_or(|s| s.len() > 65536) {
-                return Err(Error::bad("Invalid instruction template"));
-            }
-        }
+        "template" => instruction_modules::validate(c)?,
         _ => unreachable!(),
     }
     Ok(())
 }
-fn validate_graph(conn: &Connection, personal: &str) -> Result<()> {
-    let all = records(conn)?;
+fn validate_changes(changes: &[Change]) -> Result<()> {
+    let mut keys = HashSet::new();
+    for change in changes {
+        validate_change(change)?;
+        if !keys.insert((&change.kind, &change.id)) {
+            return Err(Error::bad("Duplicate change"));
+        }
+    }
+    Ok(())
+}
+fn validate_graph(all: &[Record], personal: &str) -> Result<()> {
     let active: HashMap<_, _> = all
         .iter()
         .filter(|v| !v.deleted)
@@ -384,8 +443,14 @@ fn validate_graph(conn: &Connection, personal: &str) -> Result<()> {
             if !active.contains_key(&("project", r.id.as_str())) {
                 return Err(Error::bad("Order project missing"));
             }
-            for id in r.value["ids"].as_array().unwrap() {
-                let key = format!("{}/{}", r.id, id.as_str().unwrap());
+            let ids = r.value["ids"]
+                .as_array()
+                .ok_or_else(|| Error::bad("Invalid task order"))?;
+            for id in ids {
+                let id = id
+                    .as_str()
+                    .ok_or_else(|| Error::bad("Invalid task order"))?;
+                let key = format!("{}/{id}", r.id);
                 if !active.contains_key(&("task", key.as_str())) {
                     return Err(Error::bad("Order task missing"));
                 }
@@ -400,8 +465,42 @@ fn validate_graph(conn: &Connection, personal: &str) -> Result<()> {
     }
     Ok(())
 }
-pub fn sync(conn: &mut Connection, device: &str, input: SyncRequest) -> Result<Value> {
-    if input.changes.len() > RECORD_LIMIT {
+fn refused_change(change: &Change, current: Option<&Record>) -> Value {
+    json!({
+        "kind":change.kind,"id":change.id,"base_revision":change.base_revision,
+        "incoming":change.value,"current":current
+    })
+}
+fn dependency_conflict(change: &Change) -> Value {
+    json!({
+        "kind":change.kind,"id":change.id,"base_revision":change.base_revision,
+        "reason":DEPENDENT_RECORDS
+    })
+}
+
+pub fn sync(
+    conn: &mut Connection,
+    device: &str,
+    input: SyncRequest,
+    accepts_recurrence: bool,
+) -> Result<Value> {
+    client_sync(
+        conn,
+        device,
+        input,
+        ClientCapabilities {
+            recurrence: accepts_recurrence,
+            ..Default::default()
+        },
+    )
+}
+pub fn client_sync(
+    conn: &mut Connection,
+    device: &str,
+    input: SyncRequest,
+    client: ClientCapabilities,
+) -> Result<Value> {
+    if input.changes.len() > RECORD_LIMIT || input.recurrence_bases.len() > RECORD_LIMIT {
         return Err(Error::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "LIMIT_EXCEEDED",
@@ -409,65 +508,186 @@ pub fn sync(conn: &mut Connection, device: &str, input: SyncRequest) -> Result<V
         ));
     }
     let payload = serde_json::to_value(&input)?;
-    let tx = conn.transaction()?;
+    let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(v) = receipt(&tx, device, "sync", &input.request_id, &payload)? {
+        instruction_modules::check_capability(
+            client.instruction_modules,
+            v["requires_instruction_modules"] == true
+                || input.requires_instruction_modules == Some(true),
+        )?;
         return Ok(v);
     }
-    match meta(&tx, "database_id")? {
-        Some(id) if id != input.database_id.to_string() => {
+    let move_seq = task_move::sequence(&tx)?;
+    task_move::check_capability(client.task_move, move_seq)?;
+    task_move::check_capability(client.task_move, u64::from(input.move_v1.is_some()))?;
+    let requires_modules = input.requires_instruction_modules == Some(true);
+    instruction_modules::check_capability(
+        client.instruction_modules,
+        requires_modules || instruction_modules::required(&tx)?,
+    )?;
+    let database_id = input.database_id.to_string();
+    let personal_id = input.personal_project_id.to_string();
+    let needs_binding = match meta(&tx, "database_id")? {
+        Some(id) if id != database_id => {
             return Err(Error::conflict(
                 "DATABASE_MISMATCH",
                 "Open the matching database or restore into a new file",
             ));
         }
         Some(_) => {
-            if meta(&tx, "personal_project_id")? != Some(input.personal_project_id.to_string()) {
+            if meta(&tx, "personal_project_id")?.as_deref() != Some(personal_id.as_str()) {
                 return Err(Error::conflict(
                     "DATABASE_MISMATCH",
                     "Personal project identity differs",
                 ));
             }
+            false
         }
-        None => {
-            tx.execute(
-                "INSERT INTO meta VALUES('database_id',?1),('personal_project_id',?2)",
-                params![
-                    input.database_id.to_string(),
-                    input.personal_project_id.to_string()
-                ],
-            )?;
-        }
+        None => true,
+    };
+    if input.accepted_move_seq.unwrap_or_default() != move_seq {
+        let mut response = snapshot_since(&tx, Some(input.accepted_move_seq.unwrap_or_default()))?;
+        response["applied"] = json!([]);
+        response["conflicts"] = json!([]);
+        response["move_result"] = json!({"status":"stale"});
+        check_response_size(&response)?;
+        save_receipt(&tx, device, "sync", &input.request_id, &payload, &response)?;
+        tx.commit()?;
+        return Ok(response);
     }
-    let mut keys = HashSet::new();
-    let mut applied = Vec::new();
-    let mut conflicts = Vec::new();
-    for c in &input.changes {
-        validate_change(c)?;
-        if !keys.insert((&c.kind, &c.id)) {
-            return Err(Error::bad("Duplicate change"));
+    let stored = records(&tx)?;
+    if needs_binding {
+        if !stored.is_empty() || meta(&tx, "personal_project_id")?.is_some() {
+            return Err(Error::bad(
+                "Unbound database contains records or a personal project",
+            ));
         }
-        let old = record(&tx, &c.kind, &c.id)?;
-        let rev = old.as_ref().map(|r| r.revision).unwrap_or(0);
-        if old.as_ref().is_some_and(|r| r.value == c.value) {
-            applied.push(json!({"kind":c.kind,"id":c.id,"revision":rev}));
-        } else if rev != c.base_revision {
-            conflicts.push(json!({"kind":c.kind,"id":c.id,"base_revision":c.base_revision,"incoming":c.value,"current":old}));
-        } else {
-            let rev = put(&tx, &c.kind, &c.id, &c.value)?;
-            applied.push(json!({"kind":c.kind,"id":c.id,"revision":rev}));
-        }
+    } else {
+        validate_graph(&stored, &personal_id)?;
     }
-    validate_graph(&tx, &input.personal_project_id.to_string())?;
-    let mut response = snapshot(&tx)?;
-    response["applied"] = json!(applied);
-    response["conflicts"] = json!(conflicts);
-    if serde_json::to_vec(&response)?.len() > SNAPSHOT_LIMIT {
-        return Err(Error::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "LIMIT_EXCEEDED",
-            "Response exceeds limit",
+    let retired = task_move::retired(&tx)?;
+    if let Some(operation) = &input.move_v1 {
+        let response = task_move::apply(
+            &mut tx,
+            &input,
+            operation,
+            &stored,
+            &retired,
+            needs_binding,
+            move_seq,
+        )?;
+        save_receipt(&tx, device, "sync", &input.request_id, &payload, &response)?;
+        tx.commit()?;
+        return Ok(response);
+    }
+    validate_changes(&input.changes)?;
+    instruction_modules::validate_floor(&input)?;
+    if input
+        .changes
+        .iter()
+        .any(|change| task_move::references_retired(change, &retired))
+    {
+        instruction_modules::activate(&tx, requires_modules)?;
+        let mut response = snapshot_since(&tx, Some(move_seq))?;
+        response["applied"] = json!([]);
+        response["conflicts"] = json!(
+            input
+                .changes
+                .iter()
+                .map(|change| {
+                    let mut item = dependency_conflict(change);
+                    if task_move::references_retired(change, &retired) {
+                        item["reason"] = json!("retired_task_address");
+                    }
+                    item
+                })
+                .collect::<Vec<_>>()
+        );
+        check_response_size(&response)?;
+        save_receipt(&tx, device, "sync", &input.request_id, &payload, &response)?;
+        tx.commit()?;
+        return Ok(response);
+    }
+    let families = recurrence::Families::new(&stored);
+    let (mut rejected, mut recurrence_conflicts, mut family_hints) =
+        families.rejected(&input.changes, &input.recurrence_bases, false);
+    if !recurrence_conflicts.is_empty() && !client.recurrence && input.recurrence_bases.is_empty() {
+        return Err(Error::conflict(
+            "RECURRENCE_UPGRADE_REQUIRED",
+            "Update the desktop client to synchronize recurring tasks",
         ));
     }
+    if needs_binding {
+        tx.execute(
+            "INSERT INTO meta VALUES('database_id',?1),('personal_project_id',?2)",
+            params![database_id, personal_id],
+        )?;
+    }
+    let by_key: HashMap<_, _> = stored
+        .iter()
+        .map(|r| ((r.kind.as_str(), r.id.as_str()), r))
+        .collect();
+    let mut applied = BTreeMap::new();
+    let mut conflicts = Vec::new();
+    let mut effective = Vec::new();
+    for (index, c) in input.changes.iter().enumerate() {
+        if rejected.contains(&index) {
+            continue;
+        }
+        let old = by_key.get(&(c.kind.as_str(), c.id.as_str())).copied();
+        let rev = old.map_or(0, |r| r.revision);
+        if old.is_some_and(|r| r.value == c.value) {
+            applied.insert(index, rev);
+        } else if rev != c.base_revision || instruction_modules::is_downgrade(c, old) {
+            conflicts.push(refused_change(c, old));
+        } else {
+            effective.push(index);
+        }
+    }
+    if needs_binding || !effective.is_empty() {
+        let mut proposal = tx.savepoint()?;
+        let mut writes = BTreeMap::new();
+        for &index in &effective {
+            let c = &input.changes[index];
+            writes.insert(index, put(&proposal, &c.kind, &c.id, &c.value)?);
+        }
+        match validate_graph(&records(&proposal)?, &personal_id) {
+            Ok(()) => {
+                proposal.commit()?;
+                applied.extend(writes);
+            }
+            Err(error) if needs_binding => return Err(error),
+            Err(_) => {
+                proposal.rollback()?;
+                proposal.commit()?;
+                (rejected, recurrence_conflicts, family_hints) =
+                    families.rejected(&input.changes, &input.recurrence_bases, true);
+                applied.retain(|index, _| !rejected.contains(index));
+                for index in effective {
+                    if !rejected.contains(&index) {
+                        conflicts.push(dependency_conflict(&input.changes[index]));
+                    }
+                }
+            }
+        }
+    }
+    instruction_modules::activate(&tx, requires_modules)?;
+    family_hints.append(&mut conflicts);
+    let mut response = snapshot_since(&tx, Some(move_seq))?;
+    response["applied"] = json!(
+        applied
+            .into_iter()
+            .map(|(index, revision)| {
+                let c = &input.changes[index];
+                json!({"kind":c.kind,"id":c.id,"revision":revision})
+            })
+            .collect::<Vec<_>>()
+    );
+    response["conflicts"] = json!(family_hints);
+    if !recurrence_conflicts.is_empty() {
+        response["recurrence_conflicts"] = json!(recurrence_conflicts);
+    }
+    check_response_size(&response)?;
     save_receipt(&tx, device, "sync", &input.request_id, &payload, &response)?;
     tx.commit()?;
     Ok(response)
@@ -563,6 +783,14 @@ pub fn recording(conn: &Connection, id: &str) -> Result<Option<Value>> {
             Value::Null
         };
         value["diary_date"] = json!(diary_date);
+        if value["kind"] == "task" && value["state"] == "ready" && !value["task_id"].is_null() {
+            let project: Option<String> = conn.query_row(
+                "SELECT COALESCE(task_project_id, project_id) FROM recordings WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )?;
+            value["task_project_id"] = json!(project);
+        }
         Ok(Some(value))
     } else {
         Ok(None)
@@ -603,14 +831,10 @@ pub fn diary_list(conn: &Connection) -> Result<Value> {
 }
 pub fn reconcile_diary(state: &State) -> Result<()> {
     let conn = state.lock()?;
-    let mut stmt = conn.prepare("SELECT id,text FROM diary_files")?;
+    let mut stmt = conn.prepare("SELECT id,text FROM diary_files WHERE deleted=0")?;
     for item in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (id, text) = item?;
-        uuid(&id)?;
-        let path = state.root.join("diary").join(format!("{id}.md"));
-        if safe_read(&path, TEXT_LIMIT).ok().as_deref() != Some(text.as_bytes()) {
-            atomic_file(&path, text.as_bytes())?
-        }
+        crate::diary::mirror_legacy_alias(state, &conn, &id, &text)?;
     }
     Ok(())
 }
@@ -686,6 +910,9 @@ pub fn serve_lock(state: &State) -> Result<File> {
             "Another server is already using this data root",
         )
     })?;
+    if crate::backup::clean_stale_snapshots(&state.root).is_err() {
+        crate::logging::write(json!({"event":"backup_staging_cleanup_failed","timestamp":now()}));
+    }
     state.lock()?.execute("UPDATE recordings SET state=CASE WHEN stage='asr' THEN 'accepted' ELSE 'transcribed' END WHERE state IN ('transcribing','processing')",[])?;
     reconcile_diary(state)?;
     Ok(lock)
@@ -716,6 +943,29 @@ pub fn file_identity(text: &str, id: &str) -> bool {
 #[cfg(test)]
 mod compatibility_tests {
     use super::*;
+
+    #[test]
+    fn sync_accepts_legacy_tasks_with_unknown_dates() {
+        let project_id = Uuid::new_v4();
+        let create = serde_json::from_value(json!({
+            "project_id":project_id,"request_id":Uuid::new_v4(),"title":"Historical task"
+        }))
+        .unwrap();
+        let task = pts_domain::Task::from_create(create, Uuid::new_v4()).unwrap();
+        let mut value = serde_json::to_value(&task).unwrap();
+        assert!(value["created_at"].is_string());
+        value["status"] = json!("done");
+        let fields = value.as_object_mut().unwrap();
+        fields.remove("created_at");
+        fields.remove("completed_at");
+        let change = Change {
+            kind: "task".into(),
+            id: format!("{project_id}/{}", task.id),
+            base_revision: 0,
+            value,
+        };
+        validate_change(&change).unwrap();
+    }
 
     #[test]
     fn sync_accepts_ideas_and_rejects_ambiguous_categories() {

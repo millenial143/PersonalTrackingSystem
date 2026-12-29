@@ -4,3 +4,18 @@
 .section pre { max-height: 240px; overflow: auto; overflow-wrap: anywhere; padding: 12px; background: var(--background); border-radius: 7px; }
 .section article { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
 .section summary { cursor: pointer; }
+
+:global([data-design-theme='console']) .section :where(button:not([class])) {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--surface);
+}
+:global([data-design-theme='console']) .section :where(button:not([class]):hover:not(:disabled)) {
+  background: var(--soft);
+}
+:global([data-design-theme='console']) .section > button + button,
+:global([data-design-theme='console']) .section [role='alert'] > button + button {
+  margin-inline-start: 8px;
+  margin-block-start: 8px;
+}

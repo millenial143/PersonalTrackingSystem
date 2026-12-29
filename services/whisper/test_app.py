@@ -1,5 +1,6 @@
 """Boundary checks without loading a model or using personal audio."""
 import importlib.util
+import json
 from pathlib import Path
 import shutil
 import wave
@@ -149,18 +150,25 @@ def test_selected_model_receives_bounded_float_audio_and_cuda_options(tmp_path, 
 
 
 def test_failed_inference_is_retryable_and_logs_no_payload(monkeypatch, capsys):
+    import asyncio
+    import httpx
     monkeypatch.setenv("PTS_ASR_KEY", "isolated-test-key")
     async def fail(_source, _output):
         raise RuntimeError("secret traceback transcript payload")
     from types import SimpleNamespace
     monkeypatch.setattr(app, "RUNTIME", SimpleNamespace(transcribe=fail))
-    client = TestClient(app.app)
-    result = client.post("/v1/transcribe", content=b"private audio payload", headers={"Authorization": "Bearer isolated-test-key", "Content-Type": "audio/mpeg"})
+    async def post():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app), base_url="http://test") as client:
+            return await client.post("/v1/transcribe", content=b"private audio payload", headers={
+                "Authorization": "Bearer isolated-test-key", "Content-Type": "audio/mpeg",
+            })
+    result = asyncio.run(post())
     assert result.status_code == 503
     assert result.json()["error"]["retryable"] is True
     assert result.json()["error"]["code"] == "ASR_UNAVAILABLE"
     logged = capsys.readouterr().err
-    assert '"error_code": "ASR_UNAVAILABLE"' in logged
+    assert any(event.get("error_code") == "ASR_UNAVAILABLE" and event["level"] == "error"
+               for event in map(json.loads, logged.splitlines()))
     for secret in ["isolated-test-key", "private audio", "transcript payload", "traceback"]:
         assert secret not in logged and secret not in result.text
 

@@ -32,6 +32,42 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('Task display limits', () => {
+  it('keeps a complete device draft through external storage changes and a failed save', async () => {
+    const user = userEvent.setup();
+    const dirty = vi.fn();
+    const labels = ['Открытые задачи', 'Неактивные задачи', 'Идеи', 'Завершённые задачи', 'Задачи в обзоре'];
+    const field = (label: string) => screen.getByRole('spinbutton', { name: label });
+    render(<TaskDisplaySettings onDirtyChange={dirty} />);
+    function external(count: number) {
+      act(() => {
+        window.localStorage.setItem(TASK_PAGE_SIZES_KEY, JSON.stringify({ active: count, inactive: count, idea: count, completed: count, dashboard: count }));
+        window.dispatchEvent(new StorageEvent('storage', { key: TASK_PAGE_SIZES_KEY }));
+      });
+    }
+    external(6);
+    for (const label of labels) expect(field(label)).toHaveValue(6);
+    for (const [index, label] of labels.entries()) fireEvent.change(field(label), { target: { value: String(index + 11) } });
+    external(25);
+    for (const [index, label] of labels.entries()) expect(field(label)).toHaveValue(index + 11);
+    expect(dirty).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText(/изменилось в другом окне/)).toBeVisible();
+    const storage = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('unavailable'); });
+    await user.click(screen.getByRole('button', { name: 'Сохранить мои значения' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Не удалось сохранить');
+    expect(dirty).toHaveBeenLastCalledWith(true);
+    expect(readTaskPageSize()).toBe(25);
+    storage.mockRestore();
+    await user.click(screen.getByRole('button', { name: 'Сохранить мои значения' }));
+    expect(dirty).toHaveBeenLastCalledWith(false);
+    expect(readTaskPageSize()).toBe(11);
+    expect(readTaskPageSize('dashboard')).toBe(15);
+    fireEvent.change(field(labels[0]), { target: { value: '77' } });
+    external(30);
+    await user.click(screen.getByRole('button', { name: 'Загрузить сохранённые значения' }));
+    for (const label of labels) expect(field(label)).toHaveValue(30);
+    expect(dirty).toHaveBeenLastCalledWith(false);
+  });
+
   it('persists a validated device preference and reports storage failure', async () => {
     window.localStorage.removeItem(TASK_PAGE_SIZES_KEY); window.localStorage.removeItem(TASK_PAGE_SIZE_KEY); expect(readTaskPageSize()).toBe(20);
     window.localStorage.setItem(TASK_PAGE_SIZE_KEY, '0'); expect(readTaskPageSize()).toBe(20);

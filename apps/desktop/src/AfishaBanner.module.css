@@ -1,0 +1,17 @@
+.banner { display: none; }
+
+:global([data-design-theme='console']) .banner {
+  display: block;
+  width: 100%;
+  height: clamp(112px, 12vw, 176px);
+  margin-bottom: 12px;
+  outline: 1px solid #e8ad62a8;
+  outline-offset: -6px;
+  background-color: #193438;
+  background-position: center 58%;
+  background-size: cover;
+  background-repeat: no-repeat;
+  filter: saturate(.72) sepia(.12) contrast(.96);
+}
+
+:global([data-design-theme='console']) .settings { margin: 12px 0 0; }

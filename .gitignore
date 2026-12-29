@@ -29,3 +29,6 @@ rustc-ice-*.txt
 **/.tasks/
 /services/sync-server/root-ca.crt
 /testproject/
+
+/docs/.cache/
+/docs/.build-site/

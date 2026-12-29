@@ -18,3 +18,20 @@ leading and trailing title spaces while validating the raw 300-character limit
 and rejecting blank titles. Creation still normalizes titles. Copied only title
 assignment/validation and its regression test from the shared crate; card close
 performs the final trim. This is a scoped backport, not a full snapshot refresh.
+
+Recurring task compatibility backport (23 December 2026): copied the recurrence
+metadata model and validation from the shared crate. The server validates
+`pts.recurrence` and `pts.recurrence_occurrence` when accepting synced tasks.
+Task creation, scheduling and completion use the desktop storage implementation.
+
+Task move compatibility backport (26 December 2026): copied
+`crates/domain/src/task_move.rs` verbatim and exported it as `pts_domain::task_move`.
+Desktop storage and sync-server use this same planner for branch membership,
+recurrence history, merged orders and portable file link rewrites. The server
+uses the planner after validating ordinary pre-move changes. The repository
+commit containing this note identifies the copied module.
+
+Instruction modules compatibility backport (26 December 2026): copied
+`crates/domain/src/instruction_modules.rs` and `instruction_defaults.md` verbatim.
+The server uses the same portable template codec and scope validation as desktop
+storage. The repository commit containing this note identifies the copied files.

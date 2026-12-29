@@ -77,7 +77,7 @@ describe('P04 common task overview', () => {
     projects[1].project!.archived_at = timestamp;
     projects[0].availability = 'read_only';
     const user = userEvent.setup(); mount(); await user.click(await screen.findByRole('button', { name: 'Все задачи' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Архивные проекты' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Архивные пространства' }));
     await waitFor(() => expect(api.getDashboard).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: true })));
     expect(within(screen.getByRole('button', { name: 'Работа проекта' }).closest('li')!).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.getAllByText('Только чтение')).toHaveLength(2);
@@ -98,9 +98,9 @@ describe('P04 common task overview', () => {
     api.createTask.mockImplementation(async (owner: string, title: string) => { const created = task(title, owner); created.task.status = 'todo'; tasks.push(created); return structuredClone(created); });
     const user = userEvent.setup(); mount(); await screen.findByRole('button', { name: 'Работа проекта' });
     const header = screen.getByRole('heading', { name: 'Сегодня', level: 1 }).closest('header')!;
-    expect(screen.getAllByRole('button', { name: 'Добавить задачу' })).toHaveLength(1);
-    expect(within(header).getByRole('button', { name: 'Добавить задачу' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Добавить задачу' }));
+    expect(screen.getAllByRole('button', { name: 'Добавить в Личное' })).toHaveLength(1);
+    expect(within(header).getByRole('button', { name: 'Добавить в Личное' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Добавить в Личное' }));
     const title = await screen.findByRole('textbox', { name: 'Название' });
     expect(title).toHaveValue('Задача 1'); expect(title).toHaveFocus();
     expect(api.createTask).toHaveBeenCalledWith(personalId, 'Задача 1', expect.any(String));
@@ -108,16 +108,35 @@ describe('P04 common task overview', () => {
     tasks[0].task.title = 'Изменено агентом';
     await screen.findByRole('button', { name: 'Изменено агентом' }, { timeout: 3500 });
   });
+  it('creates in an alternate space from Today and checks all pages of that space before naming', async () => {
+    const user = userEvent.setup();
+    const archived = project(crypto.randomUUID(), 'Архив');
+    archived.project!.archived_at = timestamp;
+    projects.push(archived);
+    api.listTasks.mockImplementation(async (owner: string, cursor?: string) => ({
+      tasks: owner !== projectId ? [] : [task(cursor ? 'Задача 12' : 'Задача 3', projectId)],
+      next_cursor: owner === projectId && !cursor ? 'second' : null,
+      diagnostics: [], order_etag: 'order',
+    }));
+    mount(); await screen.findByRole('button', { name: 'Работа проекта' });
+    await user.click(screen.getByText('В другое пространство…'));
+    const picker = screen.getByRole('list', { name: 'Пространства для новой задачи' });
+    expect(within(picker).queryByRole('button', { name: 'Архив' })).not.toBeInTheDocument();
+    await user.click(within(picker).getByRole('button', { name: 'Проект A' }));
+    expect(await screen.findByRole('textbox', { name: 'Название' })).toHaveValue('Задача 13');
+    expect(api.createTask).toHaveBeenCalledWith(projectId, 'Задача 13', expect.any(String));
+    expect(screen.getByRole('button', { name: 'Назад: Сегодня' })).toBeVisible();
+  });
   it('shows future calendar groups and keeps all-only toggles out of upcoming requests', async () => {
     api.getDashboard.mockImplementation(async (query: DashboardQuery) => dashboard(tasks, query.view === 'upcoming' ? '2030-01-02' : 'all'));
     const user = userEvent.setup(); mount(); await screen.findByRole('button', { name: 'Работа проекта' });
     await user.click(screen.getByRole('button', { name: 'Все задачи' }));
     await user.click(screen.getByRole('checkbox', { name: 'Завершённые' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Архивные проекты' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Архивные пространства' }));
     await user.click(screen.getByRole('button', { name: 'Предстоящие' }));
     expect(await screen.findByRole('heading', { name: '02.01.2030' })).toBeVisible();
     expect(api.getDashboard).toHaveBeenLastCalledWith({ view: 'upcoming', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, limit: 20 });
-    expect(screen.queryByRole('checkbox', { name: 'Архивные проекты' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Архивные пространства' })).not.toBeInTheDocument();
   });
   it('labels ideas in All and shows completed status when an idea is finished', async () => {
     tasks[0].task.extensions['pts.idea'] = true;
@@ -143,5 +162,64 @@ describe('P04 common task overview', () => {
     expect(calendarDay(new Date('2026-12-01T20:00:00Z'), 'Asia/Yekaterinburg')).toBe('2026-12-02');
     expect(calendarDay(new Date('2026-12-01T20:00:00Z'), 'America/Los_Angeles')).toBe('2026-12-01');
     fireEvent.click(screen.getByRole('button', { name: 'Сегодня' }));
+  });
+});
+
+describe('recurring tasks across desktop views', () => {
+  it('keeps upcoming series discoverable and links legacy occurrences inside their task card', async () => {
+    const master = tasks[1];
+    master.task.id = '521ca2af-5f2d-4865-b89d-46b146dca70a';
+    const parent = task('Уход за растениями', projectId);
+    parent.task.status = 'todo';
+    const currentChild = task('Проверить землю', projectId);
+    currentChild.task.parent_task_id = parent.task.id;
+    master.task.parent_task_id = parent.task.id;
+    master.task.title = 'Полить цветы';
+    master.task.status = 'todo';
+    master.task.planned_on = calendarDay(new Date(Date.now() + 5 * 86400000), 'Asia/Yekaterinburg');
+    master.task.extensions['pts.recurrence'] = { kind: 'interval', every_days: 5, start_on: '2026-12-01', timezone: 'Asia/Yekaterinburg' };
+    const occurrence = task('Снимок завершения', projectId);
+    occurrence.task.status = 'done';
+    occurrence.task.completed_at = timestamp;
+    occurrence.task.extensions['pts.recurrence_occurrence'] = { series_id: '521CA2AF5F2D4865B89D46B146DCA70A', scheduled_on: '2026-12-01' };
+    const laterOccurrence = task('Следующее завершение', projectId);
+    laterOccurrence.task.status = 'done';
+    laterOccurrence.task.completed_at = '2026-12-06T10:00:00Z';
+    laterOccurrence.task.extensions['pts.recurrence_occurrence'] = { series_id: master.task.id, scheduled_on: '2026-12-06' };
+    tasks.push(parent, currentChild, occurrence, laterOccurrence);
+    const user = userEvent.setup();
+    mount();
+    await screen.findByRole('button', { name: 'Личная подготовка' });
+    expect(screen.queryByRole('button', { name: 'Полить цветы' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Все задачи' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Завершённые' }));
+    await screen.findByRole('button', { name: 'Личная подготовка' });
+    expect(screen.queryByRole('button', { name: 'Снимок завершения' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Полить цветы' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Предстоящие' }));
+    expect(await screen.findByRole('button', { name: 'Полить цветы' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Проект A' }));
+    await user.click(await screen.findByRole('button', { name: 'Уход за растениями' }));
+    expect(await screen.findByRole('heading', { name: 'Подзадачи (1)' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Проверить землю' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Полить цветы/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Назад к пространству' }));
+    await user.click(await screen.findByRole('button', { name: 'Завершённые (0)' }));
+    expect(screen.queryByRole('button', { name: 'Снимок завершения' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Предстоящие повторения (1)' }));
+    await user.click(screen.getByRole('button', { name: /Полить цветы/ }));
+    const history = within(await screen.findByRole('region', { name: 'История повторений (2)' }));
+    expect(history.getByRole('button', { name: /Следующее завершение/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Завершить задачу' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Родительская задача' }));
+    expect(screen.getByRole('listbox')).toBeVisible();
+    expect(screen.queryByRole('option', { name: /Снимок завершения/ })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await user.click(history.getByRole('button', { name: /Снимок завершения/ }));
+    expect(await screen.findByRole('heading', { name: 'Снимок завершения' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Итог' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Открыть задачу' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'К расписанию задачи' }));
+    expect(await screen.findByRole('heading', { name: 'Полить цветы' })).toBeVisible();
   });
 });

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InstructionIntent",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "direct"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "global_etag": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "const": "bulk"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "global_etag"
+      ]
+    }
+  ]
+}

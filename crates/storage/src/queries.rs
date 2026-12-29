@@ -3,47 +3,7 @@ use chrono::{DateTime, Duration as Days, NaiveDate, Utc};
 use unicode_casefold::UnicodeCaseFold;
 
 pub(super) fn compare_tasks(a: &TaskView, b: &TaskView) -> std::cmp::Ordering {
-    fn status(s: TaskStatus) -> u8 {
-        match s {
-            TaskStatus::Doing => 0,
-            TaskStatus::Todo => 1,
-            TaskStatus::Waiting => 2,
-            TaskStatus::Done => 3,
-            TaskStatus::Canceled => 4,
-        }
-    }
-    fn priority(p: Priority) -> u8 {
-        match p {
-            Priority::High => 0,
-            Priority::Medium => 1,
-            Priority::Low => 2,
-            Priority::None => 3,
-        }
-    }
-    fn due(t: &Task) -> Option<&str> {
-        t.due.as_ref().map(|d| match d {
-            Due::Date { date } => date.as_str(),
-            Due::Datetime { at, .. } => at.as_str(),
-        })
-    }
-    fn nullable(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
-        match (a, b) {
-            (Some(a), Some(b)) => a.cmp(b),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            _ => std::cmp::Ordering::Equal,
-        }
-    }
-    status(a.task.status)
-        .cmp(&status(b.task.status))
-        .then(nullable(due(&a.task), due(&b.task)))
-        .then(priority(a.task.priority).cmp(&priority(b.task.priority)))
-        .then(nullable(
-            a.task.planned_on.as_deref(),
-            b.task.planned_on.as_deref(),
-        ))
-        .then(a.task.created_at.cmp(&b.task.created_at))
-        .then(a.task.id.cmp(&b.task.id))
+    pts_domain::task_move::compare_tasks(&a.task, &b.task)
 }
 fn day(value: &str) -> Result<NaiveDate> {
     NaiveDate::parse_from_str(value, "%Y-%m-%d")
@@ -225,10 +185,20 @@ impl SqlStore<'_> {
         let fold = |s: &str| s.case_fold().collect::<String>();
         let query = input.query.as_deref().map(fold);
         let wanted_tags = input.tags.iter().map(|s| fold(s)).collect::<Vec<_>>();
+        let active_list_time = (manual_order && !input.include_done).then(Utc::now);
         tasks.retain(|v| {
             let t = &v.task;
+            if let Some(instant) = active_list_time
+                && let Ok(Some(rule)) = Recurrence::from_extensions(&t.extensions)
+                && let Ok(timezone) = rule.timezone()
+                && let Some(planned) = t.planned_on.as_deref().and_then(|date| day(date).ok())
+                && planned > instant.with_timezone(&timezone).date_naive()
+            {
+                return false;
+            }
             let due = due_day(t, zone).map(|d| d.to_string());
-            (input.include_deleted || t.deleted_at.is_none())
+            (input.include_done || !t.extensions.contains_key(RECURRENCE_OCCURRENCE_KEY))
+                && (input.include_deleted || t.deleted_at.is_none())
                 && (input.include_done
                     || !input.statuses.is_empty()
                     || !matches!(t.status, TaskStatus::Done | TaskStatus::Canceled))
@@ -330,6 +300,9 @@ impl SqlStore<'_> {
             })
             .collect::<Vec<_>>();
         let section = |t: &Task| -> Option<String> {
+            if t.extensions.contains_key(RECURRENCE_OCCURRENCE_KEY) {
+                return None;
+            }
             if input.view == "trash" {
                 return t.deleted_at.is_some().then(|| "trash".into());
             }
@@ -338,6 +311,21 @@ impl SqlStore<'_> {
                     && !(input.view == "all" && input.include_archived))
                 || (input.view != "all"
                     && matches!(t.status, TaskStatus::Done | TaskStatus::Canceled))
+            {
+                return None;
+            }
+            let recurrence = Recurrence::from_extensions(&t.extensions).ok().flatten();
+            let recurrence_plan = recurrence.as_ref().and_then(|rule| {
+                let window_day = if input.date.is_some() {
+                    today
+                } else {
+                    instant.with_timezone(&rule.timezone().ok()?).date_naive()
+                };
+                Some((day(t.planned_on.as_deref()?).ok()?, window_day))
+            });
+            if let Some((planned, current)) = recurrence_plan
+                && input.view != "upcoming"
+                && planned > current
             {
                 return None;
             }
@@ -357,6 +345,12 @@ impl SqlStore<'_> {
                 .filter_map(|s| day(s).ok())
                 .collect::<Vec<_>>();
             if input.view == "upcoming" {
+                if let Some((planned, current)) = recurrence_plan
+                    && planned > current
+                {
+                    return (planned.signed_duration_since(current) <= Days::days(30))
+                        .then(|| planned.to_string());
+                }
                 return due
                     .into_iter()
                     .chain(planned.iter().copied())
@@ -374,7 +368,9 @@ impl SqlStore<'_> {
                 Some("overdue".into())
             } else if due == Some(today) {
                 Some("due_today".into())
-            } else if if t.extensions.contains_key(PLANNED_DATES_KEY) {
+            } else if if let Some((planned, current)) = recurrence_plan {
+                planned <= current
+            } else if t.extensions.contains_key(PLANNED_DATES_KEY) {
                 planned.contains(&today)
             } else {
                 planned.iter().any(|d| *d <= today)

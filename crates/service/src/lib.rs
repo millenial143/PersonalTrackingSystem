@@ -1,4 +1,5 @@
 mod access;
+mod desktop_open;
 pub mod mcp;
 pub mod sync;
 // Local tracker service with authenticated IPC; P01 probe remains diagnostic only.
@@ -73,6 +74,31 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum CliCommand {
+    #[command(hide = true)]
+    DesktopOpen {
+        #[arg(long)]
+        data_dir: PathBuf,
+        #[arg(long)]
+        cwd: PathBuf,
+        #[arg(long)]
+        id: uuid::Uuid,
+        #[arg(long)]
+        init: bool,
+    },
+    #[command(hide = true)]
+    DesktopOpenWait {
+        #[arg(long)]
+        data_dir: PathBuf,
+        #[arg(long)]
+        id: uuid::Uuid,
+    },
+    #[command(hide = true)]
+    DesktopOpenCancel {
+        #[arg(long)]
+        data_dir: PathBuf,
+        #[arg(long)]
+        id: uuid::Uuid,
+    },
     Mcp {
         #[arg(long)]
         profile: String,
@@ -125,6 +151,18 @@ pub fn run_cli(mut args: Vec<OsString>) -> Result<(), String> {
         Err(error) => return Err(error.to_string()),
     };
     match cli.command {
+        CliCommand::DesktopOpen {
+            data_dir,
+            cwd,
+            id,
+            init,
+        } => desktop_open::enqueue(&data_dir, &cwd, init, id),
+        CliCommand::DesktopOpenWait { data_dir, id } => desktop_open::wait(&data_dir, id),
+        CliCommand::DesktopOpenCancel { data_dir, id } => {
+            tracker_request(&data_dir, "desktop.cancel", json!({"id": id}))
+                .map(|_| ())
+                .map_err(display)
+        }
         CliCommand::Mcp { profile, data_dir } => {
             let executable = std::env::var_os("APPIMAGE")
                 .map(PathBuf::from)
@@ -449,17 +487,20 @@ fn serve(data_dir: &Path) -> Result<(), String> {
     let listener = UnixListener::bind(&paths.socket).map_err(display)?;
     fs::set_permissions(&paths.socket, fs::Permissions::from_mode(0o600)).map_err(display)?;
     let automatic_sync = sync::automatic::Scheduler::start(paths.data.clone());
+    let mut activation = desktop_open::Activation::default();
     eprintln!(
         "stage1 service ready pid={} api={API_VERSION}",
         std::process::id()
     );
     for incoming in listener.incoming() {
         match incoming {
-            Ok(stream) => match handle_connection(stream, &paths, &secret, &automatic_sync) {
-                Ok(true) => break,
-                Ok(false) => (),
-                Err(_) => eprintln!("stage1 request rejected"), // No user text or credentials in logs.
-            },
+            Ok(stream) => {
+                match handle_connection(stream, &paths, &secret, &automatic_sync, &mut activation) {
+                    Ok(true) => break,
+                    Ok(false) => (),
+                    Err(_) => eprintln!("stage1 request rejected"), // No user text or credentials in logs.
+                }
+            }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(display(error)),
         }
@@ -499,6 +540,7 @@ fn handle_connection(
     paths: &Paths,
     secret: &str,
     automatic_sync: &sync::automatic::Scheduler,
+    activation: &mut desktop_open::Activation,
 ) -> Result<bool, String> {
     if peer_uid(&stream)? != uid() {
         return Err("ACCESS_DENIED".into());
@@ -542,6 +584,22 @@ fn handle_connection(
         return Ok(false);
     }
     let method = request["method"].as_str().unwrap();
+    if caller.is_none() && method.starts_with("desktop.") {
+        let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+        match activation.request(paths, method, params) {
+            Ok(value) => {
+                if method == "desktop.open" && value["connected"] == true {
+                    automatic_sync.changed("projects.connect");
+                }
+                send_result(&mut stream, id, value)?;
+            }
+            Err(error) => send_message(
+                &mut stream,
+                &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":error.message,"data":error}}),
+            )?,
+        }
+        return Ok(false);
+    }
     if caller.is_some()
         || method.starts_with("projects.")
         || method.starts_with("tasks.")

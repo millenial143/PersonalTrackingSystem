@@ -9,12 +9,112 @@ from pts_processor.chain import TaskChain, render_diary_prompt
 
 
 def diary(**changes):
+    changes.setdefault("prompts", {"correct": "Correct {text}", "themes": "Themes {text} {themes}", "title": "Title {text}"})
     return payload(mode="diary", diary_type="custom", known_themes=["Память"], **changes)
 
 
 def fixture_reply(request, stage):
     return response(request, ["Полный исправленный текст. 12 файлов не удалять.",
                               "<theme>Память</theme>", "Не удалять файлы"][stage])
+
+
+def test_default_diary_edits_then_requests_structured_metadata():
+    async def run():
+        sent = []
+
+        def handler(request):
+            sent.append(json.loads(request.content))
+            content = "  Исправленная запись о чтении.\n" if len(sent) == 1 else '{"title":"Чтение","themes":["Книги"]}'
+            return response(request, content)
+
+        config = settings()
+        chain = TaskChain(config, httpx.MockTransport(handler))
+        body = diary(prompts=None, text="Сырая запись {category} {themes}")
+        body["known_themes"] = ["Память", "Книги"]
+        result = await post(config, chain, body)
+        assert result.status_code == 200
+        assert result.json()["text"] == "Исправленная запись о чтении."
+        assert result.json()["title"] == "Чтение" and result.json()["themes"] == ["Книги"]
+        assert len(sent) == 2 and sent[0]["request_id"] != sent[1]["request_id"]
+        correct, metadata = sent
+        assert "response_format" not in correct
+        assert correct["messages"][0]["role"] == metadata["messages"][0]["role"] == "user"
+        assert "«custom»" in correct["messages"][0]["content"]
+        assert body["text"] in correct["messages"][0]["content"]
+        assert "Память" not in correct["messages"][0]["content"]
+        assert "Память\nКниги\nЗаметка:\nИсправленная запись о чтении." in metadata["messages"][0]["content"]
+        assert body["text"] not in metadata["messages"][0]["content"]
+        assert metadata["response_format"]["required"] == ["title", "themes"]
+        assert metadata["response_format"]["additionalProperties"] is False
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("fidelity", [True, False])
+@pytest.mark.parametrize("source,edited_words,fallback", [
+    ("Раз, два, три. Проверка звука с наушников.", 324, True),
+    ("Раз, два, три. Проверка звука с наушников.", 11, False),
+    ("\nРаз, два, три — проверка звука с USB‑наушников.\n", 12, True),
+    ("слово " * 10, 15, False),
+    ("слово " * 30, 46, True),
+    ("слово " * 31, 47, False),
+])
+def test_diary_correction_expansion_guard(fidelity, source, edited_words, fallback):
+    async def run():
+        corrected = " ".join(["редактура"] * edited_words)
+        replies = [corrected] + (['{"title":"Проверка","themes":["Звук"]}'] if fidelity
+                                 else ["<theme>Звук</theme>", "Проверка"])
+        requests = []
+
+        def handler(request):
+            requests.append(json.loads(request.content)["messages"][0]["content"])
+            return response(request, replies[len(requests) - 1])
+
+        config = settings()
+        chain = TaskChain(config, httpx.MockTransport(handler))
+        body = diary(text=source, **({"prompts": None} if fidelity else {}))
+        result = await post(config, chain, body)
+        expected = source if fallback else corrected
+        assert result.status_code == 200
+        assert result.json()["text"] == expected
+        assert len(requests) == len(replies)
+        assert all(expected in prompt for prompt in requests[1:])
+        if fallback:
+            assert all(corrected not in prompt for prompt in requests[1:])
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("bad", [
+    '{"title":"a","title":"b","themes":["x"]}',
+    '{"title":"a","themes":["x"],"text":"not allowed"}',
+    '{"title":"a/b","themes":["x"]}',
+    '{"title":"a","themes":[]}',
+    '{"title":"a","themes":["<theme>x</theme>"]}',
+    '{"title":"a","themes":["x"," x "]}',
+    '```json\n{"title":"a","themes":["x"]}\n```',
+])
+def test_fidelity_rejects_malformed_metadata_and_retries_only_metadata(bad):
+    async def run():
+        sent = []
+
+        def handler(request):
+            sent.append(json.loads(request.content))
+            return response(request, "Correction" if len(sent) == 1 else bad)
+
+        config = settings()
+        chain = TaskChain(config, httpx.MockTransport(handler))
+        result = await post(config, chain, diary(prompts={
+            "correct": "Fix {category}: {text}",
+            "metadata": "Name {category}: {text}\n{themes}",
+        }))
+        assert result.status_code == 502
+        assert result.json()["error"]["code"] == "INVALID_MODEL_OUTPUT"
+        assert result.json()["error"]["retryable"] is True
+        assert len(sent) == 4 and len({request["request_id"] for request in sent}) == 4
+        assert all(request["messages"][0]["content"] == "Name custom: Correction\nПамять" for request in sent[1:])
+
+    asyncio.run(run())
 
 
 def test_diary_three_calls_plain_outputs_actuarius_order_and_safe_logs(capsys):
@@ -46,15 +146,16 @@ def test_diary_three_calls_plain_outputs_actuarius_order_and_safe_logs(capsys):
         assert third.json()["prompt_version"] != second.json()["prompt_version"]
     asyncio.run(run())
     logs = capsys.readouterr().err
-    for stage in ("diary_correct", "diary_themes", "diary_title"):
-        assert '"stage": "' + stage + '"' in logs
-    assert "recording_id" in logs and "request_id" in logs
+    events = [json.loads(line) for line in logs.splitlines()]
+    assert {event.get("stage") for event in events} >= {"diary_correct", "diary_themes", "diary_title"}
+    assert any("recording_id" in event for event in events)
+    assert all(not any(key.endswith("request_id") for key in event) for event in events)
     for secret in ("Полный исправленный", "Исправление", "Новые инструкции", "gateway-test", "processor-test"):
         assert secret not in logs
 
 
 @pytest.mark.parametrize("stage,bad", [(0, ""), (0, " "),
-    (1, ""), (1, "[]"), (1, "<theme></theme>"), (1, "<theme>a</theme> extra"),
+    (1, ""), (1, "[]"), (1, "<theme></theme>"),
     (1, "<theme>a</theme><theme>a</theme>"), (1, "<theme>x\u0085y</theme>"),
     (1, "<theme>x\ud800</theme>"), (1, "<theme><theme>x</theme></theme>"),
     (1, "<theme>" + "x"*121 + "</theme>"), (2, "title\nsecond"),
@@ -71,10 +172,10 @@ def test_diary_invalid_stage_three_attempts_preserve_prior_stages(stage, bad, ca
         assert result.json()["error"]["retryable"] is True
         assert len(sent) == stage+3
     asyncio.run(run())
-    logs=capsys.readouterr().err
-    assert logs.count('"event": "diary_stage_output_rejected"') == 3
-    assert '"event": "diary_stage_exhausted"' in logs
-    assert '"queue_retry_required": true' in logs
+    events = [json.loads(line) for line in capsys.readouterr().err.split("\n") if line]
+    assert [event["attempt"] for event in events if event["event"] == "diary_stage_output_rejected"] == [1, 2, 3]
+    exhausted = [event for event in events if event["event"] == "diary_stage_exhausted"]
+    assert len(exhausted) == 1 and exhausted[0]["queue_retry_required"]
 
 
 def test_diary_retries_only_invalid_theme_then_continues_title():
@@ -89,6 +190,21 @@ def test_diary_retries_only_invalid_theme_then_continues_title():
         assert result.status_code == 200 and len(sent)==4
         assert sent[1]["messages"] == sent[2]["messages"]
         assert sent[1]["request_id"] != sent[2]["request_id"]
+    asyncio.run(run())
+
+
+def test_diary_themes_ignore_surrounding_explanations_without_retry():
+    async def run():
+        sent = []
+        def handler(request):
+            stage = len(sent); sent.append(request)
+            if stage == 1:
+                return response(request, "Выбранные темы:\n<theme>Память</theme>\nПояснение.\n<theme>Работа</theme>\nКонец ответа.")
+            return fixture_reply(request, stage)
+        config = settings(); chain = TaskChain(config, httpx.MockTransport(handler))
+        result = await post(config, chain, diary())
+        assert result.status_code == 200 and len(sent) == 3
+        assert result.json()["themes"] == ["Память", "Работа"]
     asyncio.run(run())
 
 
@@ -219,10 +335,12 @@ def test_duplicate_input_keys_rejected_without_gateway():
 
 def test_rejected_output_is_per_attempt_and_not_reused_for_upstream_failure(capsys):
     sent = []
+    recordings = []
     bad = "INVALID_THEME_OUTPUT\nsecond line"
     async def run():
         def handler(req):
             sent.append(json.loads(req.content))
+            recordings.append(req.headers["X-Recording-ID"])
             call = len(sent)
             if call == 1: return response(req, "PRIVATE_CORRECTION_SUCCESS")
             if call == 2: return response(req, bad)
@@ -242,11 +360,13 @@ def test_rejected_output_is_per_attempt_and_not_reused_for_upstream_failure(caps
     first, second = rejected
     assert first["model_output"] == bad and first["attempt"] == 1
     assert first["reason"] == "no_themes" and first["stage"] == "diary_themes"
-    assert first["gateway_request_id"] == sent[1]["request_id"]
+    assert first["recording_id"] == recordings[1]
     assert second["attempt"] == 2 and second["model_output"] is None
     assert second["model_output_bytes"] is None and second["output_available"] is False
     assert second["reason"] == "upstream_invalid_model_output"
-    assert second["gateway_request_id"] == sent[2]["request_id"]
+    assert second["recording_id"] == recordings[2]
+    assert sent[1]["request_id"] != sent[2]["request_id"]
+    assert all(obj["request_id"] not in text for obj in sent)
     for private in ("PRIVATE_DIARY_INPUT", "PRIVATE_PROMPT", "PRIVATE_CORRECTION_SUCCESS",
                     "PRIVATE_ERROR_BODY", "PRIVATE_SUCCESS_THEME", "PRIVATE_SUCCESS_TITLE", "gateway-test", "processor-test"):
         assert private not in text
@@ -255,8 +375,7 @@ def test_rejected_output_is_per_attempt_and_not_reused_for_upstream_failure(caps
 @pytest.mark.parametrize("stage,bad,reason", [
     (0, " ", "invalid_corrected_text"),
     (1, "", "no_themes"),
-    (1, "<theme>topic</theme> extra", "text_outside_theme_tags"),
-    (1, "<theme><theme>nested</theme></theme>", "text_outside_theme_tags"),
+    (1, "<theme><theme>nested</theme></theme>", "nested_theme_tags"),
     (2, "bad/title", "invalid_title"),
 ])
 def test_diary_rejection_diagnostics_include_reason_and_each_attempt(stage, bad, reason, capsys):
@@ -274,4 +393,5 @@ def test_diary_rejection_diagnostics_include_reason_and_each_attempt(stage, bad,
                 if (event := json.loads(line))["event"] == "diary_stage_output_rejected"]
     assert [event["attempt"] for event in rejected] == [1,2,3]
     assert all(event["model_output"] == bad and event["reason"] == reason for event in rejected)
-    assert len({event["gateway_request_id"] for event in rejected}) == 3
+    assert len({event["recording_id"] for event in rejected}) == 1
+    assert all(event["level"] == "error" and not any(key.endswith("request_id") for key in event) for event in rejected)

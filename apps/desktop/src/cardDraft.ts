@@ -2,15 +2,16 @@ import type { TaskPatch } from '../../../packages/contracts';
 import type { TaskView } from './bridge';
 import { fromAgent, requiresUser } from './userTask';
 import { taskActivity, type TaskActivity } from './taskActivity';
+import { recurrenceKey, recurrenceOccurrence, recurrenceRule, type Recurrence } from './recurrence';
 import { plannedDates, plannedDatesKey } from './plannedDates';
 
 export type CardDraft = {
   title: string; description: string; outcome: string; forUser: boolean; fromAgent: boolean; activity: TaskActivity;
-  parentId: string; plannedDates: string[]; due: TaskView['task']['due']; status: TaskView['task']['status'];
+  parentId: string; plannedDates: string[]; recurrence: Recurrence | null; due: TaskView['task']['due']; status: TaskView['task']['status'];
 };
 export function taskDraft(view: TaskView): CardDraft {
   const task = view.task;
-  return { title: task.title, description: task.description, outcome: task.outcome ?? '', forUser: requiresUser(task), fromAgent: fromAgent(task), activity: taskActivity(task), parentId: task.parent_task_id ?? '', plannedDates: plannedDates(task), due: task.due, status: task.status };
+  return { title: task.title, description: task.description, outcome: task.outcome ?? '', forUser: requiresUser(task), fromAgent: fromAgent(task), activity: taskActivity(task), parentId: task.parent_task_id ?? '', plannedDates: plannedDates(task), recurrence: recurrenceRule(task), due: task.due, status: task.status };
 }
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 export function cardPatch(base: TaskView, draft: CardDraft): TaskPatch {
@@ -19,12 +20,19 @@ export function cardPatch(base: TaskView, draft: CardDraft): TaskPatch {
   if (draft.description !== original.description) patch.description = draft.description;
   if (draft.outcome !== original.outcome) patch.outcome = draft.outcome;
   if (draft.parentId !== original.parentId) patch.parent_task_id = draft.parentId || null;
-  const planningChanged = !same(draft.plannedDates, original.plannedDates);
+  const recurrenceChanged = !same(draft.recurrence, original.recurrence);
+  const planningChanged = !draft.recurrence && !same(draft.plannedDates, original.plannedDates);
   if (planningChanged) patch.planned_on = draft.plannedDates[0] ?? null;
   if (!same(draft.due, original.due)) patch.due = draft.due;
   if (draft.status !== original.status) patch.status = draft.status;
-  if (draft.fromAgent !== original.fromAgent || draft.forUser !== original.forUser || draft.activity !== original.activity || (planningChanged && (draft.plannedDates.length > 1 || Object.hasOwn(base.task.extensions, plannedDatesKey)))) {
+  if (recurrenceChanged || draft.fromAgent !== original.fromAgent || draft.forUser !== original.forUser || draft.activity !== original.activity || (planningChanged && (draft.plannedDates.length > 1 || Object.hasOwn(base.task.extensions, plannedDatesKey)))) {
     patch.extensions = { ...base.task.extensions };
+    if (recurrenceChanged) {
+      if (draft.recurrence) {
+        patch.extensions[recurrenceKey] = draft.recurrence;
+        delete patch.extensions[plannedDatesKey];
+      } else delete patch.extensions[recurrenceKey];
+    }
     if (draft.fromAgent !== original.fromAgent) patch.extensions['pts.from_agent'] = draft.fromAgent;
     if (planningChanged) {
       if (draft.plannedDates.length > 1 || Object.hasOwn(base.task.extensions, plannedDatesKey)) patch.extensions[plannedDatesKey] = draft.plannedDates;
@@ -55,6 +63,7 @@ export function rebaseDraft(comparison: CardDraft, draft: CardDraft, fresh: Task
 }
 export function nextTaskTitle(views: TaskView[]): string {
   const highest = views.reduce((maximum, view) => {
+    if (recurrenceOccurrence(view.task)) return maximum;
     const match = /^Задача (\d+)$/.exec(view.task.title);
     return match ? Math.max(maximum, Number(match[1])) : maximum;
   }, 0);

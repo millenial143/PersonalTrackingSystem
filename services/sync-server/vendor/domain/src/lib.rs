@@ -7,6 +7,14 @@ use std::collections::{BTreeMap, HashSet};
 use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
+pub mod instruction_modules;
+mod recurrence;
+pub mod task_move;
+pub use recurrence::{RECURRENCE_KEY, RECURRENCE_OCCURRENCE_KEY, Recurrence, RecurrenceOccurrence};
+
+const TASK_EXTENSIONS_LIMIT: usize = 16 * 1024;
+const TASK_JSON_LIMIT: usize = 256 * 1024;
+
 /// Read a PTS task flag with legacy LTT fallback. An explicit PTS value wins.
 pub fn task_extension_flag(extensions: &Map<String, Value>, name: &str) -> Option<bool> {
     extensions
@@ -275,7 +283,7 @@ pub struct Task {
     pub checklist: Vec<ChecklistItem>,
     pub file_links: Vec<FileLink>,
     pub source: Option<CalendarSource>,
-    pub created_at: String,
+    pub created_at: Option<String>,
     pub updated_at: String,
     pub completed_at: Option<String>,
     pub deleted_at: Option<String>,
@@ -622,7 +630,7 @@ impl Task {
             checklist: input.checklist,
             file_links: input.file_links,
             source: None,
-            created_at: time.clone(),
+            created_at: Some(time.clone()),
             updated_at: time,
             completed_at: None,
             deleted_at: None,
@@ -657,20 +665,26 @@ impl Task {
                 "Задаче нужен UUIDv4 или календарный UUIDv5",
             ));
         }
-        timestamp(&self.created_at)?;
         timestamp(&self.updated_at)?;
-        if (self.status == TaskStatus::Done) != self.completed_at.is_some() {
+        if (self.status != TaskStatus::Done && self.completed_at.is_some())
+            || (self.extensions.contains_key(RECURRENCE_OCCURRENCE_KEY)
+                && self.completed_at.is_none())
+        {
             return Err(ApiError::field(
                 "completed_at",
-                "Статус done должен иметь completed_at",
+                "Дата завершения допустима для выполненной задачи и обязательна для экземпляра повтора",
             ));
         }
-        for v in [&self.completed_at, &self.deleted_at].into_iter().flatten() {
+        for v in [&self.created_at, &self.completed_at, &self.deleted_at]
+            .into_iter()
+            .flatten()
+        {
             timestamp(v)?;
         }
         if let Some(v) = &self.planned_on {
             date(v)?;
         }
+        let generated_occurrence = recurrence::validate_recurrence(self)?;
         if let Some(due) = &self.due {
             match due {
                 Due::Date { date: v } => date(v)?,
@@ -791,10 +805,20 @@ impl Task {
                 "Задача не может одновременно быть неактивной и идеей",
             ));
         }
-        if serde_json::to_vec(&self.extensions).unwrap().len() > 16384 {
+        let extensions_size = if generated_occurrence {
+            let ordinary: BTreeMap<_, _> = self
+                .extensions
+                .iter()
+                .filter(|(key, _)| key.as_str() != RECURRENCE_OCCURRENCE_KEY)
+                .collect();
+            serde_json::to_vec(&ordinary).unwrap().len()
+        } else {
+            serde_json::to_vec(&self.extensions).unwrap().len()
+        };
+        if extensions_size > TASK_EXTENSIONS_LIMIT {
             return Err(ApiError::field("extensions", "Расширения превышают 16 KiB"));
         }
-        if serde_json::to_vec(self).unwrap().len() > 262144 {
+        if serde_json::to_vec(self).unwrap().len() > TASK_JSON_LIMIT {
             return Err(ApiError::field("task", "Файл задачи превышает 256 KiB"));
         }
         Ok(())

@@ -13,8 +13,8 @@ class Settings:
     gpu_mode: str = "shared"
     gpu_directory: str = "/gpu-state"
     gpu_id: str = "0"
-    context: int = 4096
-    output_tokens: int = 1024
+    context: int = 16384
+    output_tokens: int = 4096
     deadline: float = 1740
     cleanup_timeout: float = 30
     gpu_wait: float = 30
@@ -71,4 +71,6 @@ class Settings:
         }
         values = {field: convert(os.environ[name]) for field, (name, convert) in mapping.items() if name in os.environ}
         values.setdefault("key", "")
+        if "context" in values and "output_tokens" not in values:
+            values["output_tokens"] = 1024 if values["context"] < 16384 else cls.output_tokens
         return cls(**values)

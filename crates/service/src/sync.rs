@@ -2,6 +2,7 @@
 mod assets;
 pub(crate) mod automatic;
 mod diary;
+mod maintenance;
 mod processing;
 mod reprocess;
 use super::{atomic_write, safe_open};
@@ -127,13 +128,17 @@ pub(super) struct Remote {
     settings: Settings,
 }
 impl Remote {
-    fn new(mut settings: Settings) -> Result<Self> {
+    fn new(settings: Settings) -> Result<Self> {
+        Self::with_timeout(settings, Duration::from_secs(60))
+    }
+
+    fn with_timeout(mut settings: Settings, timeout: Duration) -> Result<Self> {
         validate(&mut settings)?;
         let mut builder = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60));
+            .timeout(timeout);
         if !settings.ca_pem.trim().is_empty() {
             builder = builder.add_root_certificate(
                 reqwest::Certificate::from_pem(settings.ca_pem.as_bytes())
@@ -153,10 +158,22 @@ impl Remote {
         path: &str,
         payload: Option<&Value>,
     ) -> Result<Value> {
+        let recurrence_sync = method == Method::POST && path == "/v1/sync";
+        let task_exchange = recurrence_sync
+            || method == Method::GET
+                && (path == "/v1/snapshot" || path.starts_with("/v1/snapshot?"));
         let mut request = self
             .client
             .request(method, format!("{}{}", self.settings.origin, path))
             .bearer_auth(&self.settings.token);
+        if recurrence_sync {
+            request = request.header("x-pts-recurrence-fence", "1");
+        }
+        if task_exchange {
+            request = request
+                .header("x-pts-task-move", "1")
+                .header("x-pts-instruction-modules", "1");
+        }
         if let Some(value) = payload {
             if serde_json::to_vec(value).unwrap().len() > storage::LIMIT {
                 return Err(error("Запрос превышает 64 MiB"));
@@ -197,9 +214,11 @@ impl Remote {
         Ok(value)
     }
     fn snapshot(&self) -> Result<Snapshot> {
-        let snapshot: Snapshot =
-            serde_json::from_value(self.request(Method::GET, "/v1/snapshot", None)?)
-                .map_err(|_| error("Некорректный снимок сервера"))?;
+        self.task_snapshot("/v1/snapshot")
+    }
+    fn task_snapshot(&self, path: &str) -> Result<Snapshot> {
+        let snapshot: Snapshot = serde_json::from_value(self.request(Method::GET, path, None)?)
+            .map_err(|_| error("Некорректный снимок сервера"))?;
         storage::validate_snapshot(&snapshot)?;
         if self
             .settings
@@ -211,6 +230,87 @@ impl Remote {
             ));
         }
         Ok(snapshot)
+    }
+
+    fn snapshot_with_moves(
+        &self,
+        root: &Path,
+        expected: &str,
+        snapshot: Snapshot,
+    ) -> Result<Snapshot> {
+        if snapshot.move_seq == 0 {
+            return Ok(snapshot);
+        }
+        let Some(cursor) = storage::cursor_for_fetch(root, expected, snapshot.server_id)? else {
+            return Ok(snapshot);
+        };
+        if snapshot.move_seq <= cursor {
+            return Ok(snapshot);
+        }
+        let with_moves = self.task_snapshot(&format!("/v1/snapshot?after_move_seq={cursor}"))?;
+        if with_moves.server_id != snapshot.server_id || with_moves.move_seq < snapshot.move_seq {
+            return Err(conflict("Версия сервера изменилась во время синхронизации"));
+        }
+        Ok(with_moves)
+    }
+
+    fn sync_database(&self, root: &Path, expected: &str, mut snapshot: Snapshot) -> Result<Value> {
+        let mut received = 0;
+        for pass in 0..16 {
+            snapshot = self.snapshot_with_moves(root, expected, snapshot)?;
+            let pending = storage::prepare(root, expected, &snapshot)?;
+            let mut result: Snapshot = serde_json::from_value(self.request(
+                Method::POST,
+                "/v1/sync",
+                Some(&pending.request),
+            )?)
+            .map_err(|_| error("Некорректный ответ синхронизации"))?;
+            if result.server_id != snapshot.server_id {
+                return Err(conflict("Изменился ID сервера"));
+            }
+            if !snapshot.supports_moves()
+                && !snapshot.supports_instruction_modules()
+                && (result.revision < snapshot.revision
+                    || result.revision == snapshot.revision
+                        && snapshot.supports_recurrence()
+                        && !result.supports_recurrence())
+            {
+                result.revision = snapshot.revision;
+                result.records = snapshot.records.clone();
+                result.capabilities = snapshot.capabilities.clone();
+                result.recurrence_issues = snapshot.recurrence_issues.clone();
+            }
+            let mut outcome = storage::finish(root, expected, &pending, &result)?;
+            if pending.request["move_v1"]["kind"] == "seed"
+                && result.move_result["status"] == "conflict"
+            {
+                return Err(conflict(
+                    "Начальное заполнение не принято сервером. Локальные перемещения сохранены",
+                ));
+            }
+            received += outcome["received"].as_u64().unwrap_or_default();
+            outcome["received"] = json!(received);
+            let more = outcome["more_modules"] == true
+                || (snapshot.supports_moves() || snapshot.supports_instruction_modules())
+                    && (outcome["more_moves"] == true
+                        || result.revision < snapshot.revision
+                        || matches!(
+                            result.move_result["status"].as_str(),
+                            Some("applied" | "stale")
+                        ));
+            if !more {
+                return Ok(outcome);
+            }
+            if pass == 15 {
+                let mut pending = conflict(
+                    "Подтверждённые переносы сохранены. Для остальных изменений повторите синхронизацию",
+                );
+                pending.retryable = true;
+                return Err(pending);
+            }
+            snapshot = self.snapshot()?;
+        }
+        unreachable!()
     }
 }
 
@@ -280,8 +380,14 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
             write_json(&root.join("sync-settings.json"), &settings)?;
             Ok(exposed(&settings))
         }
+        "server.backup" | "diary.import.types" | "diary.import" => {
+            maintenance::run(root, expected, settings, method, &params)
+        }
         "processing.get" | "processing.save" | "processing.resolve" => {
             processing::local(root, &settings, method, &params)
+        }
+        "diary.reprocess_status" | "diary.reprocess_retry" => {
+            reprocess::read_or_retry(&settings, method == "diary.reprocess_retry", &params)
         }
         "test" | "database" | "restore" | "diary" | "diary.resolve" | "assets.resolve"
         | "processing.sync" | "diary.reprocess" => {
@@ -318,19 +424,7 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                 "test" => Ok(
                     json!({"server_id":snapshot.server_id,"database_id":snapshot.database_id,"records":snapshot.records.len()}),
                 ),
-                "database" => {
-                    let pending = storage::prepare(root, expected, &snapshot)?;
-                    let result: Snapshot = serde_json::from_value(remote.request(
-                        Method::POST,
-                        "/v1/sync",
-                        Some(&pending.request),
-                    )?)
-                    .map_err(|_| error("Некорректный ответ синхронизации"))?;
-                    if result.server_id != snapshot.server_id {
-                        return Err(conflict("Изменился ID сервера"));
-                    }
-                    storage::finish(root, expected, &pending, &result)
-                }
+                "database" => remote.sync_database(root, expected, snapshot),
                 "restore" => {
                     let path = params["path"]
                         .as_str()
@@ -358,6 +452,23 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                 _ => diary::resolve(root, &settings, &remote, &params),
             }
         }
+        "conflicts.summary" => {
+            let Some(id) = settings.server_id else {
+                return Ok(json!({"pending":false}));
+            };
+            let pending = storage::has_conflicts(root, expected, id)?
+                || diary::has_conflicts(root, &settings)?
+                || assets::has_conflicts(root, &settings)?;
+            Ok(json!({"pending":pending}))
+        }
+        "conflicts.archive" => {
+            let before = params["before"]
+                .as_str()
+                .map(str::parse::<i64>)
+                .transpose()
+                .map_err(|_| error("Некорректная позиция в архиве"))?;
+            storage::conflict_archive_page(root, expected, before)
+        }
         "conflicts" => {
             let mut rows = if let Some(id) = settings.server_id {
                 storage::conflicts(root, expected, id)?
@@ -365,19 +476,30 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                 vec![]
             };
             for row in &mut rows {
-                row["local_hash"] = json!(pts_storage::hash(
-                    serde_json::to_string(&row["local"]).unwrap().as_bytes()
-                ));
+                row["local_hash"] = json!(storage::conflict_hash(row));
             }
             let mut files = diary::conflicts(root, &settings)?;
             files.extend(assets::conflicts(root, &settings)?);
-            Ok(json!({"records":rows,"files":files}))
+            for file in &mut files {
+                file["conflict_version"] = json!(pts_storage::hash(
+                    &serde_json::to_vec(file).map_err(|cause| error(cause.to_string()))?
+                ));
+            }
+            if params["paged"] == true {
+                let mut page = storage::conflict_archive_page(root, expected, None)?;
+                page["records"] = json!(rows);
+                page["files"] = json!(files);
+                return Ok(page);
+            }
+            let archive = storage::conflict_archive(root, expected)?;
+            Ok(json!({"records":rows,"files":files,"archive":archive}))
         }
         "resolve" => {
             let server = settings
                 .server_id
                 .ok_or_else(|| error("Сервер не подключён"))?;
-            let snapshot = Remote::new(settings.clone())?.snapshot()?;
+            let remote = Remote::new(settings.clone())?;
+            let snapshot = remote.snapshot_with_moves(root, expected, remote.snapshot()?)?;
             if storage::refresh_conflict(
                 root,
                 expected,
@@ -389,7 +511,7 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                     "Серверная версия изменилась. Повторите синхронизацию и сравните актуальные варианты",
                 ));
             }
-            storage::resolve(
+            storage::resolve_with_confirmation(
                 root,
                 expected,
                 server,
@@ -397,6 +519,7 @@ pub fn request(root: &Path, expected: &str, method: &str, params: Value) -> Resu
                 params["id"].as_str().unwrap_or(""),
                 params["local_hash"].as_str().unwrap_or(""),
                 params["choice"].as_str().unwrap_or(""),
+                params["confirm"] == true,
             )?;
             Ok(json!({"resolved":true}))
         }

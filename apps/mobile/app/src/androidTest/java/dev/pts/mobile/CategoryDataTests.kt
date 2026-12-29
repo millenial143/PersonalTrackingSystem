@@ -262,6 +262,23 @@ class CategoryDataTests {
         } }
     }
 
+    @Test fun failedSchedulingKeepsPcmAndLetsUserFinishAgain() {
+        FakeApi().use { server -> withRepository(server) { repo ->
+            val draft = repo.createDraft("diary", null)
+            val pcm = ByteArray(16000) { 3 }
+            repo.pcm(draft.id).writeBytes(pcm)
+            repo.finish(draft.id) { throw IllegalStateException("WorkManager unavailable") }
+            val paused = repo.dao.recording(draft.id)!!
+            assertEquals("paused", paused.status)
+            assertTrue(paused.error.orEmpty().contains("нажмите «Завершить»"))
+            assertArrayEquals(pcm, repo.pcm(draft.id).readBytes())
+            var scheduled: String? = null
+            repo.finish(draft.id) { scheduled = it }
+            assertEquals(draft.id, scheduled)
+            assertEquals("encoding", repo.dao.recording(draft.id)?.status)
+        } }
+    }
+
     private fun queued(repo: Repository, row: RecordingRow): RecordingRow {
         // Data/protocol fixture; the existing recorder test separately verifies real MP3 encoding.
         repo.mp3(row.id).writeBytes(ByteArray(128) { 3 })

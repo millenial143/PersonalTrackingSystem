@@ -58,6 +58,64 @@ class ManagerTests(unittest.TestCase):
                 run.assert_not_called()
                 lock.assert_not_called()
 
+    def test_terminal_preserves_cwd_and_passes_through_headless_flags(self):
+        image = self.image()
+        cwd = self.root / "folder with spaces"
+        with (
+            patch.object(manage, "Manager", return_value=self.manager),
+            patch.object(Path, "cwd", return_value=cwd),
+            patch.object(self.manager, "open_from_terminal") as open_project,
+            patch.object(manage.os, "execve") as execute,
+        ):
+            self.assertEqual(manage.main(["terminal"]), 0)
+            self.assertEqual(manage.main(["terminal", "--init"]), 0)
+            self.assertEqual(open_project.call_args_list, [unittest.mock.call(cwd, False), unittest.mock.call(cwd, True)])
+            manage.main(["terminal", "mcp", "--profile", "sample"])
+            execute.assert_called_once_with(image, [str(image), "--pts-cli", "mcp", "--profile", "sample"], self.manager.env)
+
+    def test_terminal_releases_lifecycle_lock_before_waiting_for_navigation(self):
+        self.image()
+        active = []
+        from contextlib import contextmanager
+
+        @contextmanager
+        def lock(_data):
+            active.append(True)
+            try:
+                yield
+            finally:
+                active.pop()
+
+        cwd = self.root / "folder with spaces"
+        calls = []
+
+        def request(argv, **kwargs):
+            action = argv[2]
+            calls.append(action)
+            self.assertEqual(bool(active), action == "desktop-open")
+            if action == "desktop-open":
+                self.assertEqual(argv[-3:], ["--cwd", str(cwd), "--init"])
+            return subprocess.CompletedProcess(argv, 0, stdout='{"connected": true}', stderr="")
+
+        with patch.object(self.manager, "runtime_lock", lock), \
+             patch.object(self.manager, "run", side_effect=lambda _data: self.assertTrue(active)) as run, \
+             patch.object(manage.subprocess, "run", side_effect=request), redirect_stdout(io.StringIO()):
+            self.manager.open_from_terminal(cwd, True)
+        run.assert_called_once_with(self.manager.data_dir())
+        self.assertEqual(calls, ["desktop-open", "desktop-open-wait"])
+
+    def test_terminal_reports_registration_if_gui_fails_after_init(self):
+        self.image()
+        queued = subprocess.CompletedProcess([], 0, stdout='{"connected": true}', stderr="")
+        with (
+            patch.object(self.manager, "runtime_lock"),
+            patch.object(self.manager, "run", side_effect=manage.CommandError("Окно не запустилось")),
+            patch.object(manage.subprocess, "run", return_value=queued) as request,
+            self.assertRaisesRegex(manage.CommandError, "Для открытия повторите pts"),
+        ):
+            self.manager.open_from_terminal(self.root, True)
+        self.assertEqual(request.call_args.args[0][2], "desktop-open-cancel")
+
     def image(self, version="0.4.1", data=b"old image"):
         path = self.manager.bundle / f"Personal Tracking System_{version}_amd64.AppImage"
         path.write_bytes(data)

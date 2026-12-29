@@ -46,7 +46,35 @@ export function reloadAppearance(): Promise<void> {
   return reloading;
 }
 
+const designThemeKey = 'pts.design-theme';
+export const designThemes = {
+  classic: 'Классическая',
+  redesign: 'Орбита',
+  console: 'Афиша',
+} as const;
+export type DesignTheme = keyof typeof designThemes;
+
+export function isDesignTheme(value: string | null): value is DesignTheme {
+  return value !== null && Object.hasOwn(designThemes, value);
+}
+
+export function readDesignTheme(): DesignTheme {
+  try {
+    const stored = window.localStorage.getItem(designThemeKey);
+    return isDesignTheme(stored) ? stored : 'classic';
+  } catch { return 'classic'; }
+}
+
+export function saveDesignTheme(theme: DesignTheme): void {
+  window.localStorage.setItem(designThemeKey, theme);
+  document.documentElement.dataset.designTheme = theme;
+}
+
 export function initializeAppearance(): void {
+  document.documentElement.dataset.designTheme = readDesignTheme();
+  window.addEventListener('storage', event => {
+    if (event.key === designThemeKey || event.key === null) document.documentElement.dataset.designTheme = readDesignTheme();
+  });
   void reloadAppearance();
   // Returning from an external editor applies the updated file without restarting.
   window.addEventListener('focus', () => { void reloadAppearance(); });

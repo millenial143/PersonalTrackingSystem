@@ -81,19 +81,22 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
     }
 
     fun connect(address: String, port: String, newToken: String, caPem: String) {
-        val endpoint = EndpointPolicy.normalize(address, port, BuildConfig.DEBUG)
+        val endpoint = try { EndpointPolicy.normalize(address, port, BuildConfig.DEBUG) }
+        catch (error: IllegalArgumentException) {
+            throw ConnectionInputException(error.message ?: "Проверьте адрес и порт сервера.")
+        }
         val old = try { settings.load() } catch (_: Exception) { null }
         val token = newToken.trim().ifEmpty { if (old?.endpoint == endpoint) old.token else "" }
-        require(token.isNotBlank() && token.length <= 4096 && !token.any { it.isWhitespace() }) { "Введите ключ устройства" }
+        if (token.isBlank() || token.length > 4096 || token.any(Char::isWhitespace)) throw ConnectionInputException("Введите ключ устройства")
         val pending = dao.recordings().filter { !it.serverAck }
-        require(pending.all { it.endpoint == endpoint }) { "Есть неотправленные записи. Сначала отправьте их на прежний сервер; смена адреса не переносит очередь." }
+        if (pending.any { it.endpoint != endpoint }) throw ConnectionInputException("Есть неотправленные записи. Сначала отправьте их на прежний сервер; смена адреса не переносит очередь.")
         val proposed = ConnectionSettings(endpoint, token, caPem.trim())
         val info = ApiClient(proposed).get("/v1/info")
-        require(info.optInt("api_version") == 1) { "Сервер использует неподдерживаемую версию API" }
+        if (info.optInt("api_version") != 1) throw ConnectionInputException("Сервер использует неподдерживаемую версию API")
         val serverId = validId(info.getString("server_id"))
         val databaseId = info.optNullable("database_id")?.let(::validId).orEmpty()
-        require(pending.all { it.serverId.isEmpty() || it.serverId == serverId }) { "Это другой сервер. Неотправленные записи сохранены для прежнего сервера." }
-        require(pending.all { it.databaseId.isEmpty() || it.databaseId == databaseId }) { "На сервере другая база. Очередь сохранена и не отправлена." }
+        if (pending.any { it.serverId.isNotEmpty() && it.serverId != serverId }) throw ConnectionInputException("Это другой сервер. Неотправленные записи сохранены для прежнего сервера.")
+        if (pending.any { it.databaseId.isNotEmpty() && it.databaseId != databaseId }) throw ConnectionInputException("На сервере другая база. Очередь сохранена и не отправлена.")
         val verified = proposed.copy(serverId = serverId, databaseId = databaseId)
         val projects = loadProjects(verified)
         val types = loadDiaryTypes(verified, info)
@@ -101,7 +104,6 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
         settings.save(verified)
         connected.value = verified
         database.runInTransaction { dao.clearProjects(); dao.putProjects(projects) }
-        message.value = "Подключено. Проектов: ${projects.size}"
         dao.recordings().filter { it.status in setOf("queued", "uploading", "processing") }.forEach { enqueue(it.id) }
     }
 
@@ -144,19 +146,32 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
         return row
     }
 
-    fun finish(id: String) {
+    internal fun finish(id: String, schedule: (String) -> Unit = { enqueue(it).result.get() }) {
         val row = dao.recording(id) ?: return
         require(row.status == "paused") { "Сначала поставьте запись на паузу" }
-        require(pcm(id).length() >= RecordingPolicy.BYTES_PER_SECOND / 4) { "Запишите хотя бы четверть секунды" }
-        dao.update(row.copy(status = "encoding", error = null, errorCode = null))
-        enqueue(id)
+        val bytes = pcm(id).length()
+        require(bytes >= RecordingPolicy.BYTES_PER_SECOND / 4) { "Запишите хотя бы четверть секунды" }
+        dao.update(row.copy(status = "encoding", pcmBytes = bytes, error = null, errorCode = null))
+        try {
+            schedule(id)
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw error
+        } catch (_: Exception) {
+            database.runInTransaction {
+                val current = dao.recording(id)
+                if (current?.status == "encoding") {
+                    dao.update(current.copy(status = "paused", error = "Не удалось поставить запись в очередь. Черновик сохранён; нажмите «Завершить» ещё раз."))
+                }
+            }
+        }
     }
 
-    fun enqueue(id: String) {
+    fun enqueue(id: String): Operation {
         val data = workDataOf("id" to id)
         val encode = OneTimeWorkRequestBuilder<EncodeWorker>().setInputData(data).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
         val upload = OneTimeWorkRequestBuilder<UploadWorker>().setInputData(data).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
-        WorkManager.getInstance(context).beginUniqueWork("recording-$id", ExistingWorkPolicy.KEEP, encode).then(upload).enqueue()
+        return WorkManager.getInstance(context).beginUniqueWork("recording-$id", ExistingWorkPolicy.KEEP, encode).then(upload).enqueue()
     }
 
     fun encode(id: String) {
@@ -172,7 +187,13 @@ class Repository(private val context: Context, databaseName: String = "tracker.s
         Files.move(temporary.toPath(), mp3(id).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         syncDirectory(audioDirectory)
         val output = mp3(id)
-        dao.update(row.copy(status = "queued", audioSha = sha256(output), audioBytes = output.length(), pcmBytes = input.length(), error = null, errorCode = null))
+        val audioSha = sha256(output)
+        database.runInTransaction {
+            val current = dao.recording(id)
+            if (current != null && current.status == row.status && !current.serverAck) {
+                dao.update(current.copy(status = "queued", audioSha = audioSha, audioBytes = output.length(), pcmBytes = input.length(), error = null, errorCode = null))
+            }
+        }
         input.delete()
     }
 
