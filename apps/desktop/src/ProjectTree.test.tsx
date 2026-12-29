@@ -73,3 +73,16 @@ it('restores sibling drag order while keeping nested spaces under their existing
   fireEvent.click(screen.getByRole('button', { name: 'Развернуть пространство: Работа' }));
   expect(within(within(root).getAllByRole('listitem')[0]).getByRole('button', { name: 'Дочернее' })).toBeInTheDocument();
 });
+
+it('expands a project independently with the trailing button', () => {
+  const onSelect = vi.fn();
+  render(<ProjectTree projects={projects} personalId="personal" selectedId="personal" disabled={false} onSelect={onSelect} />);
+  const project = screen.getByRole('button', { name: 'Работа' });
+  const toggle = screen.getByRole('button', { name: 'Развернуть пространство: Работа' });
+  expect(project.nextElementSibling).toBe(toggle);
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.click(project);
+  expect(onSelect).toHaveBeenCalledWith('work');
+});

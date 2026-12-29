@@ -9,6 +9,18 @@ function Picker({ disabled = false }: { disabled?: boolean }) {
   return <><label htmlFor="card-planned">Плановая дата</label><PlannedDates value={dates} onChange={setDates} disabled={disabled} /><output>{JSON.stringify(dates)}</output></>;
 }
 describe('multiple planned dates', () => {
+  it('opens from the date field outside the layout and returns focus on Escape', () => {
+    const { container } = render(<Picker />);
+    const field = screen.getByLabelText('Плановая дата');
+    fireEvent.click(field);
+    expect(container).not.toContainElement(screen.getByRole('dialog'));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(field).toHaveFocus();
+    fireEvent.click(field);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
   it('paints continuous ranges, adds independent dates and erases with the right mouse button', () => {
     render(<Picker />);
     fireEvent.click(screen.getByRole('button', { name: 'Выбрать плановые даты' }));

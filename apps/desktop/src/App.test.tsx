@@ -846,7 +846,7 @@ describe('Project task order and row interaction', () => {
     expect(within(row('Вторая')).getByLabelText('Номер задачи: 2')).toHaveTextContent('2');
     expect(within(row('Первая')).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(api.updateTask).not.toHaveBeenCalled();
-    await user.click(within(row('Вторая')).getByText('Срок: 20.12.2026'));
+    await user.click(within(row('Вторая')).getByLabelText('Дедлайн: 2026-12-20'));
     expect(screen.getByRole('heading', { name: 'Вторая', level: 1 })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Назад к пространству' }));
     await user.click(row('Вторая'));

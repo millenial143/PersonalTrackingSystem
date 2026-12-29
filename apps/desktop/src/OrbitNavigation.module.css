@@ -1,5 +1,7 @@
 :global([data-design-theme='redesign']) .rail {
   color-scheme: dark;
+  --rail-selected: #d8c7f1;
+  --rail-selected-text: #2e2043;
   --background: #312944;
   --surface: #231e32;
   --text: #f5efff;
@@ -29,8 +31,8 @@
 :global([data-design-theme='redesign']) .brandIcon > svg:first-child { display: none; }
 :global([data-design-theme='redesign']) .mark { display: block; }
 :global([data-design-theme='redesign']) .rail nav button[aria-current='page'] {
-  background: #d8c7f1;
-  color: #2e2043;
+  background: var(--rail-selected);
+  color: var(--rail-selected-text);
 }
 :global([data-design-theme='redesign']) .rail nav button[aria-current='page'] svg { color: inherit; }
 :global([data-design-theme='redesign']) .railFooter {

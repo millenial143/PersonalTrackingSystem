@@ -33,3 +33,13 @@
   color: var(--text);
   background: var(--soft);
 }
+
+.calendar {
+  position: fixed;
+  z-index: 90;
+  width: min(18rem, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  box-shadow: 0 6px 22px var(--shadow);
+}
+.actions input::-webkit-calendar-picker-indicator { display: none; }

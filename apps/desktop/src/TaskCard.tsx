@@ -186,11 +186,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                 <Tooltip content="Требует вашего участия: агент не сможет выполнить её самостоятельно."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={forUser} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setForUser(event.target.checked)} />Задача для пользователя</label></Tooltip>
                 <Tooltip content="Создана агентом. Пометку можно изменить вручную."><label className={styles.userTaskCheckbox}><input type="checkbox" checked={fromAgent} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setFromAgent(event.target.checked)} />Задача от агента</label></Tooltip>
               </div>
-              {!occurrence && (base.task.source
-                ? <p className={styles.agentHint}>Повторение календарной задачи задаётся в календаре.</p>
-                : <RecurrenceSettings rule={recurrence} timezone={timezone} now={now} planned={plannedDates[0]}
-                    disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (base.task.status === 'canceled' && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
-              <div className={styles.taskMetadataRow}>
+              <div className={`${styles.taskMetadataRow} ${styles.compactDates}`}>
                 {recurrence ? <NextRecurrenceDate day={nextRepeatDay} /> : <div className={`${styles.taskDeadline} ${styles.taskPlannedDate}`}>
                   <label htmlFor="card-planned">Плановая дата (необязательно)</label>
                   <PlannedDates value={plannedDates} onChange={setPlannedDates} disabled={!writable || createChild.isPending || deleteBusy} />
@@ -204,6 +200,10 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                   </div> : <div className={styles.dateActions}><input id="card-due" aria-label="Дедлайн (необязательно)" type="date" className={styles.agentInput} value={date} disabled={!writable || createChild.isPending || deleteBusy} onChange={event => setDate(event.target.value)} /><button type="button" className={`${styles.dateClearButton} ${date ? styles.dateClearPopulated : ''}`} aria-label="Убрать дедлайн" disabled={!writable || createChild.isPending || deleteBusy} onClick={() => setDate('')}><X size={17} aria-hidden="true" /></button></div>}
                 </div>
               </div>
+              {!occurrence && (base.task.source
+                ? <p className={styles.agentHint}>Повторение календарной задачи задаётся в календаре.</p>
+                : <RecurrenceSettings rule={recurrence} timezone={timezone} now={now} planned={plannedDates[0]}
+                    disabled={!writable || createChild.isPending || deleteBusy || draft.status === 'done' || (base.task.status === 'canceled' && !recurrence)} onChange={value => editor.change('recurrence', value)} />)}
               <div className={styles.taskMetadataRow}>
                 <div className={styles.taskDeadline}>
                   <Tooltip className={styles.metadataLabel} content="Неактивные задачи и идеи хранятся отдельно и не попадают в Сегодня и Предстоящие."><label htmlFor="card-activity">Категория задачи</label></Tooltip>

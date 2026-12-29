@@ -81,8 +81,10 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
             <span className={`${styles.taskUserMarker} ${rows.badges}`}><TaskBadges task={task} /></span>
             <div className={styles.dashboardTaskBody}><button id={`task-open-${task.id}`} type="button" className={`${rows.title} ${styles.taskTitle} ${styles.cardTaskLink}`} disabled={disabled} title={task.title} onClick={() => onOpen(item)}><span className={styles.taskTitleText}>{task.title}</span></button>
               <div className={`${styles.dashboardMeta} ${rows.meta}`}><span>{owner?.name ?? 'Пространство недоступно'}{owner?.project?.archived_at ? ' · Архив' : ''}</span>
-                {nearest && <span title={days.map(formatDate).join(', ')}>{nearest < today ? 'Было запланировано на' : 'План'} {plannedDatesLabel(days, today)}</span>}
-                {task.due && <span className={rows.deadline}>Срок: {task.due.kind === 'date' ? formatDate(task.due.date) : new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(task.due.at))}</span>}
+                {(nearest || task.due) && <span className={rows.dateStack}>
+                  {nearest && <span className={rows.dateLine} title={days.map(formatDate).join(', ')}><span>{nearest < today ? 'Было запланировано на' : 'План:'}</span>{' '}{plannedDatesLabel(days, today)}</span>}
+                  {task.due && <span className={`${rows.deadline} ${rows.dateLine}`}><span>Срок:</span>{' '}{task.due.kind === 'date' ? formatDate(task.due.date) : new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(task.due.at))}</span>}
+                </span>}
                 {completedAt && <time dateTime={completedAt}>Завершена: {new Date(completedAt).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
                 {!writable && <span>Только чтение</span>}
               </div>
