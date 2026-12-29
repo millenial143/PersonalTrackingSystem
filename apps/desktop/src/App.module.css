@@ -24,8 +24,8 @@
   gap: 10px;
   padding: 0 4px 17px;
   border-bottom: 3px double var(--line);
-  font-size: 14px;
-  line-height: 1.2;
+  font-size: 16px;
+  line-height: 1.25;
   letter-spacing: .015em;
 }
 :global([data-design-theme='console']) .overviewNav {
@@ -39,7 +39,8 @@
   padding: 7px 9px;
   border: 1px solid transparent;
   border-radius: 2px;
-  font-weight: 550;
+  font-size: 15px;
+  font-weight: 600;
 }
 :global([data-design-theme='console']) .overviewNav .projectButton[aria-current='page'] {
   border-color: var(--rail-selected);
@@ -580,7 +581,6 @@
   .cardSchedule, .cardProperties { grid-template-columns: minmax(0, 1fr); }
 }
 
-.afishaFilter { position: absolute; pointer-events: none; }
 
 /* Afisha pairs a printed masthead with quiet task lists. */
 :global([data-design-theme='console']) .main {
@@ -596,23 +596,13 @@
 }
 :global([data-design-theme='console']) .headerTitle { flex: 1 1 260px; margin: 0; }
 :global([data-design-theme='console']) .headerTitle > .eyebrow { display: none; }
-:global([data-design-theme='console']) .header[data-overview='upcoming'] {
-  --afisha-heading-font: 'Afisha Jost', var(--font-family);
-}
-:global([data-design-theme='console']) .header[data-overview='all'] {
-  --afisha-heading-font: 'Afisha Onest', var(--font-family);
-}
 :global([data-design-theme='console']) .header h1,
 :global([data-design-theme='console']) .taskHeading h1 {
-  font: 600 clamp(32px, 3.7vw, 54px)/1.1 var(--afisha-heading-font);
+  font: 400 clamp(36px, 4vw, 56px)/1.16 var(--afisha-heading-font);
   overflow-wrap: anywhere;
 }
-@media (forced-colors: none) {
-  :global([data-design-theme='console']) .header h1,
-  :global([data-design-theme='console']) .taskHeading h1 > span:not([aria-hidden]),
-  :global([data-design-theme='console']) .taskHeading h1 .editableTitle > span {
-    filter: url(#pts-afisha-ink-edge);
-  }
+:global([data-design-theme='console']) .todayHeader h1 {
+  font: 400 clamp(36px, 4vw, 56px)/1.16 var(--afisha-display-font);
 }
 :global([data-design-theme='console']) .todayHeader {
   border-top: 0;
@@ -630,13 +620,13 @@
   padding: 3px 9px;
   color: var(--muted);
   border-block: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 :global([data-design-theme='console']) .todayHeader time [data-part='weekday'] { text-transform: capitalize; }
 :global([data-design-theme='console']) .todayHeader time [data-part='day'] {
   color: var(--accent);
-  font-weight: 750;
+  font: 400 12px/1 var(--afisha-display-font);
 }
 :global([data-design-theme='console']) .main :is(.primary, .secondary, .iconButton, .agentInput, .createSpacePicker summary),
 :global([data-design-theme='console']) .main .cardField button[aria-haspopup='dialog'],
@@ -668,12 +658,12 @@
   border-bottom: 1px solid var(--line);
 }
 :global([data-design-theme='console']) .dashboardSection .sectionHeading h2 {
-  font: 700 22px/1.1 var(--afisha-display-font);
+  font: 400 25px/1.18 var(--afisha-heading-font);
 }
 :global([data-design-theme='console']) .sectionHeading .count {
   color: var(--muted);
   background: transparent;
-  font-weight: 650;
+  font: 400 10px/1 var(--afisha-display-font);
   font-variant-numeric: tabular-nums;
 }
 :global([data-design-theme='console']) .todayDashboard .tasks { border: 0; border-radius: 0; }
@@ -694,7 +684,7 @@
   min-height: 42px;
   border-radius: 0;
   background: var(--surface);
-  font: 700 18px/1.2 var(--afisha-display-font);
+  font: 400 22px/1.2 var(--afisha-heading-font);
 }
 :global([data-design-theme='console']) .main .completedTrigger:hover { background: var(--soft); border-color: var(--line); }
 :global([data-design-theme='console']) .main .todayEmpty {

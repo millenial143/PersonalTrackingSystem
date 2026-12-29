@@ -436,12 +436,6 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
   if (!isDesktop) return <main className={styles.browserWarning}><h1>Откройте настольное приложение</h1><p>Задачи доступны в окне Tauri. Запустите приложение через <code>npm run tauri:dev</code>.</p></main>;
 
   return <SyncExitGuard requestLeave={requestPageChange} pendingWrites={operationsPending} trayAvailable={tray.data === true}>
-    <svg className={styles.afishaFilter} width="0" height="0" focusable="false" aria-hidden="true">
-      <filter id="pts-afisha-ink-edge" colorInterpolationFilters="sRGB">
-        <feTurbulence type="fractalNoise" baseFrequency=".48" numOctaves="2" seed="12" result="edgeNoise" />
-        <feDisplacementMap in="SourceGraphic" in2="edgeNoise" scale="2.3" xChannelSelector="R" yChannelSelector="G" />
-      </filter>
-    </svg>
     {movePending && <p className={styles.moveProjectStatus} role="status">Переносим задачу…</p>}
     <TaskDragProvider disabled={writing || !canWrite} onDrop={dropTask} onProjectDrop={transferTask}><div className={styles.app} inert={validatingActivation || movePending}>
     <aside className={`${styles.sidebar} ${orbit.rail}`} aria-label="Пространства">
@@ -491,7 +485,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
           setMoveError(null);
           if (!next) restoreProjectList(overview ? listContext : originalVisible ? openedTask.task.project_id : projectId, Boolean(overview) || originalVisible);
         }} /> : <>
-      <header className={overview === 'today' ? `${styles.header} ${styles.todayHeader}` : styles.header} data-overview={overview ?? undefined}>
+      <header className={overview === 'today' ? `${styles.header} ${styles.todayHeader}` : styles.header}>
         <div className={styles.headerTitle}>
           {overview !== 'today' && <p className={styles.eyebrow}>{overview ? 'ОБЩИЙ ОБЗОР' : 'ПРОЕКТ'}</p>}
           <h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1>

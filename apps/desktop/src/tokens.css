@@ -42,26 +42,26 @@
 }
 
 @font-face {
-  font-family: 'Afisha Commissioner';
-  src: url('./assets/afisha-commissioner.woff2') format('woff2');
+  font-family: 'Afisha Climate Crisis';
+  src: url('./assets/afisha-climate-crisis.woff2') format('woff2');
   font-style: normal;
-  font-weight: 600;
+  font-weight: 400;
   font-display: swap;
 }
 
 @font-face {
-  font-family: 'Afisha Jost';
-  src: url('./assets/afisha-jost.woff2') format('woff2');
+  font-family: 'Afisha Poiret One';
+  src: url('./assets/afisha-poiret-one.woff2') format('woff2');
   font-style: normal;
-  font-weight: 600;
+  font-weight: 400;
   font-display: swap;
 }
 
 @font-face {
-  font-family: 'Afisha Onest';
-  src: url('./assets/afisha-onest.woff2') format('woff2');
+  font-family: 'Afisha Marck Script';
+  src: url('./assets/afisha-marck-script.woff2') format('woff2');
   font-style: normal;
-  font-weight: 600;
+  font-weight: 400;
   font-display: swap;
 }
 
@@ -80,6 +80,7 @@
   --success: light-dark(#446459, #acc6b3);
   --overlay: #2024268c;
   --shadow: #2024263b;
-  --afisha-display-font: Georgia, 'Liberation Serif', 'Times New Roman', serif;
-  --afisha-heading-font: 'Afisha Commissioner', var(--font-family);
+  --afisha-text-font: 'Afisha Poiret One', system-ui, sans-serif;
+  --afisha-display-font: 'Afisha Climate Crisis', var(--afisha-text-font);
+  --afisha-heading-font: 'Afisha Marck Script', var(--afisha-text-font);
 }

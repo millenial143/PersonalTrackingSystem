@@ -14,6 +14,16 @@ h1, h2, p { margin: 0; }
 :root:is([data-design-theme='redesign'], [data-design-theme='console']) { accent-color: var(--accent); caret-color: var(--accent); }
 :root:is([data-design-theme='redesign'], [data-design-theme='console']) ::selection { color: var(--accent-text); background: var(--accent); }
 
+:root[data-design-theme='console'] body {
+  --font-family: var(--afisha-text-font);
+  --monospace-font-family: var(--afisha-text-font);
+  font: 600 16px/1.5 var(--font-family);
+}
+:root[data-design-theme='console'] :is(h2, h3) {
+  font-family: var(--afisha-heading-font);
+  font-weight: 400;
+}
+
 :where(input:not([type]), input:is([type=text], [type=search], [type=password], [type=number], [type=url], [type=date]), textarea, select) {
   min-width: 0;
   max-width: 100%;
