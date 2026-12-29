@@ -14,7 +14,7 @@ describe('Task card choices', () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
     render(<><input aria-label="До выбора" />
-      <CardChoice id="parent" label="Родительская задача" value="" options={options} searchable onChange={onChange} />
+      <CardChoice id="parent" label="Родительская задача" value="" options={options} search={{ label: "Поиск родительской задачи", placeholder: "Название или номер" }} onChange={onChange} />
       <input aria-label="После выбора" /></>);
     const trigger = screen.getByRole('button', { name: 'Родительская задача' });
     screen.getByRole('textbox', { name: 'До выбора' }).focus();

@@ -3,11 +3,12 @@ import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import styles from './CardPopover.module.css';
 
-export function CardPopover({ id, label, value, disabled, children }: {
+export function CardPopover({ id, label, value, disabled, descriptionId, children }: {
   id: string;
   label: string;
   value: string;
   disabled?: boolean;
+  descriptionId?: string;
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -68,7 +69,7 @@ export function CardPopover({ id, label, value, disabled, children }: {
 
   return <>
     <button ref={trigger} id={id} type="button" className={styles.trigger} tabIndex={-1}
-      aria-label={label} aria-describedby={`${id}-value`} aria-haspopup="dialog" aria-expanded={visible}
+      aria-label={label} aria-describedby={descriptionId ? `${id}-value ${descriptionId}` : `${id}-value`} aria-haspopup="dialog" aria-expanded={visible}
       aria-controls={visible ? panelId : undefined}
       title={value} disabled={disabled} onClick={() => setOpen(current => !current)}>
       <span id={`${id}-value`} className={styles.value}>{value}</span><ChevronDown size={14} aria-hidden="true" />

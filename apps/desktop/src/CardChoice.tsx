@@ -3,30 +3,33 @@ import { Check } from 'lucide-react';
 import { CardPopover } from './CardPopover';
 import styles from './CardPopover.module.css';
 
+type Search = { label: string; placeholder: string };
+
 type Choice = { value: string; label: string; search?: string };
 
-export function CardChoice({ id, label, value, disabled, options, searchable, onChange }: {
+export function CardChoice({ id, label, value, disabled, options, search, descriptionId, onChange }: {
   id: string;
   label: string;
   value: string;
   disabled?: boolean;
   options: Choice[];
-  searchable?: boolean;
+  search?: Search;
+  descriptionId?: string;
   onChange: (value: string) => void;
 }) {
   return <CardPopover id={id} label={label} value={options.find(option => option.value === value)?.label ?? ''}
-    disabled={disabled}>
-    {close => <ChoiceList value={value} options={options} searchable={searchable} onSelect={option => {
+    disabled={disabled} descriptionId={descriptionId}>
+    {close => <ChoiceList value={value} options={options} searchField={search} onSelect={option => {
       onChange(option.value);
       close();
     }} />}
   </CardPopover>;
 }
 
-function ChoiceList({ value, options, searchable, onSelect }: {
+function ChoiceList({ value, options, searchField, onSelect }: {
   value: string;
   options: Choice[];
-  searchable?: boolean;
+  searchField?: Search;
   onSelect: (option: Choice) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -61,12 +64,12 @@ function ChoiceList({ value, options, searchable, onSelect }: {
   }
 
   return <div onKeyDown={navigate}>
-    {searchable && <input ref={search} className={styles.search} type="search" aria-label="Поиск родительской задачи"
-      placeholder="Название или номер" data-popover-autofocus value={query} onChange={event => setQuery(event.target.value)} />}
+    {searchField && <input ref={search} className={styles.search} type="search" aria-label={searchField.label}
+      placeholder={searchField.placeholder} data-popover-autofocus value={query} onChange={event => setQuery(event.target.value)} />}
     <div ref={list} className={styles.options} role="listbox" aria-label="Варианты">
       {results.map(option => <button key={option.value} type="button" tabIndex={-1} role="option"
         className={styles.option} aria-selected={option.value === value}
-        data-popover-autofocus={!searchable && option.value === value ? '' : undefined}
+        data-popover-autofocus={!searchField && option.value === value ? '' : undefined}
         onClick={() => onSelect(option)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;

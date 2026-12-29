@@ -159,8 +159,14 @@ describe('moving tasks between projects', () => {
     mount(client);
     await userEvent.click(await screen.findByRole('button', { name: owner === personalId ? 'Личное' : 'PaintIt' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Перенос между проектами' }));
-    const selector = screen.getByRole('combobox', { name: 'Перенести в пространство' });
-    await userEvent.selectOptions(selector, owner === personalId ? projectId : personalId);
+    const selector = screen.getByRole('button', { name: 'Перенести в пространство' });
+    const destination = owner === personalId ? 'PaintIt' : 'Личное';
+    await userEvent.click(selector);
+    const panel = within(screen.getByRole('dialog', { name: 'Перенести в пространство' }));
+    await userEvent.type(panel.getByRole('searchbox', { name: 'Поиск пространства' }), destination);
+    await userEvent.click(panel.getByRole('option', { name: destination }));
+    expect(selector).toHaveTextContent(destination);
+    expect(api.moveTaskToProject).not.toHaveBeenCalled();
     return { client, description: screen.getByRole('textbox', { name: 'Описание' }), move: screen.getByRole('button', { name: 'Перенести задачу' }) };
   }
   it('flushes the card, locks edits, and opens it under the destination from the receipt', async () => {

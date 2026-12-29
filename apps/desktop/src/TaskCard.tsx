@@ -229,7 +229,7 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
                 </div>
                 <div className={styles.taskDeadline}>
                   <label htmlFor="card-parent">Родительская задача</label>
-                  <CardChoice id="card-parent" label="Родительская задача" value={parentId} options={parentOptions} searchable
+                  <CardChoice id="card-parent" label="Родительская задача" value={parentId} options={parentOptions} search={{ label: 'Поиск родительской задачи', placeholder: 'Название или номер' }}
                     disabled={!writable || createChild.isPending || deleteBusy} onChange={setParentId} />
                   {parent && <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => navigate(parent)}>К родительской задаче: {parent.task.title}{' '}<TaskBadges task={parent.task} /></button>}
                 </div>
@@ -254,11 +254,10 @@ export function TaskCard({ view, views, canWrite, projectUnavailable = false, ha
           {onMoveProject && writable && moveTargets.length > 0 && <div className={styles.cardField}>
             <label htmlFor="card-move-project">Перенести в пространство</label>
             <div className={styles.moveProjectControls}>
-              <select id="card-move-project" className={styles.agentInput} value={moveTarget?.project_id ?? ''} aria-describedby="card-move-hint"
-                disabled={movePending} onChange={event => setMoveTargetId(event.target.value)}>
-                <option value="">Выберите пространство</option>
-                {moveTargets.map(project => <option key={project.project_id} value={project.project_id}>{project.name}</option>)}
-              </select>
+              <CardChoice id="card-move-project" label="Перенести в пространство" value={moveTarget?.project_id ?? ''}
+                options={[{ value: '', label: 'Выберите пространство' }, ...moveTargets.map(project => ({ value: project.project_id, label: project.name }))]}
+                search={{ label: 'Поиск пространства', placeholder: 'Название пространства' }}
+                descriptionId="card-move-hint" disabled={movePending} onChange={setMoveTargetId} />
               <button tabIndex={-1} type="button" className={styles.secondary} disabled={!moveTarget || !valid || busy || movePending || Boolean(conflictView)}
                 onClick={() => { if (moveTarget) onMoveProject(moveTarget.project_id); }}>Перенести задачу</button>
             </div>
