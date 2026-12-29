@@ -8,6 +8,7 @@ import { adoptDatabaseContext, changeDatabase, chooseDatabaseFile, getDatabase, 
 import { DiscardDialog, InstructionsEditor } from './ProjectInstructions';
 import styles from './App.module.css';
 import { DesignThemeSettings } from './DesignThemeSettings';
+import { AfishaBanner } from './AfishaBanner';
 import { TaskDisplaySettings } from './TaskDisplaySettings';
 import { SyncSettings } from './SyncSettings';
 import { SettingsLeaveContext } from './settingsLeave';
@@ -207,6 +208,7 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
       <header className={workspace.header}>
         <Dialog.Title className={styles.dialogTitle}>Настройки приложения</Dialog.Title>
         <button tabIndex={-1} type="button" className={styles.closeButton} aria-label="Закрыть настройки приложения" disabled={busy} onClick={close}><X size={18} /></button>
+        <AfishaBanner key={section} inSettings />
       </header>
       <div className={workspace.tabs} role="tablist" aria-label="Разделы настроек">
         {sections.map(({ id, title, icon: Icon }) => {

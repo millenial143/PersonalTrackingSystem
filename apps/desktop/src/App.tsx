@@ -14,6 +14,7 @@ import type { ProjectsListResult, ReorderTask } from '../../../packages/contract
 import rows from './TaskRows.module.css';
 import styles from './App.module.css';
 import { AgentSettingsDialog } from './AgentSettings';
+import { AfishaBanner } from './AfishaBanner';
 import { ProjectTree } from './ProjectTree';
 import { TaskCard, type TaskCardHandle } from './TaskCard';
 import { useProjectTasks } from './taskQueries';
@@ -472,6 +473,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
         <p>Ваш открытый текст сохранён в окне. Запись приостановлена, чтобы изменения не попали в другую базу.</p>
         {databaseSession?.observed ? <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => requestDatabaseChange(() => { if (databaseSession.observed) void databaseSession.adopt(databaseSession.observed); })}>Открыть выбранную базу в этом окне</button> : <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => setSettingsOpen(true)}>Выбрать базу…</button>}
       </div>}
+      <AfishaBanner key={openedTask ? `task:${openedTask.task.project_id}:${openedTask.task.id}` : overview ?? `project:${projectId}`} />
       {openedTask ? <OpenTaskCard key={`${openedTask.task.project_id}:${openedTask.task.id}`} view={openedTask} initialEditTitle={initialEditTitle}
         project={projects.data?.projects.find(project => project.project_id === openedTask.task.project_id)} navigationRef={cardNavigation} timezone={timezone} blocked={databaseBlocked} onBusyChange={setCardBusy} backLabel={overview ? `Назад: ${overviewNames[overview]}` : undefined}
         moveTargets={moveTargets.filter(project => project.project_id !== openedTask.task.project_id)} movePending={movePending} onMoveProject={id => transferTask(openedTask, id)}
@@ -483,7 +485,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
           setMoveError(null);
           if (!next) restoreProjectList(overview ? listContext : originalVisible ? openedTask.task.project_id : projectId, Boolean(overview) || originalVisible);
         }} /> : <>
-      <header className={overview === 'today' ? `${styles.header} ${styles.todayHeader}` : styles.header}>
+      <header className={overview === 'today' ? `${styles.header} ${styles.todayHeader}` : styles.header} data-overview={overview ?? undefined}>
         <div className={styles.headerTitle}>
           {overview !== 'today' && <p className={styles.eyebrow}>{overview ? 'ОБЩИЙ ОБЗОР' : 'ПРОЕКТ'}</p>}
           <h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1>

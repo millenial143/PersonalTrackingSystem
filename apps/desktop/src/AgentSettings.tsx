@@ -6,6 +6,7 @@ import { Copy, Plus, X } from 'lucide-react';
 import { agentConfiguration, createAgentProfile, listAgentProfiles, normalizeError, revokeAgentProfile, testAgentService, updateAgentProfile } from './bridge';
 import type { AccessCreate, AccessList, AccessUpdate, ProfileView, ProjectView } from '../../../packages/contracts';
 import styles from './App.module.css';
+import { AfishaBanner } from './AfishaBanner';
 
 type Draft = { name: string; project_ids: string[]; auto_add_projects: boolean; write: boolean; project_context: boolean; enabled: boolean };
 const emptyDraft = (): Draft => ({ name: '', project_ids: [], auto_add_projects: false, write: false, project_context: false, enabled: true });
@@ -73,6 +74,7 @@ export function AgentSettings({ projects, onBusyChange }: { projects: ProjectVie
   const missingIds = draft.project_ids.filter(id => !projects.some(project => project.project_id === id));
   return <div>
     <Dialog.Title className={styles.dialogTitle}>Настройки · Агент</Dialog.Title>
+    <AfishaBanner inSettings />
     <Dialog.Description className={styles.dialogDescription}>Подключите внешнего агента через MCP. Для каждого профиля выберите пространства и права доступа.</Dialog.Description>
     <div className={styles.agentLayout}>
       <nav className={styles.agentProfiles} aria-label="Профили агента">

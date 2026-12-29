@@ -41,20 +41,45 @@
   --shadow: #16102630;
 }
 
+@font-face {
+  font-family: 'Afisha Neucha';
+  src: url('./assets/afisha-neucha.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Afisha Uneven';
+  src: url('./assets/afisha-underdog.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Afisha Rubik Dirt';
+  src: url('./assets/afisha-rubik-dirt.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 :root[data-design-theme='console'] {
-  --background: light-dark(#efe1cb, #10262c);
-  --surface: light-dark(#f9efdd, #173139);
-  --text: light-dark(#192e34, #f8e9cf);
-  --muted: light-dark(#526166, #c0c8b9);
-  --line: light-dark(#b6a78e, #56615b);
-  --accent: light-dark(#8d3e1b, #f1b85e);
-  --accent-text: light-dark(#fff6e3, #24231b);
-  --soft: light-dark(#e7d4b8, #253d41);
-  --focus: light-dark(#923d20, #f2bf75);
-  --danger: light-dark(#9a2831, #ffaaa1);
-  --danger-bg: light-dark(#f3d7cb, #462e36);
-  --success: light-dark(#2b6253, #adcdbc);
-  --overlay: #1021278c;
-  --shadow: #0c21253b;
+  --background: light-dark(#eae2d4, #172428);
+  --surface: light-dark(#f4ede0, #202f32);
+  --text: light-dark(#253437, #efe6d6);
+  --muted: light-dark(#555e5d, #bec4ba);
+  --line: light-dark(#b4a893, #566361);
+  --accent: light-dark(#76513a, #cdb186);
+  --accent-text: light-dark(#fff6e8, #282820);
+  --soft: light-dark(#e1d6c3, #2c3d3f);
+  --focus: light-dark(#81573c, #d6bb92);
+  --danger: light-dark(#883e42, #dfa7a0);
+  --danger-bg: light-dark(#eedbd3, #443438);
+  --success: light-dark(#446459, #acc6b3);
+  --overlay: #1725288c;
+  --shadow: #1524283b;
   --afisha-display-font: Georgia, 'Liberation Serif', 'Times New Roman', serif;
+  --afisha-heading-font: 'Afisha Uneven', var(--afisha-display-font);
 }

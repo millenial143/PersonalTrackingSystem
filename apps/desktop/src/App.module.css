@@ -591,26 +591,23 @@
 }
 :global([data-design-theme='console']) .headerTitle { flex: 1 1 260px; margin: 0; }
 :global([data-design-theme='console']) .headerTitle > .eyebrow { display: none; }
+:global([data-design-theme='console']) .header[data-overview='today'] {
+  --afisha-heading-font: 'Afisha Neucha', var(--afisha-display-font);
+}
+:global([data-design-theme='console']) .header[data-overview='all'] {
+  --afisha-heading-font: 'Afisha Rubik Dirt', var(--afisha-display-font);
+}
 :global([data-design-theme='console']) .header h1,
 :global([data-design-theme='console']) .taskHeading h1 {
-  font: 700 clamp(32px, 3.7vw, 56px)/1.03 var(--afisha-display-font);
-  letter-spacing: -.025em;
+  font: 400 clamp(32px, 3.7vw, 54px)/1.08 var(--afisha-heading-font);
   overflow-wrap: anywhere;
 }
 :global([data-design-theme='console']) .todayHeader {
   border-top: 0;
   padding-top: 0;
 }
-:global([data-design-theme='console']) .todayHeader::before {
-  content: '';
-  flex: 1 0 100%;
-  display: block;
-  height: clamp(112px, 12vw, 176px);
-  outline: 1px solid #e8ad62a8;
-  outline-offset: -6px;
-  background: #193438 url('./assets/afisha-streetcar.webp') right 58% / cover no-repeat;
-}
 :global([data-design-theme='console']) .todayHeader h1 { font-size: clamp(43px, 5.3vw, 76px); }
+:global([data-design-theme='console']) .header[data-overview='all'] h1 { font-size: clamp(30px, 3.5vw, 50px); }
 :global([data-design-theme='console']) .todayHeader .headerTitle {
   display: flex;
   align-items: center;
