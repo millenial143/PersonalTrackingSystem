@@ -50,7 +50,7 @@ const designThemeKey = 'pts.design-theme';
 export const designThemes = {
   classic: 'Классическая',
   redesign: 'Орбита',
-  console: 'Пульт',
+  console: 'Афиша',
 } as const;
 export type DesignTheme = keyof typeof designThemes;
 

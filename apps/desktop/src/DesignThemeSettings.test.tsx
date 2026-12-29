@@ -5,7 +5,7 @@ import { DesignThemeSettings } from './DesignThemeSettings';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => false }));
 
-it('selects Пульт, restores it at startup and follows changes from another window', () => {
+it('selects Афиша, restores it at startup and follows changes from another window', () => {
   const key = 'pts.design-theme';
   const storage = new Map<string, string>([[key, 'retired-theme']]);
   const listen = vi.spyOn(window, 'addEventListener');
@@ -18,7 +18,7 @@ it('selects Пульт, restores it at startup and follows changes from another 
   try {
     const select = screen.getByLabelText('Тема');
     expect(select).toHaveValue('classic');
-    expect(screen.getByRole('option', { name: 'Пульт' })).toHaveValue('console');
+    expect(screen.getByRole('option', { name: 'Афиша' })).toHaveValue('console');
     fireEvent.change(select, { target: { value: 'console' } });
     expect(storage.get(key)).toBe('console');
     expect(document.documentElement.dataset.designTheme).toBe('console');

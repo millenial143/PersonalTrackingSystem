@@ -78,14 +78,28 @@
 }
 
 :global([data-design-theme='console']) .rail {
+  color-scheme: dark;
+  --background: #102d34;
+  --surface: #153941;
+  --text: #f6e8cd;
+  --muted: #c1c6b7;
+  --line: #577278;
+  --soft: #244b52;
+  --accent: #f1be74;
+  --accent-text: #183137;
+  --danger: #ffc09c;
   --rail-selected: var(--accent);
   --rail-selected-text: var(--accent-text);
+  color: var(--text);
+  background: var(--background);
 }
 :global([data-design-theme='console']) .rail .brandIcon {
-  border-radius: 2px;
-  background: var(--text);
-  color: var(--surface);
+  border: 3px double var(--accent);
+  border-radius: 1px;
+  background: transparent;
+  color: var(--accent);
 }
+:global([data-design-theme='console']) .rail button[aria-current='page'] svg { color: currentColor; }
 :global([data-design-theme='console']) .rail .spacesHeading {
   margin: 20px 0 6px;
   padding-top: 14px;

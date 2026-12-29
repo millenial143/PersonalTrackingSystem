@@ -42,18 +42,19 @@
 }
 
 :root[data-design-theme='console'] {
-  --background: light-dark(#e4e9dc, #171b19);
-  --surface: light-dark(#f5f8ee, #212824);
-  --text: light-dark(#202922, #e8eee5);
-  --muted: light-dark(#4a594e, #a9b9af);
-  --line: light-dark(#a3ada0, #4a5750);
-  --accent: light-dark(#9f311b, #ffab83);
-  --accent-text: light-dark(#ffffff, #2c130b);
-  --soft: light-dark(#dce4d5, #2d3831);
-  --focus: light-dark(#a3381b, #ffc390);
-  --danger: light-dark(#8a2031, #ffafba);
-  --danger-bg: light-dark(#f2dade, #48262e);
-  --success: light-dark(#266141, #a5d4ad);
-  --overlay: #10191480;
-  --shadow: #10191440;
+  --background: light-dark(#efe1cb, #10262c);
+  --surface: light-dark(#f9efdd, #173139);
+  --text: light-dark(#192e34, #f8e9cf);
+  --muted: light-dark(#526166, #c0c8b9);
+  --line: light-dark(#b6a78e, #56615b);
+  --accent: light-dark(#8d3e1b, #f1b85e);
+  --accent-text: light-dark(#fff6e3, #24231b);
+  --soft: light-dark(#e7d4b8, #253d41);
+  --focus: light-dark(#923d20, #f2bf75);
+  --danger: light-dark(#9a2831, #ffaaa1);
+  --danger-bg: light-dark(#f3d7cb, #462e36);
+  --success: light-dark(#2b6253, #adcdbc);
+  --overlay: #1021278c;
+  --shadow: #0c21253b;
+  --afisha-display-font: Georgia, 'Liberation Serif', 'Times New Roman', serif;
 }
