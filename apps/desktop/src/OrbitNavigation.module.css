@@ -40,3 +40,37 @@
   letter-spacing: .025em;
 }
 :global([data-design-theme='redesign']) .railFooter > span { background: #b7cba8; }
+
+:global([data-design-theme='redesign']) .spacesHeading {
+  margin: 24px 10px 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+:global([data-design-theme='redesign']) .rail > button {
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 7px 8px;
+  margin-top: 0;
+  min-height: 36px;
+  line-height: 1.3;
+}
+:global([data-design-theme='redesign']) .rail > button svg { flex: none; }
+:global([data-design-theme='redesign']) .spaces {
+  min-height: 48px;
+  overflow: auto;
+  padding: 3px 2px;
+  margin: 4px -2px 12px;
+}
+:global([data-design-theme='redesign']) .rail > .setting {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+:global([data-design-theme='redesign']) .rail > .firstSetting { margin-top: auto; }
+:global([data-design-theme='redesign']) .rail > .setting:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--soft);
+}
+:global([data-design-theme='redesign']) .rail :focus-visible { outline-offset: -2px; }
+:global([data-design-theme='redesign']) .railFooter { margin-top: 8px; padding-top: 10px; }

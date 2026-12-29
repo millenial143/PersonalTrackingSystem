@@ -188,7 +188,7 @@ function ProjectNode(props: NodeProps) {
       }}>
       {nested.length > 0 ? <button type="button" className={styles.treeToggle} aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} пространство: ${project.name}`} onClick={() => onToggle(project.project_id)}><ChevronDown size={14} className={open ? '' : styles.chevronClosed} /></button> : <span className={styles.treeSpacer} />}
       <button type="button" className={`${styles.projectButton} ${project.project_id === selectedId ? styles.selected : ''}`}
-        aria-label={project.name} aria-current={project.project_id === selectedId ? 'page' : undefined}
+        title={project.name} aria-label={project.name} aria-current={project.project_id === selectedId ? 'page' : undefined}
         aria-haspopup="menu"
         draggable={!disabled}
         onDragStart={event => {

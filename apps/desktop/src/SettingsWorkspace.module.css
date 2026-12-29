@@ -115,3 +115,16 @@
   border-bottom: 2px solid transparent;
 }
 :global([data-design-theme='redesign']) .tab[aria-selected="true"] { border-color: var(--accent); }
+:global([data-design-theme='redesign']) .numericFields {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  justify-items: stretch;
+  gap: 14px 18px;
+  margin-top: 12px;
+}
+:global([data-design-theme='redesign']) .numericFields input { width: 100%; }
+:global([data-design-theme='redesign']) .panel select[id='design-theme'] {
+  max-width: 24rem;
+}
+:global([data-design-theme='redesign']) .panel:focus-visible {
+  outline: 2px solid var(--focus);
+}

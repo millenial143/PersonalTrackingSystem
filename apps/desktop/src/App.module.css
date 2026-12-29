@@ -308,6 +308,31 @@
 .todayEmpty h2 { margin-bottom: 4px; font-size: 16px; font-weight: 600; }
 .todayEmpty p { color: var(--muted); font-size: 13px; }
 
+.cardFlags { display: contents; }
+:global([data-design-theme='redesign']) .cardFlags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+}
+:global([data-design-theme='redesign']) .taskHeading > p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+:global([data-design-theme='redesign']) .taskHeading > h1 { margin-top: 8px; }
+:global([data-design-theme='redesign']) .taskMetadata { row-gap: 10px; }
+:global([data-design-theme='redesign']) .taskMetadataRow { column-gap: 16px; }
+:global([data-design-theme='redesign']) .taskMetadataRow label { font-size: 12px; }
+:global([data-design-theme='redesign']) .cardDescription {
+  min-height: 5.5em;
+}
+:global([data-design-theme='redesign']) .cardDescription:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
 /* Orbit uses the main page as a daybook: a dated masthead and ruled entries. */
 :global([data-design-theme='redesign']) .header {
   align-items: flex-end;
@@ -358,17 +383,16 @@
 }
 :global([data-design-theme='redesign']) .todayHeader time [data-part='literal'] { display: none; }
 :global([data-design-theme='redesign']) .sectionHeading {
-  justify-content: space-between;
+  justify-content: flex-start;
   padding-block: 0 9px;
   border-bottom: 1px solid var(--line);
 }
 :global([data-design-theme='redesign']) .sectionHeading h2 { font-size: 16px; }
 :global([data-design-theme='redesign']) .sectionHeading .count { font-variant-numeric: tabular-nums; }
-:global([data-design-theme='redesign']) .todayDashboard { margin-top: 28px; }
-:global([data-design-theme='redesign']) .todayDashboard .dashboardSection { margin-bottom: 32px; }
+:global([data-design-theme='redesign']) .todayDashboard { margin-top: 18px; }
+:global([data-design-theme='redesign']) .todayDashboard .dashboardSection { margin-bottom: 20px; }
 :global([data-design-theme='redesign']) .todayDashboard .tasks {
   border: 0;
-  border-bottom: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
 }
@@ -396,4 +420,21 @@
     border-top: 1px solid var(--line);
   }
   :global([data-design-theme='redesign']) .todayDashboard .sectionHeading { padding-top: 14px; border: 0; }
+}
+
+:global([data-design-theme='redesign']) .notice:empty { min-height: 0; margin: 0; }
+:global([data-design-theme='redesign']) .taskSection { min-height: 0; margin-top: 18px; }
+:global([data-design-theme='redesign']) .completed { margin-top: 12px; }
+:global([data-design-theme='redesign']) .completedTrigger { min-height: 42px; padding-block: 8px; }
+:global([data-design-theme='redesign']) .createTaskActions .primary { display: inline-flex; align-items: center; gap: 6px; }
+:global([data-design-theme='redesign']) .taskDates { font-size: 12px; }
+:global([data-design-theme='redesign']) .dashboardMeta { font-size: 12px; font-variant-numeric: tabular-nums; }
+:global([data-design-theme='redesign']) .dashboardTaskBody .taskTitle { max-width: 100%; }
+:global([data-design-theme='redesign']) .dashboardRow .taskUserMarker { order: 1; }
+:global([data-design-theme='redesign']) .dashboardRow .status { order: 2; }
+:global([data-design-theme='redesign']) .taskUserMarker:empty { display: none; }
+:global([data-design-theme='redesign']) .taskRow:focus-within { background: var(--soft); }
+@media (min-width: 1150px) {
+  :global([data-design-theme='redesign']) .todayDashboard { margin-top: 0; }
+  :global([data-design-theme='redesign']) .todayDashboard .dashboardSection:first-child { border-top: 0; }
 }

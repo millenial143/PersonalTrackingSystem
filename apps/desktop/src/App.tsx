@@ -443,19 +443,19 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
           <ellipse cx="17" cy="17" rx="16" ry="5.6" transform="rotate(-35 17 17)" stroke="currentColor" strokeWidth="1.6" />
         </svg></span><span>Personal Tracking System</span></div>
       <nav className={styles.overviewNav} aria-label="Общие представления">
-        {([['today', Sun], ['upcoming', CalendarDays], ['all', ListTodo]] as const).map(([view, Icon]) => <button key={view} type="button" className={`${styles.projectButton} ${overview === view ? styles.selected : ''}`} aria-current={overview === view ? 'page' : undefined} disabled={navigationDisabled} onClick={() => selectOverview(view)}><Icon size={18} /><span>{overviewNames[view]}</span></button>)}
+        {([['today', Sun], ['upcoming', CalendarDays], ['all', ListTodo]] as const).map(([view, Icon]) => <button key={view} type="button" className={`${styles.projectButton} ${!openedTask && overview === view ? styles.selected : ''}`} aria-current={!openedTask && overview === view ? 'page' : undefined} disabled={navigationDisabled} onClick={() => selectOverview(view)}><Icon size={18} /><span>{overviewNames[view]}</span></button>)}
       </nav>
-      <div className={styles.navHeader}><span>Мои пространства</span><span className={styles.count}>{visibleProjects.length}</span></div>
+      <div className={`${styles.navHeader} ${orbit.spacesHeading}`}><span>Мои пространства</span><span className={styles.count}>{visibleProjects.length}</span></div>
       <ProjectDropButton disabled={navigationDisabled || projects.isPending} onClick={() => requestPageChange(() => { setOpenedTask(null); setConnectOpen(true); })} onDrop={droppedProject} onError={setProjectActionError} />
-      <nav className={styles.projectList} aria-label="Список пространств">
+      <nav className={`${styles.projectList} ${orbit.spaces}`} aria-label="Список пространств">
         <ProjectTree projects={visibleProjects} personalId={projects.data?.personal_project_id} selectedId={openedTask?.task.project_id ?? (overview ? '' : projectId)} disabled={navigationDisabled}
           onSelect={selectProject} onOpenFolder={id => { setProjectActionError(null); requestPageChange(() => openFolder.mutate(id)); }}
           onOpenTerminal={id => { setProjectActionError(null); requestPageChange(() => openTerminal.mutate(id)); }}
           terminalActions={isDesktop ? projectActions : []}
           onRunTerminalAction={(projectId, actionId) => { setProjectActionError(null); requestPageChange(() => runTerminalAction.mutate({ projectId, actionId })); }} />
       </nav>
-      <button type="button" className={styles.connectButton} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
-      {databaseSession && <button type="button" ref={settingsButtonRef} className={styles.connectButton} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
+      <button type="button" className={`${styles.connectButton} ${orbit.setting} ${orbit.firstSetting}`} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
+      {databaseSession && <button type="button" ref={settingsButtonRef} className={`${styles.connectButton} ${orbit.setting}`} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
       <div className={`${styles.sidebarFooter} ${orbit.railFooter}`}><span className={styles.localDot} />На вашем устройстве</div>
     </aside>
     <main className={styles.main}>
@@ -507,7 +507,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
           {normalizeError(changeOrder.error).retryable && normalizeError(changeOrder.error).code !== 'CONFLICT' && changeOrder.variables?.project_id === projectId && <button type="button" className={styles.secondary} disabled={writing || !canWrite} onClick={() => changeOrder.variables && changeOrder.mutate(changeOrder.variables)}>Повторить перемещение</button>}
         </>}
         {!overview && tasks.error && <ErrorMessage error={tasks.error} retry={() => void refresh()} />}
-        <p className={styles.notice} id="operation-result" role="status" aria-live="polite">{notice || ' '}</p>
+        <p className={styles.notice} id="operation-result" role="status" aria-live="polite">{notice}</p>
         {overview ? projects.data && <DashboardView view={overview} filters={overviewFilters} onFilters={setOverviewFilters} projects={projects.data?.projects ?? []} timezone={timezone} disabled={writing} onOpen={openTask} /> : <>
         <TaskDropZone category="active" disabled={writing || !canWrite}><Collapsible.Root open={activeOpen} onOpenChange={setActiveOpen}><section aria-labelledby="active-heading" className={styles.taskSection}>
           <h2 id="active-heading"><Collapsible.Trigger className={styles.completedTrigger}><ChevronDown size={16} className={activeOpen ? '' : styles.chevronClosed} />Нужно сделать ({active.length})</Collapsible.Trigger></h2><Collapsible.Content>
