@@ -14,6 +14,7 @@ afterEach(() => {
   delete document.documentElement.dataset.colorScheme;
   document.getElementById('appearance-warning')?.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('file appearance', () => {
@@ -70,6 +71,11 @@ describe('file appearance', () => {
 });
 
 it('switches the design, restores it at startup and keeps file palette overrides', () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+  });
   render(<DesignThemeSettings disabled={false} />);
   const select = screen.getByLabelText('Тема');
   expect(select).toHaveValue('classic');
