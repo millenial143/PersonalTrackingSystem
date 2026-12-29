@@ -1,6 +1,5 @@
 .planning { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
 .actions { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; }
-.actions input { font: inherit; background: transparent; color: inherit; border: 0; min-width: 0; }
 .actions button, .calendar button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: .3rem; padding: .2rem .4rem; cursor: pointer; }
 .actions button:disabled, .calendar button:disabled { cursor: default; opacity: .5; }
 .calendar { padding: .5rem; border: 1px solid var(--line); border-radius: .4rem; max-width: 22rem; background: var(--surface); user-select: none; }
@@ -10,30 +9,15 @@
 .calendar .selected { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .hint { font-size: .75rem; opacity: .75; margin: .4rem 0 0; }
 
-:global([data-design-theme='redesign']) .actions input {
-  flex: 1 1 8rem;
-  height: 32px;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  font-size: 12px;
+.actions button {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 32px;
+  padding: 4px 9px; color: var(--text); background: var(--surface);
+  font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-:global([data-design-theme='redesign']) .actions button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 30px;
-  min-height: 32px;
-  border-color: transparent;
-  color: var(--muted);
-}
-:global([data-design-theme='redesign']) .actions button:hover:not(:disabled),
-:global([data-design-theme='redesign']) .actions button[aria-expanded='true'] {
-  color: var(--text);
-  background: var(--soft);
-}
-
+.actions svg { color: var(--muted); }
+.actions button:hover:not(:disabled), .actions button[aria-expanded='true'] { background: var(--soft); }
+.calendar .clear { margin-top: .5rem; color: var(--muted); border: none; }
+.actions button:focus-visible, .calendar button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .calendar {
   position: fixed;
   z-index: 90;
@@ -42,4 +26,3 @@
   overflow: auto;
   box-shadow: 0 6px 22px var(--shadow);
 }
-.actions input::-webkit-calendar-picker-indicator { display: none; }

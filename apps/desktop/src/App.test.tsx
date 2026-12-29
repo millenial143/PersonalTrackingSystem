@@ -487,14 +487,15 @@ describe('Project and task hierarchy', () => {
 
 describe('Task card', () => {
   it('saves description and optional deadline and can remove the deadline', async () => {
-    const initial = task('Карточка'); taskViews = [initial];
+    const initial = task('Карточка'); initial.task.due = { kind: 'date', date: '2026-12-01' }; taskViews = [initial];
     const user = userEvent.setup(); mount(); await ready();
     await user.click(await screen.findByRole('button', { name: 'Карточка' }));
     await user.type(screen.getByRole('textbox', { name: 'Описание' }), 'Проверить результат');
-    fireEvent.change(screen.getByLabelText('Дедлайн (необязательно)'), { target: { value: '2026-12-20' } });
+    fireEvent.click(screen.getByLabelText('Дедлайн (необязательно)'));
+    fireEvent.click(screen.getByRole('button', { name: '20.12.2026' }));
     await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(1), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledWith(expect.objectContaining({ etag: 'etag-one' }), { description: 'Проверить результат', due: { kind: 'date', date: '2026-12-20' } }, expect.any(String)));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Убрать дедлайн' })).toBeEnabled());
+    await user.click(screen.getByLabelText('Дедлайн (необязательно)'));
     await user.click(screen.getByRole('button', { name: 'Убрать дедлайн' }));
     await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask.mock.calls[1][1]).toEqual({ due: null }));
@@ -547,7 +548,7 @@ describe('Task card concurrency and drafts', () => {
     await user.click(screen.getByRole('button', { name: 'Сохранить мои правки' }));
     expect(screen.getByRole('heading', { name: 'Новое название извне', level: 1 })).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveValue('Моя правка');
-    expect(screen.getByLabelText('Дедлайн (необязательно)')).toHaveValue('2027-01-03');
+    expect(screen.getByLabelText('Дедлайн (необязательно)')).toHaveTextContent('03.01.2027');
     await waitFor(() => expect(api.patchTask.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 2200 });
     await waitFor(() => expect(api.patchTask).toHaveBeenCalledTimes(2));
     expect(api.patchTask.mock.calls[1][0].etag).toBe('latest-etag');

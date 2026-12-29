@@ -5,7 +5,7 @@ body { margin: 0; min-width: 960px; font: 15px/1.5 var(--font-family); backgroun
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
-button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 code, pre { font-family: var(--monospace-font-family); }
 code { font-size: .9em; }
 h1, h2, p { margin: 0; }
@@ -13,6 +13,48 @@ h1, h2, p { margin: 0; }
 
 :root[data-design-theme='redesign'] { accent-color: var(--accent); caret-color: var(--accent); }
 :root[data-design-theme='redesign'] ::selection { color: var(--accent-text); background: var(--accent); }
-:root[data-design-theme='redesign'] select:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 /* Native windows enforce their minimum width before the vertical scrollbar is reserved. */
 :root[data-design-theme='redesign'] body { min-width: 0; }
+
+:where(input:not([type]), input:is([type=text], [type=search], [type=password], [type=number], [type=url], [type=date]), textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background-color: var(--surface);
+  color: var(--text);
+  caret-color: var(--accent);
+}
+:where(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+:where(input, select, textarea):disabled { cursor: default; opacity: .65; }
+:where(input[type=checkbox], input[type=radio], input[type=range]) { accent-color: var(--accent); }
+input[type=checkbox] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  inline-size: 1rem;
+  block-size: 1rem;
+  padding: 0;
+  vertical-align: middle;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+input[type=checkbox]:is(:checked, :indeterminate) { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:checked::before {
+  content: '';
+  inline-size: .29rem;
+  block-size: .52rem;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+input[type=checkbox]:indeterminate::before { content: ''; inline-size: .5rem; border-top: 2px solid currentColor; }
+input[type=checkbox]:disabled { cursor: default; }
+@media (forced-colors: active) {
+  input[type=checkbox] { appearance: auto; }
+  input[type=checkbox]::before { display: none; }
+}

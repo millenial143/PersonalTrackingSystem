@@ -340,12 +340,15 @@
 }
 :global([data-design-theme='redesign']) .treeBranch { margin-left: 6px; padding-left: 5px; }
 
-.cardFlags { display: contents; }
-:global([data-design-theme='redesign']) .cardFlags {
+.cardSchedule, .cardFlags, .taskMetadata .compactDates {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 20px;
+  align-items: center;
 }
+.cardSchedule { gap: 8px 28px; }
+.cardFlags { gap: 2px 16px; }
 :global([data-design-theme='redesign']) .taskHeading > p {
   margin: 0 0 4px;
   color: var(--muted);
@@ -553,17 +556,8 @@
   background: var(--soft);
 }
 
-:global([data-design-theme='redesign']) .taskMetadata .compactDates {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-}
-:global([data-design-theme='redesign']) .compactDates > div { width: auto; max-width: 100%; }
-:global([data-design-theme='redesign']) .compactDates input[type=date] {
-  flex: 0 0 auto;
-  width: 8.5rem;
-  font-variant-numeric: tabular-nums;
-}
+.taskMetadata .compactDates { align-items: start; gap: 6px 16px; }
+.compactDates > div { width: auto; max-width: 100%; }
 :global([data-design-theme='redesign']) .taskMetadata select[id='card-activity'] {
   width: auto;
   border-color: transparent;

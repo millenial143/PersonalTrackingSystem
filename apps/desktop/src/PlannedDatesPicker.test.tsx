@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { PlannedDates } from './PlannedDates';
+import { DatePicker } from './PlannedDates';
 import { formatDate, nearestPlannedDate, plannedDates, plannedDatesLabel } from './plannedDates';
 
 function Picker({ disabled = false }: { disabled?: boolean }) {
   const [dates, setDates] = useState(['2026-12-01']);
-  return <><label htmlFor="card-planned">Плановая дата</label><PlannedDates value={dates} onChange={setDates} disabled={disabled} /><output>{JSON.stringify(dates)}</output></>;
+  return <><label htmlFor="card-planned">Плановая дата</label><DatePicker value={dates} onChange={setDates} disabled={disabled} /><output>{JSON.stringify(dates)}</output></>;
 }
 describe('multiple planned dates', () => {
   it('opens from the date field outside the layout and returns focus on Escape', () => {
@@ -23,7 +23,7 @@ describe('multiple planned dates', () => {
   });
   it('paints continuous ranges, adds independent dates and erases with the right mouse button', () => {
     render(<Picker />);
-    fireEvent.click(screen.getByRole('button', { name: 'Выбрать плановые даты' }));
+    fireEvent.click(screen.getByLabelText('Плановая дата'));
     const day = (value: string) => screen.getByRole('button', { name: value });
     fireEvent.mouseDown(day('07.12.2026'), { button: 0 });
     fireEvent.mouseEnter(day('09.12.2026'));
@@ -44,8 +44,9 @@ describe('multiple planned dates', () => {
   it('keeps disabled planning read-only and can clear all selected days', () => {
     const ui = render(<Picker disabled />);
     expect(screen.getByLabelText('Плановая дата')).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Выбрать плановые даты' })).toBeDisabled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     ui.unmount(); render(<Picker />);
+    fireEvent.click(screen.getByLabelText('Плановая дата'));
     fireEvent.click(screen.getByRole('button', { name: 'Убрать плановую дату' }));
     expect(screen.getByRole('status')).toHaveTextContent('[]');
   });
