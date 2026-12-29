@@ -62,7 +62,7 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
       {([['done', 'Завершённые'], ['canceled', 'Отменённые'], ['archived', 'Архивные пространства']] as const).map(([key, title]) => <label key={key}><input type="checkbox" checked={filters[key]} disabled={disabled} onChange={event => onFilters({ ...filters, [key]: event.target.checked })} />{title}</label>)}
     </fieldset>}
     {query.isPending && <p role="status" className={styles.loading}>Загружаем общий список…</p>}
-    {query.error && <div role="alert" className={styles.error}><strong>Не удалось обновить общий список</strong><p>{normalizeError(query.error).message}</p><button className={styles.textButton} type="button" onClick={() => void client.resetQueries({ queryKey: ['dashboard'] })}>Повторить загрузку</button></div>}
+    {query.error && <div role="alert" className={styles.error}><strong>Не удалось обновить общий список</strong><p>{normalizeError(query.error).message}</p><button tabIndex={-1} className={styles.textButton} type="button" onClick={() => void client.resetQueries({ queryKey: ['dashboard'] })}>Повторить загрузку</button></div>}
     {partial && <p className={styles.warning} role="status">Показана доступная часть задач. Некоторые пространства или файлы сейчас недоступны.</p>}
     {!query.isPending && !query.error && !partial && sections.length === 0 && (view === 'today'
       ? <div className={styles.todayEmpty}><h2>На сегодня задач нет</h2><p>Назначьте задаче плановую дату, чтобы увидеть её здесь в нужный день.</p></div>
@@ -79,7 +79,7 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
           const writable = owner?.availability === 'available' && !owner.project?.archived_at && item.availability === 'available';
           return <li key={`${task.project_id}:${task.id}`} className={`${rows.row} ${styles.taskRow} ${styles.dashboardRow} ${completed ? styles.taskDone : ''}`} onClick={event => { if (!disabled && !(event.target as HTMLElement).closest('button,input,a,select,textarea')) onOpen(item); }}>
             <span className={`${styles.taskUserMarker} ${rows.badges}`}><TaskBadges task={task} /></span>
-            <div className={styles.dashboardTaskBody}><button id={`task-open-${task.id}`} type="button" className={`${rows.title} ${styles.taskTitle} ${styles.cardTaskLink}`} disabled={disabled} title={task.title} onClick={() => onOpen(item)}><span className={styles.taskTitleText}>{task.title}</span></button>
+            <div className={styles.dashboardTaskBody}><button tabIndex={-1} id={`task-open-${task.id}`} type="button" className={`${rows.title} ${styles.taskTitle} ${styles.cardTaskLink}`} disabled={disabled} title={task.title} onClick={() => onOpen(item)}><span className={styles.taskTitleText}>{task.title}</span></button>
               <div className={`${styles.dashboardMeta} ${rows.meta}`}><span>{owner?.name ?? 'Пространство недоступно'}{owner?.project?.archived_at ? ' · Архив' : ''}</span>
                 {completedAt && <time dateTime={completedAt}>Завершена: {new Date(completedAt).toLocaleDateString('ru-RU', { timeZone: timezone, day: '2-digit', month: '2-digit', year: 'numeric' })}</time>}
                 {!writable && <span>Только чтение</span>}
@@ -93,7 +93,7 @@ export function DashboardView({ view, filters, onFilters, projects, timezone, di
         })}
       </ul>
     </section>)}
-    {query.hasNextPage && <button type="button" className={styles.secondary} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? 'Загружаем…' : 'Загрузить следующие задачи'}</button>}
-    {diagnostics.length > 0 && <details className={styles.warning}><summary>Проблемы файлов ({diagnostics.length})</summary><ul className={styles.diagnostics}>{diagnostics.map(item => <li key={`${item.path}:${item.code}:${item.message}`}><code>{item.path}</code><p>{item.message}</p></li>)}</ul></details>}
+    {query.hasNextPage && <button tabIndex={-1} type="button" className={styles.secondary} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? 'Загружаем…' : 'Загрузить следующие задачи'}</button>}
+    {diagnostics.length > 0 && <details className={styles.warning}><summary tabIndex={-1}>Проблемы файлов ({diagnostics.length})</summary><ul className={styles.diagnostics}>{diagnostics.map(item => <li key={`${item.path}:${item.code}:${item.message}`}><code>{item.path}</code><p>{item.message}</p></li>)}</ul></details>}
   </div>;
 }

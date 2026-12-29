@@ -114,9 +114,9 @@ export function DatabaseSettings({ database, onChanged, beforeSwitch, recovery =
     {!recovery && <h3>База задач</h3>}
     {database && <><p className={styles.agentHint}>Открытая база</p><code className={styles.databasePath}>{database.path}</code><p className={styles.agentHint}>ID: {database.database_id}</p></>}
     <p className={styles.agentHint}>Задачи, пространства и шаблоны находятся в отдельном файле SQLite. «Сохранить копию» создаёт готовый к передаче файл. Права MCP остаются на этом устройстве.</p>
-    <div className={styles.databaseActions}><button type="button" className={styles.secondary} disabled={busy || disabled} onClick={() => void choose('create')}>Создать базу…</button><button type="button" className={styles.secondary} disabled={busy || disabled} onClick={() => void choose('open')}>Открыть базу…</button><button type="button" className={styles.secondary} disabled={busy || disabled || !database?.available} onClick={() => void choose('export')}>Сохранить копию…</button></div>
+    <div className={styles.databaseActions}><button tabIndex={-1} type="button" className={styles.secondary} disabled={busy || disabled} onClick={() => void choose('create')}>Создать базу…</button><button tabIndex={-1} type="button" className={styles.secondary} disabled={busy || disabled} onClick={() => void choose('open')}>Открыть базу…</button><button tabIndex={-1} type="button" className={styles.secondary} disabled={busy || disabled || !database?.available} onClick={() => void choose('export')}>Сохранить копию…</button></div>
     {busy && <p className={styles.notice}>Выполняем операцию с базой…</p>}
-    {Boolean(error) && <div role="alert" className={styles.error}><p>{normalizeError(error).message}</p><p>Операция не подтверждена. Проверьте текущую базу или повторите запрос.</p>{mutation.variables && normalizeError(error).retryable && <button type="button" className={styles.textButton} disabled={busy || disabled} onClick={() => mutation.variables && run(mutation.variables)}>Повторить операцию</button>}</div>}
+    {Boolean(error) && <div role="alert" className={styles.error}><p>{normalizeError(error).message}</p><p>Операция не подтверждена. Проверьте текущую базу или повторите запрос.</p>{mutation.variables && normalizeError(error).retryable && <button tabIndex={-1} type="button" className={styles.textButton} disabled={busy || disabled} onClick={() => mutation.variables && run(mutation.variables)}>Повторить операцию</button>}</div>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
   </section>;
 }
@@ -206,15 +206,15 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
         }}>
       <header className={workspace.header}>
         <Dialog.Title className={styles.dialogTitle}>Настройки приложения</Dialog.Title>
-        <button type="button" className={styles.closeButton} aria-label="Закрыть настройки приложения" disabled={busy} onClick={close}><X size={18} /></button>
+        <button tabIndex={-1} type="button" className={styles.closeButton} aria-label="Закрыть настройки приложения" disabled={busy} onClick={close}><X size={18} /></button>
       </header>
       <div className={workspace.tabs} role="tablist" aria-label="Разделы настроек">
         {sections.map(({ id, title, icon: Icon }) => {
           const dirty = dirtyBySection[id];
           const dirtyId = `${tabId(id)}-dirty`;
-          return <button key={id} id={tabId(id)} type="button" className={workspace.tab} role="tab"
+          return <button tabIndex={-1} key={id} id={tabId(id)} type="button" className={workspace.tab} role="tab"
             aria-label={title} aria-selected={section === id} aria-controls={panelId(id)} aria-describedby={dirty ? dirtyId : undefined}
-            tabIndex={section === id ? 0 : -1} disabled={busy && section !== id}
+            disabled={busy && section !== id}
             onClick={() => { if (!busy) setSection(id); }} onKeyDown={event => navigate(event, id)}>
             <Icon className={workspace.tabIcon} size={16} aria-hidden="true" />
             {title}
@@ -224,7 +224,7 @@ export function ApplicationSettingsDialog({ open, onOpenChange, database, onChan
         })}
       </div>
       {sections.map(({ id }) => <section key={id} id={panelId(id)} className={workspace.panel} role="tabpanel"
-        aria-labelledby={tabId(id)} tabIndex={0} hidden={section !== id}>{panels[id]}</section>)}
+        aria-labelledby={tabId(id)} tabIndex={-1} hidden={section !== id}>{panels[id]}</section>)}
     </Dialog.Content></Dialog.Portal></Dialog.Root>
     <DiscardDialog open={Boolean(pending)} onStay={() => setPending(null)} onDiscard={() => { const action = pending?.action; setPending(null); action?.(); }} />
   </>;

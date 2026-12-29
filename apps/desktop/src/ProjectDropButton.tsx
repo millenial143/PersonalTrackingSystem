@@ -28,6 +28,6 @@ export function ProjectDropButton({ disabled, onClick, onDrop, onError }: {
       .catch(error => { if (active) latest.current.onError(error); });
     return () => { active = false; stop?.(); };
   }, []);
-  return <button id="connect-project-button" ref={button} type="button" className={`${styles.connectButton} ${hovering && !disabled ? styles.projectDropActive : ''}`}
+  return <button tabIndex={-1} id="connect-project-button" ref={button} type="button" className={`${styles.connectButton} ${hovering && !disabled ? styles.projectDropActive : ''}`}
     disabled={disabled} onClick={onClick} title="Выберите папку или перетащите сюда одну папку пространства"><FolderPlus size={17} />Подключить пространство</button>;
 }

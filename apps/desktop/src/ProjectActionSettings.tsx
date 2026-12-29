@@ -58,8 +58,8 @@ export function ProjectActionSettings({ disabled }: { disabled: boolean }) {
     <p className={styles.agentHint}>Команда выполняется через sh в папке пространства по выбору в его контекстном меню. Действия сохраняются на этом устройстве.</p>
     {actions.map(action => <div key={action.id} className={styles.databaseActions}>
       <span>{action.name}</span>
-      <button type="button" className={styles.secondary} disabled={disabled} onClick={() => { setEditing(action.id); setDraft(action); }} aria-label={`Изменить ${action.name}`}>Изменить</button>
-      <button type="button" className={styles.secondary} disabled={disabled} onClick={() => {
+      <button tabIndex={-1} type="button" className={styles.secondary} disabled={disabled} onClick={() => { setEditing(action.id); setDraft(action); }} aria-label={`Изменить ${action.name}`}>Изменить</button>
+      <button tabIndex={-1} type="button" className={styles.secondary} disabled={disabled} onClick={() => {
         persistActions(actions.filter(item => item.id !== action.id));
         if (editing === action.id) reset();
       }} aria-label={`Удалить ${action.name}`}>Удалить</button>
@@ -70,8 +70,8 @@ export function ProjectActionSettings({ disabled }: { disabled: boolean }) {
       <p className={styles.agentHint}>Например, <code>touch заметка.txt &amp;&amp; setsid -f kate заметка.txt &lt;/dev/null &gt;/dev/null 2&gt;&amp;1</code> оставит Kate открытым после закрытия терминала.</p>
       <label><input type="checkbox" checked={draft.keepOpen} disabled={disabled} onChange={event => setDraft({ ...draft, keepOpen: event.target.checked })} /> Оставлять терминал открытым после выполнения</label>
       <div className={styles.databaseActions}>
-        <button type="submit" className={styles.primary} disabled={disabled || !draft.name.trim() || !draft.command.trim()}>{editing ? 'Сохранить действие' : 'Добавить действие'}</button>
-        {editing && <button type="button" className={styles.secondary} disabled={disabled} onClick={reset}>Отмена</button>}
+        <button tabIndex={-1} type="submit" className={styles.primary} disabled={disabled || !draft.name.trim() || !draft.command.trim()}>{editing ? 'Сохранить действие' : 'Добавить действие'}</button>
+        {editing && <button tabIndex={-1} type="button" className={styles.secondary} disabled={disabled} onClick={reset}>Отмена</button>}
       </div>
     </form>
   </section>;

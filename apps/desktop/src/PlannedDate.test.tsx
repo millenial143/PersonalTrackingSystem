@@ -172,6 +172,10 @@ it('focuses the title on any card open and moves directly to description with Ta
   expect(title).toHaveValue('Планировать подготовку ');
   await user.tab();
   expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('textbox', { name: 'Итог' })).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(screen.getByRole('textbox', { name: 'Описание' })).toHaveFocus();
   await user.tab({ shift: true });
   expect(screen.getByRole('textbox', { name: 'Название' })).toHaveFocus();
   expect(screen.getByRole('textbox', { name: 'Название' })).toHaveValue('Планировать подготовку ');

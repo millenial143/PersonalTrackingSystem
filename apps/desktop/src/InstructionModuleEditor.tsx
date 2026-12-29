@@ -52,17 +52,17 @@ export function InstructionModuleEditor({ book, builtins, readOnly, onChange }: 
             <span>{title}</span>
           </label>
           {!readOnly && <div className={modules.actions}>
-            {module.kind === 'builtin' && <button type="button" className={styles.textButton} disabled={book.modules.length >= maxModules} onClick={() => add(module)}>Копировать «{title}»</button>}
-            {module.kind === 'custom' && editing !== module.id && <button type="button" className={styles.textButton} onClick={() => edit(module)}>Редактировать «{title}»</button>}
-            {module.kind === 'legacy' && <button type="button" className={styles.textButton} onClick={() => edit(module)}>Заменить редактируемым модулем</button>}
-            {module.kind !== 'builtin' && <button type="button" className={styles.textButton} onClick={() => setDeleting(module.id)}>Удалить «{title}»</button>}
+            {module.kind === 'builtin' && <button tabIndex={-1} type="button" className={styles.textButton} disabled={book.modules.length >= maxModules} onClick={() => add(module)}>Копировать «{title}»</button>}
+            {module.kind === 'custom' && editing !== module.id && <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => edit(module)}>Редактировать «{title}»</button>}
+            {module.kind === 'legacy' && <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => edit(module)}>Заменить редактируемым модулем</button>}
+            {module.kind !== 'builtin' && <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => setDeleting(module.id)}>Удалить «{title}»</button>}
           </div>}
         </div>
         {!readOnly && deleting === module.id && <div className={modules.confirm} role="group" aria-label={`Удаление модуля «${title}»`}>
           <p>Удалить модуль из этого шаблона?</p>
           <div className={modules.actions}>
-            <button type="button" className={styles.secondary} onClick={() => setDeleting(null)}>Отмена</button>
-            <button type="button" className={styles.secondary} onClick={() => {
+            <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => setDeleting(null)}>Отмена</button>
+            <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => {
               onChange({ modules: book.modules.filter(item => item.id !== module.id) });
               setDeleting(null);
               if (editing === module.id) setEditing(null);
@@ -74,11 +74,11 @@ export function InstructionModuleEditor({ book, builtins, readOnly, onChange }: 
           <input autoFocus id={`${id}-title`} className={styles.agentInput} value={module.title} onChange={event => replace(module.id, { ...module, title: event.target.value })} />
           <label htmlFor={`${id}-text`}>Текст модуля</label>
           <textarea id={`${id}-text`} className={styles.agentInput} rows={5} value={module.text} onChange={event => replace(module.id, { ...module, text: event.target.value })} />
-          <button type="button" className={styles.textButton} onClick={() => setEditing(null)}>Готово</button>
+          <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => setEditing(null)}>Готово</button>
         </div>}
       </li>;
     })}</ul>
-    {!readOnly && <button type="button" className={styles.secondary} disabled={book.modules.length >= maxModules} onClick={() => add()}>Добавить модуль</button>}
+    {!readOnly && <button tabIndex={-1} type="button" className={styles.secondary} disabled={book.modules.length >= maxModules} onClick={() => add()}>Добавить модуль</button>}
   </div>;
 }
 
@@ -105,7 +105,7 @@ export function CopyGlobalInstruction({ global, book, builtins, disabled, source
         <option value="">Выберите модуль</option>
         {global.book.modules.map(item => <option key={item.id} value={item.id}>{moduleTitle(item, builtins)}</option>)}
       </select>
-      <button type="button" className={styles.secondary} disabled={!module || atLimit || disabled || sourceChanged} onClick={() => {
+      <button tabIndex={-1} type="button" className={styles.secondary} disabled={!module || atLimit || disabled || sourceChanged} onClick={() => {
         if (!module) return;
         if (duplicate) setReplacement({ module, etag: global.etag });
         else onCopy(module, global.etag);
@@ -115,8 +115,8 @@ export function CopyGlobalInstruction({ global, book, builtins, disabled, source
     {replacement && <div className={modules.confirm} role="group" aria-label="Замена модуля">
       <p>В пространстве уже есть модуль «{moduleTitle(replacement.module, builtins)}» с этим идентификатором.</p>
       <div className={modules.actions}>
-        <button type="button" className={styles.secondary} onClick={() => setReplacement(null)}>Отмена</button>
-        <button type="button" className={styles.secondary} disabled={disabled || replacement.etag !== global.etag || sourceChanged}
+        <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => setReplacement(null)}>Отмена</button>
+        <button tabIndex={-1} type="button" className={styles.secondary} disabled={disabled || replacement.etag !== global.etag || sourceChanged}
           onClick={() => { onCopy(replacement.module, replacement.etag); setReplacement(null); }}>Заменить копией</button>
       </div>
     </div>}

@@ -83,8 +83,8 @@ export function TaskDisplaySettings({ disabled = false, onDirtyChange }: { disab
         <input id={`task-page-size-${category}`} className={styles.agentInput} type="number" min={1} max={500} step={1} required value={draft[category]} disabled={disabled} onChange={event => { setDraft(previous => ({ ...previous, [category]: event.target.value })); setNotice(''); setError(''); }} />
       </div>)}</div>
       <div className={styles.databaseActions}>
-        <button className={styles.secondary} type="submit" disabled={disabled || !dirty}>{dirty && changedElsewhere ? 'Сохранить мои значения' : 'Сохранить количество'}</button>
-        {dirty && changedElsewhere && <button className={styles.textButton} type="button" disabled={disabled} onClick={() => {
+        <button tabIndex={-1} className={styles.secondary} type="submit" disabled={disabled || !dirty}>{dirty && changedElsewhere ? 'Сохранить мои значения' : 'Сохранить количество'}</button>
+        {dirty && changedElsewhere && <button tabIndex={-1} className={styles.textButton} type="button" disabled={disabled} onClick={() => {
           setBase(saved); setDraft(draftValues(saved)); setNotice(''); setError('');
         }}>Загрузить сохранённые значения</button>}
       </div>

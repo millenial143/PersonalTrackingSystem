@@ -22,7 +22,7 @@ export function DiscardDialog({ open, onStay, onDiscard }: { open: boolean; onSt
   return <Dialog.Root open={open} onOpenChange={next => { if (!next) onStay(); }}><Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog} role="alertdialog">
     <Dialog.Title className={styles.dialogTitle}>Есть несохранённые изменения</Dialog.Title>
     <Dialog.Description className={styles.dialogDescription}>Можно остаться и сохранить изменения или продолжить без сохранения.</Dialog.Description>
-    <div className={styles.dialogActions}><button type="button" className={styles.secondary} onClick={onStay}>Остаться</button><button type="button" className={styles.primary} onClick={onDiscard}>Продолжить без сохранения</button></div>
+    <div className={styles.dialogActions}><button tabIndex={-1} type="button" className={styles.secondary} onClick={onStay}>Остаться</button><button tabIndex={-1} type="button" className={styles.primary} onClick={onDiscard}>Продолжить без сохранения</button></div>
   </Dialog.Content></Dialog.Portal></Dialog.Root>;
 }
 
@@ -152,20 +152,20 @@ export function InstructionsEditor({ projectId, disabled = false, onDirtyChange,
             ? book.modules.map(item => item.id === module.id ? module : item) : [...book.modules, module] } }, etag)} />}
         {book && <InstructionPreview book={book} />}
         {remoteChanged && dirty && <p className={styles.warning}>Шаблон изменился в другом окне. Черновик остался в редакторе.</p>}
-        <button type="submit" className={styles.secondary} disabled={!dirty || locked || (remoteChanged && !attempt.current)}>
+        <button tabIndex={-1} type="submit" className={styles.secondary} disabled={!dirty || locked || (remoteChanged && !attempt.current)}>
           {save.isPending ? 'Сохраняем…' : attempt.current ? 'Повторить сохранение' : 'Сохранить шаблон'}
         </button>
       </fieldset>
     </form>}
     {!projectId && <>
-      <button type="button" className={styles.secondary} disabled={locked || dirty || !base} onClick={() => base && setBulkTemplate(base)}>Обновить в пространствах</button>
+      <button tabIndex={-1} type="button" className={styles.secondary} disabled={locked || dirty || !base} onClick={() => base && setBulkTemplate(base)}>Обновить в пространствах</button>
       {dirty && <p className={styles.agentHint}>Сначала сохраните общий шаблон, затем обновите его в пространствах.</p>}
       {bulkTemplate && <BulkInstructionsDialog template={bulkTemplate} disabled={disabled} onClose={() => setBulkTemplate(null)} />}
     </>}
     {showReload && <div role={error ? 'alert' : undefined} className={error ? styles.error : undefined}>
       {error && <p>{normalizeError(error).message}</p>}
-      <button type="button" className={styles.textButton} disabled={locked} onClick={() => void reload(dirty)}>Перечитать версию, сохранив черновик</button>
-      {dirty && !attempt.current && <button type="button" className={styles.textButton} disabled={locked} onClick={() => void reload(false)}>Загрузить настройки без черновика</button>}
+      <button tabIndex={-1} type="button" className={styles.textButton} disabled={locked} onClick={() => void reload(dirty)}>Перечитать версию, сохранив черновик</button>
+      {dirty && !attempt.current && <button tabIndex={-1} type="button" className={styles.textButton} disabled={locked} onClick={() => void reload(false)}>Загрузить настройки без черновика</button>}
     </div>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
   </section>;
@@ -233,17 +233,17 @@ export function ProjectInstructions({ projectId, projectName, disabled = false, 
     }
   }
   return <>
-    <div className={styles.projectInstructions}><button type="button" className={styles.textButton} disabled={disabled} onClick={() => show(true)}><FileText size={16} />AGENTS.md</button><span>{state ? instructionStates[state] : status.error ? 'Не удалось проверить AGENTS.md' : 'Проверяем AGENTS.md…'}</span></div>
+    <div className={styles.projectInstructions}><button tabIndex={-1} type="button" className={styles.textButton} disabled={disabled} onClick={() => show(true)}><FileText size={16} />AGENTS.md</button><span>{state ? instructionStates[state] : status.error ? 'Не удалось проверить AGENTS.md' : 'Проверяем AGENTS.md…'}</span></div>
     <Dialog.Root open={open} onOpenChange={close}><Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={`${styles.dialog} ${styles.settingsDialog}`}>
       <Dialog.Title className={styles.dialogTitle}>Инструкции агента · {projectName}</Dialog.Title>
       <Dialog.Description className={styles.dialogDescription}>Настройте модули инструкций для пространства. Применение затрагивает только управляемый блок AGENTS.md.</Dialog.Description>
-      <button type="button" className={styles.closeButton} aria-label="Закрыть инструкции пространства" disabled={busy} onClick={() => close(false)}><X size={18} /></button>
+      <button tabIndex={-1} type="button" className={styles.closeButton} aria-label="Закрыть инструкции пространства" disabled={busy} onClick={() => close(false)}><X size={18} /></button>
       <InstructionsEditor projectId={projectId} disabled={disabled || apply.isPending} onDirtyChange={setDirty} onBusyChange={setEditorBusy} />
       <section className={styles.settingsSection}><h3>Файл AGENTS.md</h3><p>{state ? instructionStates[state] : 'Проверяем состояние…'}</p><p className={styles.agentHint}>{inspection?.message}</p><code className={styles.databasePath}>{inspection?.path}</code>
         {dirty && <p className={styles.agentHint}>Сначала сохраните шаблон, затем примените его.</p>}
-        <button type="button" className={styles.primary} disabled={publishLocked || (!failedAttempt && (!inspection?.ticket || inspection.action === 'none' || Boolean(status.error) || Boolean(apply.error)))}
+        <button tabIndex={-1} type="button" className={styles.primary} disabled={publishLocked || (!failedAttempt && (!inspection?.ticket || inspection.action === 'none' || Boolean(status.error) || Boolean(apply.error)))}
           onClick={publish}>{apply.isPending ? 'Применяем…' : failedAttempt ? 'Повторить отправку' : publishLabel(inspection)}</button>
-        {(apply.error ?? status.error) && <div role="alert" className={styles.error}><p>{normalizeError(apply.error ?? status.error).message}</p><button type="button" className={styles.textButton}
+        {(apply.error ?? status.error) && <div role="alert" className={styles.error}><p>{normalizeError(apply.error ?? status.error).message}</p><button tabIndex={-1} type="button" className={styles.textButton}
           disabled={busy || disabled} onClick={async () => { const updated = await status.refetch(); if (!updated.error && !failedAttempt) apply.reset(); }}>Проверить файл заново</button></div>}
         {notice && <p className={styles.notice} role="status">{notice}</p>}
       </section>

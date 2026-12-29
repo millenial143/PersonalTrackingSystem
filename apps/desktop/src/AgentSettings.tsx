@@ -76,8 +76,8 @@ export function AgentSettings({ projects, onBusyChange }: { projects: ProjectVie
     <Dialog.Description className={styles.dialogDescription}>Подключите внешнего агента через MCP. Для каждого профиля выберите пространства и права доступа.</Dialog.Description>
     <div className={styles.agentLayout}>
       <nav className={styles.agentProfiles} aria-label="Профили агента">
-        <button type="button" className={`${styles.projectButton} ${!editing ? styles.selected : ''}`} disabled={busy} onClick={() => select(null)}><Plus size={16} />Новый профиль</button>
-        {profiles.data?.profiles.map(view => <button type="button" key={view.profile.id} disabled={busy} onClick={() => select(view)} className={`${styles.projectButton} ${editing?.profile.id === view.profile.id ? styles.selected : ''}`} aria-pressed={editing?.profile.id === view.profile.id}>
+        <button tabIndex={-1} type="button" className={`${styles.projectButton} ${!editing ? styles.selected : ''}`} disabled={busy} onClick={() => select(null)}><Plus size={16} />Новый профиль</button>
+        {profiles.data?.profiles.map(view => <button tabIndex={-1} type="button" key={view.profile.id} disabled={busy} onClick={() => select(view)} className={`${styles.projectButton} ${editing?.profile.id === view.profile.id ? styles.selected : ''}`} aria-pressed={editing?.profile.id === view.profile.id}>
           <span>{view.profile.name}</span><small>{view.profile.enabled ? (view.profile.write ? 'Изменение' : 'Чтение') : 'Отключён'}</small>
         </button>)}
         {profiles.isPending && <p className={styles.loading}>Загружаем профили…</p>}
@@ -106,22 +106,22 @@ export function AgentSettings({ projects, onBusyChange }: { projects: ProjectVie
             <label className={styles.agentCheckbox}><input type="checkbox" checked={draft.project_context} onChange={event => setDraft(value => ({ ...value, project_context: event.target.checked }))} /><span>Передавать пути пространств и прикреплённых файлов</span></label>
             {editing && <label className={styles.agentCheckbox}><input type="checkbox" checked={draft.enabled} onChange={event => setDraft(value => ({ ...value, enabled: event.target.checked }))} /><span>Доступ включён</span></label>}
           </fieldset>
-          <div className={styles.agentActions}><button type="submit" className={styles.primary} disabled={busy || !draft.name.trim()}>{save.isPending ? 'Сохраняем…' : editing ? 'Сохранить доступ' : 'Создать профиль'}</button>
-            {selected?.profile.enabled && <button type="button" className={styles.secondary} disabled={busy} onClick={() => revoke.mutate(selected)}>Отключить доступ сейчас</button>}
+          <div className={styles.agentActions}><button tabIndex={-1} type="submit" className={styles.primary} disabled={busy || !draft.name.trim()}>{save.isPending ? 'Сохраняем…' : editing ? 'Сохранить доступ' : 'Создать профиль'}</button>
+            {selected?.profile.enabled && <button tabIndex={-1} type="button" className={styles.secondary} disabled={busy} onClick={() => revoke.mutate(selected)}>Отключить доступ сейчас</button>}
           </div>
         </form>
-        {detail && <div className={styles.error} role="alert"><p>{detail.message}</p>{Object.values(detail.field_errors).map(message => <p key={message}>{message}</p>)}{detail.code === 'CONFLICT' && selected && <button type="button" className={styles.textButton} onClick={() => void reloadSettings()}>Загрузить текущие настройки</button>}{profiles.error && <button type="button" className={styles.textButton} onClick={() => void profiles.refetch()}>Повторить загрузку</button>}</div>}
+        {detail && <div className={styles.error} role="alert"><p>{detail.message}</p>{Object.values(detail.field_errors).map(message => <p key={message}>{message}</p>)}{detail.code === 'CONFLICT' && selected && <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => void reloadSettings()}>Загрузить текущие настройки</button>}{profiles.error && <button tabIndex={-1} type="button" className={styles.textButton} onClick={() => void profiles.refetch()}>Повторить загрузку</button>}</div>}
         {selected && <>
           <dl className={styles.agentActivity}><div><dt>Последний запрос</dt><dd>{timestamp(selected.last_used_at)}</dd></div><div><dt>Последняя ошибка</dt><dd>{selected.last_error ?? 'Нет'}</dd></div></dl>
           <section className={styles.agentConfig} aria-label="Подключение MCP">
             <h3>Подключение MCP</h3><p className={styles.agentHint}>Добавьте эту конфигурацию в настройки внешнего агента. Секрет доступа хранится локально и не входит в конфигурацию.</p>
             {!selected.profile.enabled && <p className={styles.warning}>Доступ отключён. Включите его и сохраните настройки, чтобы агент мог работать.</p>}
-            {configuration.data && <><textarea aria-label="Конфигурация MCP" readOnly value={configuration.data} spellCheck={false} /><button type="button" className={styles.secondary} onClick={() => void copy()}><Copy size={14} />Скопировать конфигурацию</button></>}
+            {configuration.data && <><textarea aria-label="Конфигурация MCP" readOnly value={configuration.data} spellCheck={false} /><button tabIndex={-1} type="button" className={styles.secondary} onClick={() => void copy()}><Copy size={14} />Скопировать конфигурацию</button></>}
             {configuration.isPending && <p className={styles.loading}>Готовим конфигурацию…</p>}
             {configuration.error && <p role="alert" className={styles.fieldError}>{normalizeError(configuration.error).message}</p>}
           </section>
         </>}
-        <div className={styles.agentService}><button type="button" className={styles.secondary} disabled={check.isPending} onClick={() => { setNotice(''); check.mutate(); }}>{check.isPending ? 'Проверяем…' : 'Проверить локальную службу'}</button><p className={styles.agentHint}>Эта проверка не подключает внешний MCP-клиент.</p></div>
+        <div className={styles.agentService}><button tabIndex={-1} type="button" className={styles.secondary} disabled={check.isPending} onClick={() => { setNotice(''); check.mutate(); }}>{check.isPending ? 'Проверяем…' : 'Проверить локальную службу'}</button><p className={styles.agentHint}>Эта проверка не подключает внешний MCP-клиент.</p></div>
         <p className={styles.notice} role="status" aria-live="polite">{notice || ' '}</p>
       </div>
     </div>
@@ -131,7 +131,7 @@ export function AgentSettings({ projects, onBusyChange }: { projects: ProjectVie
 export function AgentSettingsDialog({ open, onOpenChange, projects }: { open: boolean; onOpenChange: (value: boolean) => void; projects: ProjectView[] }) {
   const [busy, setBusy] = useState(false);
   return <Dialog.Root open={open} onOpenChange={next => { if (!busy) onOpenChange(next); }}><Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={`${styles.dialog} ${styles.agentDialog}`}>
-    <Dialog.Close asChild><button type="button" className={styles.closeButton} aria-label="Закрыть настройки агента" disabled={busy}><X size={18} /></button></Dialog.Close>
+    <Dialog.Close asChild><button tabIndex={-1} type="button" className={styles.closeButton} aria-label="Закрыть настройки агента" disabled={busy}><X size={18} /></button></Dialog.Close>
     <AgentSettings projects={projects} onBusyChange={setBusy} />
   </Dialog.Content></Dialog.Portal></Dialog.Root>;
 }

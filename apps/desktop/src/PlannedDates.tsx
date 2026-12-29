@@ -82,31 +82,31 @@ export function DatePicker({ value, onChange, disabled, deadline = false }: { de
   const offset = (month.getDay() + 6) % 7;
   return <div className={styles.planning}>
     <div ref={anchor} className={styles.actions}>
-      <button id={deadline ? 'card-due' : 'card-planned'} type="button" aria-describedby={deadline ? 'due-value' : 'plan-value'} aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
+      <button tabIndex={-1} id={deadline ? 'card-due' : 'card-planned'} type="button" aria-describedby={deadline ? 'due-value' : 'plan-value'} aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
         title={value.map(formatDate).join(', ')} onClick={event => open ? setOpen(false) : openCalendar(event.currentTarget)}>
         <CalendarDays size={15} aria-hidden="true" /><span id={deadline ? 'due-value' : 'plan-value'}>{plannedDatesLabel(value) || 'Выбрать дату'}</span>
       </button>
     </div>
     {open && createPortal(<div ref={popup} role="dialog" className={styles.calendar} aria-label={deadline ? 'Календарь дедлайна' : 'Календарь плановых дат'}>
       <div className={styles.header}>
-        <button type="button" aria-label="Предыдущий месяц" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1, 12))}><ChevronLeft size={16} /></button>
+        <button tabIndex={-1} type="button" aria-label="Предыдущий месяц" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1, 12))}><ChevronLeft size={16} /></button>
         <span>{month.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</span>
-        <button type="button" aria-label="Следующий месяц" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1, 12))}><ChevronRight size={16} /></button>
+        <button tabIndex={-1} type="button" aria-label="Следующий месяц" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1, 12))}><ChevronRight size={16} /></button>
       </div>
       <div className={styles.grid}>
         {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(day => <span className={styles.weekday} key={day}>{day}</span>)}
         {Array.from({ length: offset }, (_, i) => <span key={`empty-${i}`} />)}
         {Array.from({ length: count }, (_, i) => {
           const day = localDay(new Date(month.getFullYear(), month.getMonth(), i + 1, 12));
-          return <button key={day} type="button" aria-label={formatDate(day)} aria-pressed={value.includes(day)} className={value.includes(day) ? styles.selected : ''} disabled={disabled}
+          return <button tabIndex={-1} key={day} type="button" aria-label={formatDate(day)} aria-pressed={value.includes(day)} className={value.includes(day) ? styles.selected : ''} disabled={disabled}
             onMouseDown={event => { if (deadline || (event.button !== 0 && event.button !== 2)) return; event.preventDefault(); painting.current = { remove: event.button === 2, previous: day }; update(day, event.button === 2); }}
             onMouseEnter={() => { const gesture = painting.current; if (gesture) { update(day, gesture.remove, gesture.previous); gesture.previous = day; } }}
             onContextMenu={event => { if (!deadline) { event.preventDefault(); update(day, true); } }}
             onClick={event => { if (deadline) { onChange([day]); setOpen(false); opener.current?.focus(); } else if (event.detail === 0) update(day, latest.current.includes(day)); }}>{i + 1}</button>;
         })}
       </div>
-      {!deadline && <p className={styles.hint}>ЛКМ — добавить дни, ПКМ — убрать. Можно протянуть мышью. С клавиатуры — Tab и пробел.</p>}
-      {value.length > 0 && <button className={styles.clear} type="button" disabled={disabled} onClick={() => { onChange([]); setOpen(false); opener.current?.focus(); }}>{deadline ? 'Убрать дедлайн' : 'Убрать плановую дату'}</button>}
+      {!deadline && <p className={styles.hint}>ЛКМ — добавить дни, ПКМ — убрать. Можно протянуть мышью.</p>}
+      {value.length > 0 && <button tabIndex={-1} className={styles.clear} type="button" disabled={disabled} onClick={() => { onChange([]); setOpen(false); opener.current?.focus(); }}>{deadline ? 'Убрать дедлайн' : 'Убрать плановую дату'}</button>}
     </div>, document.body)}
   </div>;
 }

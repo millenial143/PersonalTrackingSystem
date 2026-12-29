@@ -44,11 +44,11 @@ export function DeleteTaskDialog({ view, hasDraft = false, onCancel, onDeleted, 
       <Dialog.Title className={styles.dialogTitle}>Удалить задачу?</Dialog.Title>
       <Dialog.Description className={styles.dialogDescription}>«{snapshot.task.title}» будет перемещена в корзину. Подзадачи не удаляются.{hasDraft ? ' Несохранённые изменения и черновик новой подзадачи будут потеряны.' : ''}</Dialog.Description>
       {!writable && <p className={styles.warning}>Задача уже удалена или недоступна для записи.</p>}
-      {error && <div role="alert" className={styles.error}><p>{error.message}</p>{error.code === 'CONFLICT' && <><p>Обновите версию задачи и подтвердите удаление заново.</p><button type="button" className={styles.secondary} disabled={busy} onClick={() => void refresh()}>Обновить версию задачи</button></>}</div>}
+      {error && <div role="alert" className={styles.error}><p>{error.message}</p>{error.code === 'CONFLICT' && <><p>Обновите версию задачи и подтвердите удаление заново.</p><button tabIndex={-1} type="button" className={styles.secondary} disabled={busy} onClick={() => void refresh()}>Обновить версию задачи</button></>}</div>}
       {Boolean(refreshError) && <p className={styles.error} role="alert">{normalizeError(refreshError).message}</p>}
       <div className={styles.dialogActions}>
-        <button type="button" className={styles.secondary} disabled={busy} onClick={onCancel}>Отмена</button>
-        <button type="button" className={controls.deleteButton} disabled={busy || !writable || error?.code === 'CONFLICT'} onClick={() => mutation.mutate()}>{busy ? 'Удаляем…' : 'Удалить задачу'}</button>
+        <button tabIndex={-1} type="button" className={styles.secondary} disabled={busy} onClick={onCancel}>Отмена</button>
+        <button tabIndex={-1} type="button" className={controls.deleteButton} disabled={busy || !writable || error?.code === 'CONFLICT'} onClick={() => mutation.mutate()}>{busy ? 'Удаляем…' : 'Удалить задачу'}</button>
       </div>
     </Dialog.Content>
   </Dialog.Portal></Dialog.Root>;

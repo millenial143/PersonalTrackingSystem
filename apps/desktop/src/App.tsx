@@ -45,7 +45,7 @@ function ErrorMessage({ error, retry, retryLabel = 'Обновить задач�
     <p>{detail.message}</p>
     {detail.code === 'CONFLICT' && <p>{context === 'project' ? 'Проверьте выбранную папку и путь уже подключённого пространства.' : 'Обновите список и повторите действие с актуальной версией. Ваши изменения не были записаны поверх другой версии.'}</p>}
     {Object.entries(detail.field_errors).map(([field, message]) => <p key={field}>{message}</p>)}
-    {retry && <button type="button" className={styles.textButton} onClick={retry}>{retryLabel}</button>}
+    {retry && <button tabIndex={-1} type="button" className={styles.textButton} onClick={retry}>{retryLabel}</button>}
   </div>;
 }
 
@@ -444,7 +444,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
           <ellipse cx="17" cy="17" rx="16" ry="5.6" transform="rotate(-35 17 17)" stroke="currentColor" strokeWidth="1.6" />
         </svg></span><span>Personal Tracking System</span></div>
       <nav className={styles.overviewNav} aria-label="Общие представления">
-        {([['today', Sun], ['upcoming', CalendarDays], ['all', ListTodo]] as const).map(([view, Icon]) => <button key={view} type="button" className={`${styles.projectButton} ${!openedTask && overview === view ? styles.selected : ''}`} aria-current={!openedTask && overview === view ? 'page' : undefined} disabled={navigationDisabled} onClick={() => selectOverview(view)}><Icon size={18} /><span>{overviewNames[view]}</span></button>)}
+        {([['today', Sun], ['upcoming', CalendarDays], ['all', ListTodo]] as const).map(([view, Icon]) => <button tabIndex={-1} key={view} type="button" className={`${styles.projectButton} ${!openedTask && overview === view ? styles.selected : ''}`} aria-current={!openedTask && overview === view ? 'page' : undefined} disabled={navigationDisabled} onClick={() => selectOverview(view)}><Icon size={18} /><span>{overviewNames[view]}</span></button>)}
       </nav>
       <div className={`${styles.navHeader} ${orbit.spacesHeading}`}><span>Мои пространства</span><span className={styles.count}>{visibleProjects.length}</span></div>
       <ProjectDropButton disabled={navigationDisabled || projects.isPending} onClick={() => requestPageChange(() => { setOpenedTask(null); setConnectOpen(true); })} onDrop={droppedProject} onError={setProjectActionError} />
@@ -455,8 +455,8 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
           terminalActions={isDesktop ? projectActions : []}
           onRunTerminalAction={(projectId, actionId) => { setProjectActionError(null); requestPageChange(() => runTerminalAction.mutate({ projectId, actionId })); }} />
       </nav>
-      <button type="button" className={`${styles.connectButton} ${orbit.setting} ${orbit.firstSetting}`} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
-      {databaseSession && <button type="button" ref={settingsButtonRef} className={`${styles.connectButton} ${orbit.setting}`} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
+      <button tabIndex={-1} type="button" className={`${styles.connectButton} ${orbit.setting} ${orbit.firstSetting}`} disabled={writing} onClick={() => setAgentOpen(true)}><Settings size={17} />Настройки агента</button>
+      {databaseSession && <button tabIndex={-1} type="button" ref={settingsButtonRef} className={`${styles.connectButton} ${orbit.setting}`} disabled={operationsPending} onClick={() => setSettingsOpen(true)}><Settings size={17} />Настройки приложения</button>}
       <div className={`${styles.sidebarFooter} ${orbit.railFooter}`}><span className={styles.localDot} />На вашем устройстве</div>
     </aside>
     <main className={styles.main}>
@@ -470,7 +470,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
       {databaseBlocked && <div role="alert" className={styles.warning}>
         <strong>{databaseSession?.observed ? 'В другом окне выбрана другая база' : 'Выбранная база недоступна'}</strong>
         <p>Ваш открытый текст сохранён в окне. Запись приостановлена, чтобы изменения не попали в другую базу.</p>
-        {databaseSession?.observed ? <button type="button" className={styles.secondary} onClick={() => requestDatabaseChange(() => { if (databaseSession.observed) void databaseSession.adopt(databaseSession.observed); })}>Открыть выбранную базу в этом окне</button> : <button type="button" className={styles.secondary} onClick={() => setSettingsOpen(true)}>Выбрать базу…</button>}
+        {databaseSession?.observed ? <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => requestDatabaseChange(() => { if (databaseSession.observed) void databaseSession.adopt(databaseSession.observed); })}>Открыть выбранную базу в этом окне</button> : <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => setSettingsOpen(true)}>Выбрать базу…</button>}
       </div>}
       {openedTask ? <OpenTaskCard key={`${openedTask.task.project_id}:${openedTask.task.id}`} view={openedTask} initialEditTitle={initialEditTitle}
         project={projects.data?.projects.find(project => project.project_id === openedTask.task.project_id)} navigationRef={cardNavigation} timezone={timezone} blocked={databaseBlocked} onBusyChange={setCardBusy} backLabel={overview ? `Назад: ${overviewNames[overview]}` : undefined}
@@ -489,9 +489,9 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
           <h1>{overview ? overviewNames[overview] : selected?.name ?? 'Ваши задачи'}</h1>
           {overview === 'today' && <time dateTime={calendarDay(now, timezone)} aria-label={dateParts.map(part => part.value).join('')}>{dateParts.map((part, index) => <span key={index} data-part={part.type}>{part.value}</span>)}</time>}
         </div>
-        <button id="refresh-tasks-button" type="button" className={styles.iconButton} aria-label="Обновить задачи" title="Обновить задачи" disabled={writing || manualRefreshing} onClick={() => { changeOrder.reset(); void refresh(); }}><RefreshCw size={18} className={manualRefreshing ? styles.spinning : ''} /></button>
+        <button tabIndex={-1} id="refresh-tasks-button" type="button" className={styles.iconButton} aria-label="Обновить задачи" title="Обновить задачи" disabled={writing || manualRefreshing} onClick={() => { changeOrder.reset(); void refresh(); }}><RefreshCw size={18} className={manualRefreshing ? styles.spinning : ''} /></button>
         <div className={styles.createTaskActions}>
-        {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={() => createNewTask()}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : overview ? 'Добавить в Личное' : 'Добавить задачу'}</button></Tooltip>}
+        {creationProject && creationProject.availability !== 'unavailable' && <Tooltip content={overview ? 'Создать задачу в «Личное» · Ctrl + N' : 'Создать задачу · Ctrl + N'}><button tabIndex={-1} id="create-task-button" ref={createButtonRef} type="button" className={styles.primary} disabled={writing || !canWrite} onClick={() => createNewTask()}><Plus size={20} aria-hidden="true" />{create.isPending ? 'Создаём…' : overview ? 'Добавить в Личное' : 'Добавить задачу'}</button></Tooltip>}
         {alternateCreationTargets.length > 0 && <CreateInSpace projects={alternateCreationTargets} disabled={writing || databaseBlocked} onCreate={createNewTask} />}
         </div>
       </header>
@@ -505,7 +505,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
         {changeCategory.error && <ErrorMessage error={changeCategory.error} retry={() => { changeCategory.reset(); void refresh(); }} />}
         {changeOrder.error && <>
           <ErrorMessage error={changeOrder.error} context="order" retry={() => { changeOrder.reset(); void refresh(); }} />
-          {normalizeError(changeOrder.error).retryable && normalizeError(changeOrder.error).code !== 'CONFLICT' && changeOrder.variables?.project_id === projectId && <button type="button" className={styles.secondary} disabled={writing || !canWrite} onClick={() => changeOrder.variables && changeOrder.mutate(changeOrder.variables)}>Повторить перемещение</button>}
+          {normalizeError(changeOrder.error).retryable && normalizeError(changeOrder.error).code !== 'CONFLICT' && changeOrder.variables?.project_id === projectId && <button tabIndex={-1} type="button" className={styles.secondary} disabled={writing || !canWrite} onClick={() => changeOrder.variables && changeOrder.mutate(changeOrder.variables)}>Повторить перемещение</button>}
         </>}
         {!overview && tasks.error && <ErrorMessage error={tasks.error} retry={() => void refresh()} />}
         <p className={styles.notice} id="operation-result" role="status" aria-live="polite">{notice}</p>
@@ -513,13 +513,13 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
         <TaskDropZone category="active" disabled={writing || !canWrite}><Collapsible.Root open={activeOpen} onOpenChange={setActiveOpen}><section aria-labelledby="active-heading" className={styles.taskSection}>
           <h2 id="active-heading"><Collapsible.Trigger className={styles.completedTrigger}><ChevronDown size={16} className={activeOpen ? '' : styles.chevronClosed} />Нужно сделать ({active.length})</Collapsible.Trigger></h2><Collapsible.Content>
           {tasks.isPending ? <p role="status" className={styles.loading}>Загружаем задачи…</p> : active.length === 0 && !tasks.error ? <div className={styles.empty}><div className={styles.emptyIcon}><Check size={25} /></div><h3>{tasks.hasNextPage ? 'На загруженных страницах нет открытых задач верхнего уровня' : (inactive.length || ideas.length || future.length) ? 'Нет активных задач верхнего уровня' : completed.length ? 'Все задачи верхнего уровня завершены' : 'Пока нет задач'}</h3></div> : <TaskList key={`${projectId}-active`} views={active.slice(0, activeLimit)} startNumber={1} label="Открытые задачи" onBusyChange={setActiveListBusy} disabled={writing || !canWrite} openingDisabled={writing} orderEtag={orderEtag} onOpen={openTask} onMove={moveTask} />}
-          {(active.length > activeLimit || tasks.hasNextPage) && <button type="button" className={styles.secondary} disabled={tasks.isFetchingNextPage || Boolean(tasks.error)} onClick={() => showNext('active')}>{tasks.isFetchingNextPage ? 'Загружаем…' : 'Загрузить следующие открытые задачи'}</button>}
+          {(active.length > activeLimit || tasks.hasNextPage) && <button tabIndex={-1} type="button" className={styles.secondary} disabled={tasks.isFetchingNextPage || Boolean(tasks.error)} onClick={() => showNext('active')}>{tasks.isFetchingNextPage ? 'Загружаем…' : 'Загрузить следующие открытые задачи'}</button>}
         </Collapsible.Content></section></Collapsible.Root></TaskDropZone>
         {(future.length > 0 || tasks.hasNextPage) && <Collapsible.Root open={futureOpen} onOpenChange={setFutureOpen} className={styles.completed}>
           <Collapsible.Trigger className={styles.completedTrigger}><ChevronDown size={16} className={futureOpen ? '' : styles.chevronClosed} />Предстоящие повторения ({future.length}{tasks.hasNextPage ? '+' : ''})</Collapsible.Trigger>
           <Collapsible.Content>
             <ul className={styles.tasks} aria-label="Предстоящие повторения">{future.map(item => <li key={item.task.id} className={`${styles.childRow} ${rows.row} ${rows.singleAction}`}>
-              <button id={`task-open-${item.task.id}`} type="button" className={`${styles.cardTaskLink} ${rows.title}`} disabled={writing} onClick={() => openTask(item)}><TaskBadges task={item.task} /> {item.task.title}</button>
+              <button tabIndex={-1} id={`task-open-${item.task.id}`} type="button" className={`${styles.cardTaskLink} ${rows.title}`} disabled={writing} onClick={() => openTask(item)}><TaskBadges task={item.task} /> {item.task.title}</button>
               {item.task.planned_on && <time className={styles.taskPlanned} dateTime={item.task.planned_on}>{formatDate(item.task.planned_on)}</time>}
             </li>)}</ul>
             {tasks.hasNextPage && !tasks.error && <p role="status" className={styles.loading}>Загружаем расписание…</p>}
@@ -531,7 +531,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
             {!completeProject ? <p role="status" className={styles.loading}>{tasks.error ? 'Не удалось загрузить все неактивные задачи. Обновите список.' : 'Загружаем неактивные задачи…'}</p> : <>
               <TaskList key={`${projectId}-inactive`} views={inactive.slice(0, inactiveLimit)} startNumber={active.length + 1} label="Неактивные задачи" onBusyChange={setInactiveListBusy} disabled={writing || !canWrite} openingDisabled={writing} orderEtag={orderEtag} onOpen={openTask} onMove={moveTask} />
               {inactive.length === 0 && <p className={styles.completedEmpty}>Неактивные задачи появятся здесь.</p>}
-              {inactive.length > inactiveLimit && <button type="button" className={styles.secondary} onClick={() => showNext('inactive')}>Загрузить следующие неактивные задачи</button>}
+              {inactive.length > inactiveLimit && <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => showNext('inactive')}>Загрузить следующие неактивные задачи</button>}
             </>}
           </Collapsible.Content>
         </Collapsible.Root></TaskDropZone>
@@ -541,7 +541,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
             {!completeProject ? <p role="status" className={styles.loading}>{tasks.error ? 'Не удалось загрузить все идеи. Обновите список.' : 'Загружаем идеи…'}</p> : <>
               <TaskList key={`${projectId}-ideas`} views={ideas.slice(0, ideaLimit)} startNumber={active.length + inactive.length + 1} label="Идеи" onBusyChange={setIdeaListBusy} disabled={writing || !canWrite} openingDisabled={writing} orderEtag={orderEtag} onOpen={openTask} onMove={moveTask} />
               {ideas.length === 0 && <p className={styles.completedEmpty}>Идеи появятся здесь.</p>}
-              {ideas.length > ideaLimit && <button type="button" className={styles.secondary} onClick={() => showNext('idea')}>Загрузить следующие идеи</button>}
+              {ideas.length > ideaLimit && <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => showNext('idea')}>Загрузить следующие идеи</button>}
             </>}
           </Collapsible.Content>
         </Collapsible.Root></TaskDropZone>
@@ -551,11 +551,11 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
             {!completeProject ? <p role="status" className={styles.loading}>{tasks.error ? 'Не удалось загрузить все завершённые задачи. Обновите список.' : 'Загружаем завершённые задачи…'}</p> : <>
               <TaskList key={`${projectId}-completed`} views={completed.slice(0, completedLimit)} startNumber={active.length + inactive.length + ideas.length + 1} label="Завершённые задачи" onBusyChange={setCompletedListBusy} disabled={writing || !canWrite} openingDisabled={writing} orderEtag={orderEtag} onOpen={openTask} onMove={moveTask} />
               {completed.length === 0 && <p className={styles.completedEmpty}>Завершённые задачи появятся здесь.</p>}
-              {completed.length > completedLimit && <button type="button" className={styles.secondary} onClick={() => showNext('completed')}>Загрузить следующие завершённые задачи</button>}
+              {completed.length > completedLimit && <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => showNext('completed')}>Загрузить следующие завершённые задачи</button>}
             </>}
           </Collapsible.Content>
         </Collapsible.Root></TaskDropZone>
-        {diagnostics.length > 0 && <details className={styles.warning}><summary>Проблемы файлов ({diagnostics.length})</summary><p>Доступные задачи показаны; файлы с ошибками не изменяются.</p><ul className={styles.diagnostics}>{diagnostics.map(item => <li key={`${item.path}:${item.code}:${item.message}`}><code>{item.path}</code><p>{item.message}</p></li>)}</ul></details>}
+        {diagnostics.length > 0 && <details className={styles.warning}><summary tabIndex={-1}>Проблемы файлов ({diagnostics.length})</summary><p>Доступные задачи показаны; файлы с ошибками не изменяются.</p><ul className={styles.diagnostics}>{diagnostics.map(item => <li key={`${item.path}:${item.code}:${item.message}`}><code>{item.path}</code><p>{item.message}</p></li>)}</ul></details>}
         <footer className={styles.projectFooter}><Folder size={14} /><span title={selected?.canonical_path}>{selected?.canonical_path}</span></footer>
         </>}
       </>}
@@ -567,7 +567,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     {syncConflicts.data?.pending && !settingsOpen && !completionToast && !agentOpen && !connectOpen && !projectInstructionsOpen &&
       <div role="status" className={styles.completionToast}>
         <p>Есть конфликты синхронизации.</p>
-        <button type="button" className={styles.secondary} onClick={() => { setOpenConflicts(true); setSettingsOpen(true); }}>Устранить конфликты</button>
+        <button tabIndex={-1} type="button" className={styles.secondary} onClick={() => { setOpenConflicts(true); setSettingsOpen(true); }}>Устранить конфликты</button>
       </div>}
     {completionToast && <div role="status" className={styles.completionToast}>Для завершения задачи, заполните итог</div>}
   </div></TaskDragProvider></SyncExitGuard>;
@@ -598,11 +598,11 @@ function CreateInSpace({ projects, disabled, onCreate }: {
     onKeyDown={event => {
       if (event.key === 'Escape' && open) { event.stopPropagation(); closePicker(); }
     }}>
-    <summary ref={trigger} className={styles.secondary} aria-disabled={disabled}
+    <summary tabIndex={-1} ref={trigger} className={styles.secondary} aria-disabled={disabled}
       onClick={event => { event.preventDefault(); if (!disabled) setOpen(!open); }}>В другое пространство…</summary>
     {open && <ul className={styles.createSpaceChoices} aria-label="Пространства для новой задачи">
       {projects.map(({ project_id, name, canonical_path }) => <li key={project_id}>
-        <button type="button" className={styles.textButton} disabled={disabled}
+        <button tabIndex={-1} type="button" className={styles.textButton} disabled={disabled}
           onClick={() => { closePicker(); onCreate(project_id); }}>
           {name}
           {projects.some(project => project.project_id !== project_id && project.name === name)
@@ -647,12 +647,12 @@ function ConnectProjectDialog({ open, onOpenChange, onConnected }: { open: boole
     <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.dialog}>
       <Dialog.Title className={styles.dialogTitle}>Подключить пространство</Dialog.Title>
       <Dialog.Description className={styles.dialogDescription}>Выберите существующую папку. Задачи сохраняются в открытой базе, в выбранной папке остаётся небольшой файл с ID пространства.</Dialog.Description>
-      <Dialog.Close asChild><button type="button" className={styles.closeButton} aria-label="Закрыть окно подключения" disabled={busy}><X size={18} /></button></Dialog.Close>
+      <Dialog.Close asChild><button tabIndex={-1} type="button" className={styles.closeButton} aria-label="Закрыть окно подключения" disabled={busy}><X size={18} /></button></Dialog.Close>
       <form onSubmit={submit}>
         <label htmlFor="project-path">Папка пространства</label>
-        <div className={styles.pathField}><input id="project-path" placeholder="/home/user/projects/my-project" value={path} disabled={busy} onChange={event => { setPath(event.target.value); connect.reset(); }} /><button type="button" className={styles.secondary} disabled={busy} onClick={() => void choose()}>{choosing ? 'Выбираем…' : 'Выбрать папку…'}</button></div>
+        <div className={styles.pathField}><input id="project-path" placeholder="/home/user/projects/my-project" value={path} disabled={busy} onChange={event => { setPath(event.target.value); connect.reset(); }} /><button tabIndex={-1} type="button" className={styles.secondary} disabled={busy} onClick={() => void choose()}>{choosing ? 'Выбираем…' : 'Выбрать папку…'}</button></div>
         {connect.error && <ErrorMessage error={connect.error} context="project" />}{pickerError && <ErrorMessage error={pickerError} context="project" />}
-        <div className={styles.dialogActions}><Dialog.Close asChild><button type="button" className={styles.secondary} disabled={busy}>Отмена</button></Dialog.Close><button type="submit" className={styles.primary} disabled={!path.trim() || busy}>{connect.isPending ? 'Подключаем…' : 'Подключить'}</button></div>
+        <div className={styles.dialogActions}><Dialog.Close asChild><button tabIndex={-1} type="button" className={styles.secondary} disabled={busy}>Отмена</button></Dialog.Close><button tabIndex={-1} type="submit" className={styles.primary} disabled={!path.trim() || busy}>{connect.isPending ? 'Подключаем…' : 'Подключить'}</button></div>
       </form>
     </Dialog.Content></Dialog.Portal>
   </Dialog.Root>;
