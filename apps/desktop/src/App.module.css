@@ -608,10 +608,6 @@
 :global([data-design-theme='console']) .taskHeading h1 {
   font: 400 clamp(36px, 4vw, 56px)/1.16 var(--afisha-heading-font);
 }
-:global([data-design-theme='console']) .todayHeader {
-  border-top: 0;
-  padding-top: 0;
-}
 :global([data-design-theme='console']) .todayHeader .headerTitle {
   display: flex;
   align-items: center;
