@@ -580,6 +580,8 @@
   .cardSchedule, .cardProperties { grid-template-columns: minmax(0, 1fr); }
 }
 
+.afishaFilter { position: absolute; pointer-events: none; }
+
 /* Afisha pairs a printed masthead with quiet task lists. */
 :global([data-design-theme='console']) .main {
   padding: clamp(19px, 2.8vw, 42px) clamp(20px, 3.2vw, 52px) 25px;
@@ -604,6 +606,13 @@
 :global([data-design-theme='console']) .taskHeading h1 {
   font: 600 clamp(32px, 3.7vw, 54px)/1.1 var(--afisha-heading-font);
   overflow-wrap: anywhere;
+}
+@media (forced-colors: none) {
+  :global([data-design-theme='console']) .header h1,
+  :global([data-design-theme='console']) .taskHeading h1 > span:not([aria-hidden]),
+  :global([data-design-theme='console']) .taskHeading h1 .editableTitle > span {
+    filter: url(#pts-afisha-ink-edge);
+  }
 }
 :global([data-design-theme='console']) .todayHeader {
   border-top: 0;

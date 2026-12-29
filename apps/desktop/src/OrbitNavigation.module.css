@@ -79,14 +79,14 @@
 
 :global([data-design-theme='console']) .rail {
   color-scheme: dark;
-  --background: #1c3033;
-  --surface: #253a3d;
-  --text: #efe5d3;
-  --muted: #bdc3b9;
-  --line: #586867;
-  --soft: #33484a;
+  --background: #232729;
+  --surface: #2c3133;
+  --text: #eee8dd;
+  --muted: #c1c5bd;
+  --line: #626866;
+  --soft: #363e40;
   --accent: #d3b88f;
-  --accent-text: #252e2d;
+  --accent-text: #292b28;
   --danger: #e6b29b;
   --rail-selected: var(--accent);
   --rail-selected-text: var(--accent-text);

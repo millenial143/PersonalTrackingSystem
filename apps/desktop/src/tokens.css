@@ -66,20 +66,20 @@
 }
 
 :root[data-design-theme='console'] {
-  --background: light-dark(#eae2d4, #172428);
-  --surface: light-dark(#f4ede0, #202f32);
-  --text: light-dark(#253437, #efe6d6);
-  --muted: light-dark(#555e5d, #bec4ba);
-  --line: light-dark(#b4a893, #566361);
+  --background: light-dark(#e6e3dd, #202426);
+  --surface: light-dark(#f2efe9, #292e30);
+  --text: light-dark(#2b3234, #eee9df);
+  --muted: light-dark(#585e5e, #c0c5bf);
+  --line: light-dark(#aca79b, #5c6261);
   --accent: light-dark(#76513a, #cdb186);
   --accent-text: light-dark(#fff6e8, #282820);
-  --soft: light-dark(#e1d6c3, #2c3d3f);
+  --soft: light-dark(#ded9cf, #363c3e);
   --focus: light-dark(#81573c, #d6bb92);
   --danger: light-dark(#883e42, #dfa7a0);
   --danger-bg: light-dark(#eedbd3, #443438);
   --success: light-dark(#446459, #acc6b3);
-  --overlay: #1725288c;
-  --shadow: #1524283b;
+  --overlay: #2024268c;
+  --shadow: #2024263b;
   --afisha-display-font: Georgia, 'Liberation Serif', 'Times New Roman', serif;
   --afisha-heading-font: 'Afisha Commissioner', var(--font-family);
 }
