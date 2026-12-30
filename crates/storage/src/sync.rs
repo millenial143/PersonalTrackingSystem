@@ -809,7 +809,8 @@ pub fn finish(
     let current = export(&tx)?;
     let protected = moves::protected(&tx, &sid, &current)?;
     let remote_values = recurrence::from_remote(&snapshot.records);
-    let base_values = recurrence::from_baselines(&read_baselines(&tx, &sid)?);
+    let baselines = read_baselines(&tx, &sid)?;
+    let base_values = recurrence::from_baselines(&baselines);
     let previous = recurrence::stored_conflicts(&tx, &sid)?;
     let families = family_index(
         [&current, captured, &base_values, &remote_values],
@@ -915,6 +916,17 @@ pub fn finish(
         }
     }
     let admitted = moves::admitted(snapshot);
+    let submitted: BTreeMap<_, _> = saved.request["changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some((
+                (row["kind"].as_str()?, row["id"].as_str()?),
+                row.get("value")?,
+            ))
+        })
+        .collect();
     for record in &snapshot.records {
         let key = record.key();
         if !protected.contains(&key) || admitted.contains(&(key, record.revision)) {
@@ -959,6 +971,23 @@ pub fn finish(
         }
         let template_downgrade =
             kind == "template" && modular(local) && remote.is_some() && !modular(remote);
+        if local != sent
+            && refusal.is_none()
+            && prior.is_none()
+            && !template_downgrade
+            && record.is_some_and(|record| match submitted.get(&(kind, id)) {
+                Some(value) => {
+                    remote == sent
+                        && *value == &record.value
+                        && admitted.contains(&(key.clone(), record.revision))
+                }
+                None => baselines.get(key).is_some_and(|(revision, value)| {
+                    *revision == record.revision && value == &record.value
+                }),
+            })
+        {
+            continue;
+        }
         if local != remote
             && (template_downgrade || refusal.is_some() || prior.is_some() || local != sent)
         {
@@ -3034,6 +3063,72 @@ mod tests {
         );
         assert_eq!(conflict_archive(f.dir.path(), &f.context).unwrap().len(), 1);
         assert!(prepare(f.dir.path(), &f.context, &f.empty()).is_err());
+    }
+
+    #[test]
+    fn sync_keeps_local_edits_made_after_capturing_an_unchanged_or_acknowledged_task() {
+        for upload in [false, true] {
+            let f = Fixture::new();
+            let task = f.task(f.personal, "Initial");
+            let mut remote = f.baseline();
+            let task = if upload {
+                f.update(&task, json!({"title":"In flight"}))
+            } else {
+                task
+            };
+            let pending = prepare(f.dir.path(), &f.context, &remote).unwrap();
+            let changes = pending.request["changes"].as_array().unwrap();
+            assert_eq!(changes.len(), usize::from(upload));
+            f.update(&task, json!({"title":"Latest local"}));
+            let record = remote
+                .records
+                .iter_mut()
+                .find(|r| r.kind == "task")
+                .unwrap();
+            if upload {
+                remote.revision += 1;
+                record.revision = remote.revision;
+                record.value = changes[0]["value"].clone();
+                remote
+                    .applied
+                    .push(json!({"kind":record.kind,"id":record.id,"revision":record.revision}));
+            }
+            let acknowledged_revision = record.revision;
+            let reply = finish(f.dir.path(), &f.context, &pending, &remote).unwrap();
+            assert_eq!(reply["conflicts"], 0, "upload={upload}");
+            assert!(
+                conflict_archive(f.dir.path(), &f.context)
+                    .unwrap()
+                    .is_empty()
+            );
+            let next = prepare(f.dir.path(), &f.context, &remote).unwrap();
+            let change = &next.request["changes"][0];
+            assert_eq!(change["value"]["title"], "Latest local");
+            assert_eq!(change["base_revision"], acknowledged_revision);
+
+            remote.revision += 1;
+            let record = remote
+                .records
+                .iter_mut()
+                .find(|r| r.kind == "task")
+                .unwrap();
+            record.value = change["value"].clone();
+            record.revision = remote.revision;
+            remote.applied =
+                vec![json!({"kind":record.kind,"id":record.id,"revision":record.revision})];
+            let reply = finish(f.dir.path(), &f.context, &next, &remote).unwrap();
+            assert_eq!(reply["conflicts"], 0, "upload={upload}");
+            let clean = prepare(f.dir.path(), &f.context, &remote).unwrap();
+            assert_eq!(clean.request["changes"], json!([]));
+            let live = f
+                .store
+                .request(
+                    "tasks.get",
+                    json!({"project_id":f.personal,"task_id":task.task.id}),
+                )
+                .unwrap();
+            assert_eq!(live["task"]["title"], "Latest local");
+        }
     }
 
     #[test]
