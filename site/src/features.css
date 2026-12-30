@@ -1,15 +1,50 @@
-.feature-section { padding-block: clamp(2rem, 6vw, 5rem); border-top: 1px solid #53697c; }
-.feature-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .75rem 1.5rem; margin-bottom: 1.75rem; }
-.feature-header h2 { margin: 0; font: 500 clamp(1.6rem, 3vw, 2.6rem)/1.1 system-ui; }
-.feature-list { display: grid; }
-.feature-item { min-width: 0; display: grid; align-items: center; gap: 1.5rem; }
-.feature-copy h3 { margin: 0; font-size: clamp(1.25rem, 2vw, 1.75rem); line-height: 1.2; text-wrap: balance; }
-.feature-copy p { margin: .55rem 0; max-width: 65ch; }
-.feature-links { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin-top: .9rem; }
-.feature-section a { color: var(--ink); text-underline-offset: .2em; transition: color var(--interaction); }
+.feature-section {
+  padding-block: clamp(2.5rem, 7vw, 6rem);
+  border-top: 1px solid #53697c;
+}
+
+.feature-header { text-align: center; }
+.feature-header h2 {
+  margin: 0;
+  font: 500 clamp(1.9rem, 4vw, 3.1rem)/1.1 system-ui;
+  text-wrap: balance;
+}
+
+.feature-item {
+  display: grid;
+  justify-items: center;
+  gap: clamp(1.5rem, 4vw, 3rem);
+  padding-block: clamp(2.25rem, 6vw, 5rem);
+  border-bottom: 1px solid #53697c;
+  text-align: center;
+}
+
+.feature-item:last-child { padding-bottom: 0; border-bottom: 0; }
+.feature-copy { min-width: 0; }
+.feature-copy h3 {
+  margin: 0 0 .85rem;
+  font-size: clamp(1.45rem, 3.2vw, 2.45rem);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.feature-copy p { margin: .55rem auto 0; max-width: 63ch; }
+.feature-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .45rem 1.5rem;
+  margin-top: 1.15rem;
+}
+.feature-section a {
+  color: var(--ink);
+  text-underline-offset: .2em;
+  transition: color var(--interaction);
+}
 .feature-section a:is(:hover, :focus-visible) { color: var(--accent); }
-.feature-art { display: block; width: 100%; height: auto; margin: 0; border: 1px solid #456b80; border-radius: 1.2rem; }
-.feature-item { grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); padding-block: 1.25rem; border-bottom: 1px solid #53697c; }
-@media (max-width: 650px) {
-  .feature-item { grid-template-columns: minmax(0, 1fr); }
+.feature-art {
+  display: block;
+  width: min(100%, 44rem);
+  height: auto;
+  border: 1px solid #456b80;
+  border-radius: clamp(.85rem, 3vw, 1.6rem);
 }

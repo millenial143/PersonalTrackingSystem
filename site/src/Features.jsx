@@ -49,12 +49,12 @@ const repo = 'https://github.com/millenial143/PersonalTrackingSystem/blob/develo
 function Feature({ topic }) {
   return (
     <article className="feature-item" id={'feature-' + topic.id}>
-      <img className="feature-art" src={illustrations[topic.id]} width={560} height={390} loading="lazy" decoding="async" alt="" />
       <div className="feature-copy">
         <h3>{topic.title}</h3>
         {topic.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
         <div className="feature-links">{topic.links.map(([label, path]) => <a key={path} href={repo + path}>{label} ↗</a>)}</div>
       </div>
+      <img className="feature-art" src={illustrations[topic.id]} width={560} height={390} loading="lazy" decoding="async" alt="" />
     </article>
   )
 }

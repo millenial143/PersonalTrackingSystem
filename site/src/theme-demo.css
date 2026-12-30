@@ -4,7 +4,8 @@
 
 .theme-demo-intro {
   max-width: 62ch;
-  margin-bottom: 20px;
+  margin: 0 auto 20px;
+  text-align: center;
 }
 
 .theme-demo-intro h2 {
@@ -22,6 +23,7 @@
   flex-wrap: wrap;
   gap: 12px 20px;
   align-items: center;
+  justify-content: center;
 }
 
 .theme-demo-actions button {
@@ -40,14 +42,21 @@
   color: var(--paper);
 }
 
-.theme-demo-actions a {
-  color: inherit;
-  text-underline-offset: 4px;
-  transition: color var(--interaction);
+.theme-demo-picker {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
-.theme-demo-actions a:hover {
-  color: var(--accent);
+.theme-demo-picker [aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--paper);
+}
+
+.theme-demo-picker button:disabled {
+  opacity: .6;
+  cursor: wait;
 }
 
 .theme-demo :focus-visible {
@@ -71,8 +80,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .theme-demo-actions button,
-  .theme-demo-actions a {
+  .theme-demo-actions button {
     transition: none;
   }
 }
