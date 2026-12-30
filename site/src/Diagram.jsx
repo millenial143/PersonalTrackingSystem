@@ -8,7 +8,7 @@ const layouts=[
  [[300,192],[530,249],[623,147]],
  [[264,194],[524,292],[553,76]]
 ]
-const offsets=[[-25,-40],[26,0],[-19,40]]
+const offsets=[[-24,-59],[22,0],[-21,59]]
 const icons={desktop:'M-8 -7h16v10H-8z M0 3v4 M-5 7H5',mobile:'M-5 -9h10v18H-5z M-1 6h2',server:'M-8 -8h16v6H-8z M-8 1h16v6H-8z'}
 const journeys = {
  desktop: ['desktop','tls','sync','tls','desktop'],
@@ -52,7 +52,7 @@ export function Diagram(){
     x=calm?goal[0]:x+velocity[0]*dt;y=calm?goal[1]:y+velocity[1]*dt
     const bob=calm?0:Math.sin(t/1600+i)*3.2
     for(const el of [blobs[i],rings[i]])el.setAttribute('transform',`translate(${x} ${y+bob})`)
-    labels[i].setAttribute('transform',`translate(${x-(i===1?18:0)} ${y+bob+79})`)
+    labels[i].setAttribute('transform',`translate(${x-(i===1?18:0)} ${y+bob+88})`)
     cluster[i].forEach((id,j)=>{positions[id]=[x+offsets[j][0],y+bob+offsets[j][1]]})
     return [x,y]
    })
@@ -61,9 +61,9 @@ export function Diagram(){
     if(!calm){const dx=mouse?mouse.x-p[0]:0,dy=mouse?mouse.y-p[1]:0,f=Math.max(0,1-Math.hypot(dx,dy)/100)*.3;const m=motion[id];m.vx+=(dx*f+Math.sin(t/1550+i)*3-m.x)*110*dt;m.vy+=(dy*f+Math.cos(t/1750+i)*3-m.y)*110*dt;m.vx*=Math.exp(-9*dt);m.vy*=Math.exp(-9*dt);m.x+=m.vx*dt;m.y+=m.vy*dt;p[0]+=m.x;p[1]+=m.y}
    })
    const chips=Object.values(positions)
-   for(let pass=0;pass<4;pass++)for(let i=0;i<chips.length;i++)for(let j=i+1;j<chips.length;j++){
+   for(let pass=0;pass<7;pass++)for(let i=0;i<chips.length;i++)for(let j=i+1;j<chips.length;j++){
     const a=chips[i],b=chips[j],dx=b[0]-a[0],dy=b[1]-a[1]
-    const ox=108-Math.abs(dx),oy=36-Math.abs(dy)
+    const ox=126-Math.abs(dx),oy=57-Math.abs(dy)
     if(ox<=0||oy<=0)continue
     const axis=ox<oy?0:1, push=(axis===0?ox:oy)*(Math.sign(axis===0?dx:dy)||1)/2
     a[axis]-=push;b[axis]+=push
@@ -115,5 +115,6 @@ export function Diagram(){
  {groups[0][2].map(([a,b])=><path key={a+b} data-edge={a+' '+b} className="bubble-wire"/>)}
  {groups[0][2].map(([a,b])=><circle key={a+b} className="packet" r="2.2"/>)}
  {['Задачи','Речь','Текст'].map(s=><g className="cluster-label" key={s}><path d={icons.server} transform="translate(-25 -4) scale(.7)"/><text x="5">{s}</text></g>)}
- {nodes.map(([id,name])=><a key={id} href={'#/docs/'+id}><g data-node={id}><rect x="-49" y="-16" width="98" height="32" rx="13"/>{icons[id]&&<path d={icons[id]} transform="translate(-35 0) scale(.8)"/>}<text x={icons[id]?8:0} y={serviceTech[id]?-1:4}>{name}</text>{serviceTech[id]&&<text className="service-tech" y="11">{serviceTech[id]}</text>}</g></a>)}<circle className="request-tracer" r="4.3" visibility="hidden"/></svg></div></section>
+ <circle className="request-tracer" r="1.45" visibility="hidden"/>
+ {nodes.map(([id,name])=><a key={id} href={'#/docs/'+id}><g data-node={id}><rect x="-49" y="-16" width="98" height="32" rx="13"/>{icons[id]&&<path d={icons[id]} transform="translate(-35 0) scale(.8)"/>}<text x={icons[id]?8:0} y={serviceTech[id]?-1:4}>{name}</text>{serviceTech[id]&&<text className="service-tech" y="11">{serviceTech[id]}</text>}</g></a>)}</svg></div></section>
 }
