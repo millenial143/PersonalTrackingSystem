@@ -123,6 +123,7 @@
 .shortcut { margin-left: auto; flex-shrink: 0; }
 .secondary { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 7px; padding: 8px 13px; font-size: 13px; min-height: 36px; white-space: nowrap; }
 .secondary:hover:not(:disabled) { background: var(--background); }
+.tasks + .secondary { margin-block-start: 12px; }
 .error { padding: 14px 16px; margin: 14px 0; border: 1px solid var(--danger); border-radius: 8px; background: var(--danger-bg); color: var(--danger); font-size: 13px; }
 .error strong { font-weight: 600; }
 .error p { margin-top: 5px; overflow-wrap: anywhere; }
@@ -474,6 +475,16 @@
 }
 
 :global([data-design-theme='redesign']) .notice:empty { min-height: 0; margin: 0; }
+:global([data-design-theme='redesign']) .overviewNav .projectButton[aria-current='page']:hover:not(:disabled),
+:global([data-design-theme='redesign']) .treeProjectRow:not(.projectDropTarget):has(.projectButton[aria-current='page']:hover:not(:disabled)) {
+  background: var(--rail-selected-hover);
+}
+:global([data-design-theme='redesign']) .treeProjectRow:not(.projectDropTarget) .projectButton[aria-current='page'] {
+  color: var(--rail-selected-text);
+  background: transparent;
+}
+:global([data-design-theme='redesign']) .treeProjectRow:not(.projectDropTarget) .projectButton[aria-current='page'] svg { color: currentColor; }
+:global([data-design-theme='redesign']) .dashboard:not(.todayDashboard) > .dashboardSection + .secondary { margin-block-start: 12px; }
 :global([data-design-theme='redesign']) .taskSection { min-height: 0; margin-top: 18px; }
 :global([data-design-theme='redesign']) .completed { margin-top: 12px; }
 :global([data-design-theme='redesign']) .completedTrigger { min-height: 42px; padding-block: 8px; }

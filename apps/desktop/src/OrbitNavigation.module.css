@@ -7,6 +7,7 @@
   color-scheme: dark;
   --rail-selected: #d8c7f1;
   --rail-selected-text: #2e2043;
+  --rail-selected-hover: color-mix(in srgb, var(--rail-selected) 90%, var(--rail-selected-text));
   --background: #312944;
   --surface: #231e32;
   --text: #f5efff;
