@@ -1,4 +1,7 @@
-import { useState } from 'react'
+import agentsArt from './assets/feature-agents.webp'
+import serverArt from './assets/feature-server.webp'
+import voiceArt from './assets/feature-voice.webp'
+import diaryArt from './assets/feature-diary.webp'
 import './features.css'
 
 const topics = [
@@ -40,35 +43,13 @@ const topics = [
   },
 ]
 
-const layouts = ['Журнал', 'Развороты', 'Оглавление', 'Витрина', 'Справочник']
+const illustrations = { agents: agentsArt, server: serverArt, voice: voiceArt, diary: diaryArt }
 const repo = 'https://github.com/millenial143/PersonalTrackingSystem/blob/develop/'
-
-function Illustration({ id }) {
-  return (
-    <figure className={'feature-art feature-art-' + id} aria-hidden="true">
-      {id === 'agents' && <>
-        <div className="feature-art-modules"><span>Трекер</span><span>Сборка</span><span>Тесты</span></div>
-        <span className="feature-art-arrow">↓</span><strong>AGENTS.md</strong>
-      </>}
-      {id === 'server' && <>
-        <div className="feature-art-host"><span>Sync</span><span>Whisper</span><span>Ollama</span></div>
-        <span className="feature-art-arrow">↕</span><strong>Свой сервер · Docker</strong>
-      </>}
-      {id === 'voice' && <>
-        <div className="feature-art-phone"><small>Android</small><div className="feature-art-wave">{[12, 21, 31, 15, 26, 19, 9].map((height, index) => <i key={index} style={{ height }} />)}</div></div>
-        <span className="feature-art-arrow">→</span><strong>Задача</strong>
-      </>}
-      {id === 'diary' && <>
-        <div className="feature-art-note"><small>Дневник.md</small><strong>Заметка дня</strong><span>[[Темы]] · [[Заметки]]</span></div>
-      </>}
-    </figure>
-  )
-}
 
 function Feature({ topic }) {
   return (
     <article className="feature-item" id={'feature-' + topic.id}>
-      <Illustration id={topic.id} />
+      <img className="feature-art" src={illustrations[topic.id]} width={560} height={390} loading="lazy" decoding="async" alt="" />
       <div className="feature-copy">
         <h3>{topic.title}</h3>
         {topic.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
@@ -79,30 +60,13 @@ function Feature({ topic }) {
 }
 
 export function Features() {
-  const [variant, choose] = useState(0)
   return (
-    <section className={'feature-section feature-layout-' + variant} aria-labelledby="features-title">
+    <section className="feature-section" aria-labelledby="features-title">
       <header className="feature-header">
         <h2 id="features-title">Возможности PTS</h2>
-        <label>Вариант оформления <select value={variant} onChange={event => choose(Number(event.target.value))}>
-          {layouts.map((label, index) => <option key={label} value={index}>{index + 1}. {label}</option>)}
-        </select></label>
       </header>
-      <div className="feature-body">
-        {variant === 2 && <nav className="feature-index" aria-label="Возможности PTS">
-          {topics.map(topic => <a key={topic.id} href={'#feature-' + topic.id} onClick={event => {
-            event.preventDefault()
-            document.getElementById('feature-' + topic.id)?.scrollIntoView()
-          }}>{topic.title}</a>)}
-        </nav>}
-        <div className="feature-list">
-          {topics.map(topic => variant === 4 ? (
-            <details key={topic.id} open>
-              <summary>{topic.title}</summary>
-              <Feature topic={topic} />
-            </details>
-          ) : <Feature key={topic.id} topic={topic} />)}
-        </div>
+      <div className="feature-list">
+        {topics.map(topic => <Feature key={topic.id} topic={topic} />)}
       </div>
     </section>
   )

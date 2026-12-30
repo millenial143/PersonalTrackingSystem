@@ -60,7 +60,7 @@ export function ThemeDemo() {
           {current && <article className="theme-demo-detail"><h4>{current.title}</h4><p>{current.detail}</p><button type="button" onClick={() => toggleTask(current.id)}>{done.includes(current.id) ? 'Вернуть в работу' : 'Отметить выполненной'}</button></article>}
         </div>
       </div>
-      <a className="theme-demo-docs" href="https://github.com/millenial143/PersonalTrackingSystem/blob/develop/DESIGN.md#классика">Подробнее о темах Desktop ↗</a>
+      <a className="theme-demo-docs" href="https://github.com/millenial143/PersonalTrackingSystem/blob/develop/.impeccable/design-full.md#классика">Подробнее о темах Desktop ↗</a>
     </section>
   )
 }
