@@ -16,3 +16,16 @@ export const groups = [
   ], [['desktop','tls'],['mobile','tls'],['tls','sync'],['sync','asrtls'],['asrtls','whisper'],['sync','processor'],['processor','llmtls'],['llmtls','api'],['api','ollama']]],
 ]
 export const nodes = groups[0][1]
+
+export const serviceTech = {
+  desktop: 'Tauri · React',
+  mobile: 'Kotlin · Android',
+  tls: 'Go',
+  sync: 'Rust · SQLite',
+  asrtls: 'Go',
+  whisper: 'Python · FastAPI',
+  processor: 'Python · FastAPI',
+  llmtls: 'Go',
+  api: 'Python · FastAPI',
+  ollama: 'Go',
+}

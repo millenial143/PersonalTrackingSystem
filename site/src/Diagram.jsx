@@ -1,18 +1,31 @@
 import {useEffect,useLayoutEffect,useId,useRef,useState} from 'react'
-import {groups,nodes} from './architecture'
+import {groups,nodes,serviceTech} from './architecture'
 import './floating.css'
 
 const cluster=[['tls','sync','processor'],['asrtls','whisper'],['llmtls','api','ollama']]
 const layouts=[
- [[365,195],[492,172],[593,237]],
- [[300,192],[530,166],[623,236]],
- [[264,194],[491,140],[687,245]]
+ [[365,195],[491,247],[595,148]],
+ [[300,192],[530,249],[623,147]],
+ [[264,194],[524,292],[553,76]]
 ]
-const offsets=[[-25,-35],[26,1],[-19,38]]
+const offsets=[[-25,-40],[26,0],[-19,40]]
 const icons={desktop:'M-8 -7h16v10H-8z M0 3v4 M-5 7H5',mobile:'M-5 -9h10v18H-5z M-1 6h2',server:'M-8 -8h16v6H-8z M-8 1h16v6H-8z'}
+const journeys = {
+ desktop: ['desktop','tls','sync','tls','desktop'],
+ mobile: ['mobile','tls','sync','tls','mobile',null,'sync','asrtls','whisper','asrtls','sync','processor','llmtls','api','ollama','api','llmtls','processor','sync',null,'mobile','tls','sync','tls','mobile']
+}
+const names = Object.fromEntries(nodes.map(([id,name])=>[id,name]))
 export function Diagram(){
  const [count,setCount]=useState(1)
  const svg=useRef(null),pointer=useRef(null),target=useRef(null)
+ const trip=useRef(null)
+ const [status,setStatus]=useState('')
+ function send(client){
+   trip.current={route:journeys[client],step:0,time:0}
+   const root=svg.current
+   setStatus('Отправка · '+names[client])
+   root.dispatchEvent(new Event('start-request'))
+ }
  const uid=useId().replace(/:/g,'')
  useLayoutEffect(()=>{target.current=layouts[count-1]},[count])
  useEffect(()=>{
@@ -20,19 +33,24 @@ export function Diagram(){
   const links=[...root.querySelectorAll('[data-edge]')], points=[...root.querySelectorAll('[data-node]')],packets=[...root.querySelectorAll('.packet')]
   const media=matchMedia('(prefers-reduced-motion: reduce)')
   let current=target.current.map(v=>[...v]),frame,last,visible=false
+  const shellSpeed=current.map(()=>[0,0])
+  const motion=Object.fromEntries(nodes.map(([id])=>[id,{x:0,y:0,vx:0,vy:0}]))
+  const tracer=root.querySelector('.request-tracer')
   function tick(t){
-   const calm=media.matches,k=calm?1:1-Math.exp(-Math.min(t-(last??t),50)/175)
+   const calm=media.matches,dt=Math.max(0,Math.min(t-(last??t),32))/1000
    last=t
    const positions={desktop:[64,136],mobile:[64,271]}
    current=current.map(([x,y],i)=>{
     const anchor=target.current[i], mouse=pointer.current
     const dx=mouse?mouse.x-anchor[0]:0, dy=mouse?mouse.y-anchor[1]:0
     const influence=calm?0:Math.max(0,1-Math.hypot(dx,dy)/145)
-    const goal=[anchor[0]+dx*influence*.17,anchor[1]+dy*influence*.17]
+    const goal=[anchor[0]+dx*influence*.29,anchor[1]+dy*influence*.29]
     blobs[i].setAttribute('rx',96+Math.abs(dx)*influence*.12)
     blobs[i].setAttribute('ry',101+Math.abs(dy)*influence*.12)
-    x+=(goal[0]-x)*k;y+=(goal[1]-y)*k
-    const bob=calm?0:Math.sin(t/1900+i)*2
+    const velocity=shellSpeed[i]
+    for(const axis of [0,1])velocity[axis]=(velocity[axis]+(goal[axis]-current[i][axis])*85*dt)*Math.exp(-12*dt)
+    x=calm?goal[0]:x+velocity[0]*dt;y=calm?goal[1]:y+velocity[1]*dt
+    const bob=calm?0:Math.sin(t/1600+i)*3.2
     for(const el of [blobs[i],rings[i]])el.setAttribute('transform',`translate(${x} ${y+bob})`)
     labels[i].setAttribute('transform',`translate(${x-(i===1?18:0)} ${y+bob+79})`)
     cluster[i].forEach((id,j)=>{positions[id]=[x+offsets[j][0],y+bob+offsets[j][1]]})
@@ -40,7 +58,7 @@ export function Diagram(){
    })
    points.forEach((g,i)=>{
     const id=g.dataset.node,p=positions[id],mouse=pointer.current
-    if(!calm){const dx=mouse?mouse.x-p[0]:0,dy=mouse?mouse.y-p[1]:0,f=Math.max(0,1-Math.hypot(dx,dy)/100)*.3;p[0]+=dx*f+Math.sin(t/1800+i)*2;p[1]+=dy*f}
+    if(!calm){const dx=mouse?mouse.x-p[0]:0,dy=mouse?mouse.y-p[1]:0,f=Math.max(0,1-Math.hypot(dx,dy)/100)*.3;const m=motion[id];m.vx+=(dx*f+Math.sin(t/1550+i)*3-m.x)*110*dt;m.vy+=(dy*f+Math.cos(t/1750+i)*3-m.y)*110*dt;m.vx*=Math.exp(-9*dt);m.vy*=Math.exp(-9*dt);m.x+=m.vx*dt;m.y+=m.vy*dt;p[0]+=m.x;p[1]+=m.y}
    })
    const chips=Object.values(positions)
    for(let pass=0;pass<4;pass++)for(let i=0;i<chips.length;i++)for(let j=i+1;j<chips.length;j++){
@@ -55,32 +73,47 @@ export function Diagram(){
    })
    links.forEach((el,i)=>{
     const [from,to]=el.dataset.edge.split(' '), a=positions[from], b=positions[to]
-    const separate=Number(root.dataset.mode)===3
-    // The processor-to-model connection spans the speech server. Route in the free lane below its membrane.
-    const route=separate&&from==='processor'&&to==='llmtls'
-     ? [a,[a[0]+15,365],[b[0]+15,365],b] : [a,b]
-    el.setAttribute('d','M'+route.join(' L'))
-    const lengths=route.slice(1).map(([x,y],j)=>Math.hypot(x-route[j][0],y-route[j][1]))
-    let distance=(calm?.5:(t/2600+i*.23)%1)*lengths.reduce((sum,n)=>sum+n,0),j=0
-    while(j<lengths.length-1&&distance>lengths[j])distance-=lengths[j++]
-    const f=distance/(lengths[j]||1)
-    for(const [axis,key] of ['cx','cy'].entries())packets[i].setAttribute(key,route[j][axis]+(route[j+1][axis]-route[j][axis])*f)
+    el.setAttribute('d',`M${a} L${b}`)
+    const phase=calm?.5:(t/2600+i*.23)%1
+    packets[i].setAttribute('cx',a[0]+(b[0]-a[0])*phase)
+    packets[i].setAttribute('cy',a[1]+(b[1]-a[1])*phase)
    })
-   if(visible&&!calm)frame=requestAnimationFrame(tick)
+   const run=trip.current
+   if(run){
+    const from=run.route[run.step],to=run.route[run.step+1]
+    const a=positions[from],b=positions[to]
+    run.time+=dt
+    const phase=Math.min(1,run.time/.47)
+    tracer.setAttribute('visibility',calm?'hidden':'visible')
+    tracer.setAttribute('cx',a[0]+(b[0]-a[0])*phase)
+    tracer.setAttribute('cy',a[1]+(b[1]-a[1])*phase)
+    if(phase===1){
+     const length=Math.hypot(b[0]-a[0],b[1]-a[1])||1
+     if(!calm){motion[to].vx+=(b[0]-a[0])*150/length;motion[to].vy+=(b[1]-a[1])*150/length}
+     run.step++;run.time=0
+     if(run.step===run.route.length-1){
+      setStatus('Ответ получен · '+names[to]);trip.current=null;tracer.setAttribute('visibility','hidden')
+     }else if(run.route[run.step+1]===null){
+      run.step+=2;tracer.setAttribute('visibility','hidden')
+      setStatus(to==='mobile'?'Запись принята · фоновая обработка':'Обработка завершена · телефон проверяет результат')
+     }else setStatus('Запрос · '+names[to])
+    }
+   }
+   if(visible&&(!calm||trip.current))frame=requestAnimationFrame(tick)
   }
   const refresh=()=>{cancelAnimationFrame(frame);tick(performance.now())}
   const obs=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;refresh()});obs.observe(root)
   const changes=new MutationObserver(refresh);changes.observe(root,{attributes:true,attributeFilter:['data-mode']})
-  refresh();media.addEventListener('change',refresh)
-  return ()=>{obs.disconnect();changes.disconnect();cancelAnimationFrame(frame);media.removeEventListener('change',refresh)}
+  root.addEventListener('start-request',refresh);refresh();media.addEventListener('change',refresh)
+  return ()=>{root.removeEventListener('start-request',refresh);obs.disconnect();changes.disconnect();cancelAnimationFrame(frame);media.removeEventListener('change',refresh)}
  },[])
- return <section className="bubble-lab"><h2>Как связаны сервисы</h2><div className="bubble-controls"><nav aria-label="Размещение">{['Один сервер','Несколько серверов'].map((s,i)=><button key={s} aria-pressed={Boolean(i)===(count>1)} onClick={()=>setCount(i?3:1)}>{s}</button>)}{count>1&&<select aria-label="Количество серверов" value={count} onChange={e=>setCount(+e.target.value)}><option value="2">2 сервера</option><option value="3">3 сервера</option></select>}</nav></div>
- <div className="bubble-scroll"><svg ref={svg} data-mode={count} viewBox="0 0 820 415" aria-label="Устройства и серверные сервисы" onPointerLeave={()=>pointer.current=null} onPointerMove={e=>{if(e.pointerType==='mouse')pointer.current=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.current.getScreenCTM().inverse())}}>
+ return <section className="bubble-lab"><h2>Как связаны сервисы</h2><p>Оболочка показывает сервер, а узлы внутри — сервисы в Docker-контейнерах. Запустите пример, чтобы проследить запрос и ответ.</p><div className="bubble-controls"><nav aria-label="Размещение">{['Один сервер','Несколько серверов'].map((s,i)=><button key={s} aria-pressed={Boolean(i)===(count>1)} onClick={()=>setCount(i?3:1)}>{s}</button>)}{count>1&&<select aria-label="Количество серверов" value={count} onChange={e=>setCount(+e.target.value)}><option value="2">2 сервера</option><option value="3">3 сервера</option></select>}</nav><nav aria-label="Демонстрация запросов"><button onClick={()=>send('desktop')}>Запрос с ПК</button><button onClick={()=>send('mobile')}>Запись с телефона</button></nav></div><p className="request-status" role="status">{status}</p>
+ <div className="bubble-scroll"><svg ref={svg} data-mode={count} viewBox="0 -38 820 455" aria-label="Устройства и серверные сервисы" onPointerLeave={()=>pointer.current=null} onPointerMove={e=>{if(e.pointerType==='mouse')pointer.current=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.current.getScreenCTM().inverse())}}>
  <defs><filter id={'goo'+uid} x="-35%" y="-50%" width="170%" height="200%"><feGaussianBlur stdDeviation="11"/><feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 19 -8"/></filter><radialGradient id={'fluid'+uid} cx="35%" cy="24%" r="80%"><stop stopColor="var(--gleam)"/><stop offset=".74" stopColor="var(--deep)"/><stop offset="1" stopColor="var(--rim)"/></radialGradient></defs>
  <g filter={'url(#goo'+uid+')'}>{cluster.map(([id])=><ellipse key={id} className="membrane" rx="96" ry="101" fill={'url(#fluid'+uid+')'}/>)}</g>
  {cluster.map(([id])=><g key={id} className="shell-line"><ellipse rx="87" ry="94"/><ellipse rx="75" ry="87"/></g>)}
  {groups[0][2].map(([a,b])=><path key={a+b} data-edge={a+' '+b} className="bubble-wire"/>)}
  {groups[0][2].map(([a,b])=><circle key={a+b} className="packet" r="2.2"/>)}
  {['Задачи','Речь','Текст'].map(s=><g className="cluster-label" key={s}><path d={icons.server} transform="translate(-25 -4) scale(.7)"/><text x="5">{s}</text></g>)}
- {nodes.map(([id,name])=><a key={id} href={'#/docs/'+id}><g data-node={id}><rect x="-49" y="-13" width="98" height="26" rx="13"/>{icons[id]&&<path d={icons[id]} transform="translate(-35 0) scale(.8)"/>}<text x={icons[id]?8:0} y="4">{name}</text></g></a>)}</svg></div></section>
+ {nodes.map(([id,name])=><a key={id} href={'#/docs/'+id}><g data-node={id}><rect x="-49" y="-16" width="98" height="32" rx="13"/>{icons[id]&&<path d={icons[id]} transform="translate(-35 0) scale(.8)"/>}<text x={icons[id]?8:0} y={serviceTech[id]?-1:4}>{name}</text>{serviceTech[id]&&<text className="service-tech" y="11">{serviceTech[id]}</text>}</g></a>)}<circle className="request-tracer" r="4.3" visibility="hidden"/></svg></div></section>
 }
