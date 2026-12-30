@@ -1,0 +1,93 @@
+@font-face {
+  font-family: PTS Demo Poiret;
+  src: url('../../apps/desktop/src/assets/afisha-poiret-one.woff2') format('woff2');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: PTS Demo Marck;
+  src: url('../../apps/desktop/src/assets/afisha-marck-script.woff2') format('woff2');
+  font-display: swap;
+}
+
+.theme-demo { margin-block: clamp(4rem, 9vw, 8rem) 2rem; }
+.theme-demo-intro h2 { font-size: clamp(1.9rem, 4vw, 3.4rem); line-height: 1.1; margin: 0 0 .55rem; }
+.theme-demo-intro p { margin: 0 0 1.3rem; max-width: 62ch; }
+.theme-demo-picker { display: flex; flex-wrap: wrap; gap: .55rem; }
+.theme-demo button { cursor: pointer; color: inherit; font: inherit; }
+.theme-demo-picker button, .theme-demo-docs { border-radius: 999px; }
+.theme-demo-picker button {
+  background: transparent;
+  border: 1px solid #637990;
+  padding: .5rem .85rem;
+  transition: color var(--interaction), background var(--interaction), border-color var(--interaction);
+}
+.theme-demo-picker button:is(:hover, [aria-pressed=true]) { color: #141c29; border-color: var(--accent); background: var(--accent); }
+.theme-demo-caption { font-size: .9rem; margin-block: .6rem 1rem; }
+.theme-demo-window {
+  --demo-paper: #f5f7f5;
+  --demo-ink: #203125;
+  --demo-accent: #1e6e44;
+  --demo-rail: #e6eee8;
+  --demo-line: #b7c8bd;
+  --demo-focus: #236449;
+  color-scheme: light;
+  display: grid;
+  grid-template-columns: minmax(9rem, 21%) minmax(0, 1fr);
+  border: 1px solid #6d8496;
+  border-radius: 13px;
+  overflow: hidden;
+  color: var(--demo-ink);
+  background: var(--demo-paper);
+  min-height: 21rem;
+}
+.theme-demo-window[data-theme-preview=orbit] {
+  --demo-paper: #191821;
+  --demo-ink: #f1eafa;
+  --demo-accent: #c2b0ff;
+  --demo-rail: #231d32;
+  --demo-line: #5d5273;
+  --demo-focus: #c2b0ff;
+  color-scheme: dark;
+}
+.theme-demo-window[data-theme-preview=afisha] {
+  --demo-paper: #24252a;
+  --demo-ink: #fff3d4;
+  --demo-accent: #ffd27b;
+  --demo-rail: #1b1c20;
+  --demo-line: #75634a;
+  --demo-focus: #ffda99;
+  font-family: PTS Demo Poiret, system-ui, sans-serif;
+  color-scheme: dark;
+}
+.theme-demo-sidebar { display: flex; flex-direction: column; gap: .4rem; padding: 1.15rem; background: var(--demo-rail); border-right: 1px solid var(--demo-line); }
+.theme-demo-sidebar strong { font: 800 1.2rem/1.2 system-ui, sans-serif; color: var(--demo-accent); margin: .25rem .55rem .55rem; }
+.theme-demo-sidebar button { background: transparent; padding: .45rem .55rem; border: 1px solid transparent; text-align: left; border-radius: 4px; }
+.theme-demo-sidebar button:is(:hover, [aria-current]) { border-color: var(--demo-line); color: var(--demo-accent); }
+.theme-demo-workspace { padding: clamp(1rem, 3vw, 2rem); min-width: 0; }
+.theme-demo-banner { display: block; width: 100%; height: clamp(5.5rem, 15vw, 9rem); object-fit: cover; filter: saturate(.8); border-bottom: 4px double var(--demo-accent); margin-bottom: 1rem; }
+.theme-demo-agenda { display: flex; align-items: center; gap: .9rem; margin-bottom: .9rem; }
+.theme-demo-agenda h3 { margin: 0; font-size: clamp(1.25rem, 3vw, 2rem); line-height: 1.15; }
+.theme-demo-agenda-copy > span { font-size: .83rem; }
+.theme-demo-day { color: var(--demo-accent); font: 600 clamp(2.6rem, 7vw, 5rem)/1 Georgia, serif; }
+.theme-demo-tasks { list-style: none; margin: 0; padding: 0; }
+.theme-demo-tasks li { display: flex; align-items: center; gap: .15rem; border-top: 1px solid var(--demo-line); }
+.theme-demo-check { padding: .5rem .35rem; display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.theme-demo-check input { accent-color: var(--demo-accent); width: 1rem; height: 1rem; margin: 0; cursor: pointer; }
+.theme-demo-task { display: flex; flex-direction: column; align-items: start; gap: .1rem; min-width: 0; flex: 1; background: transparent; border: 0; padding: .55rem .4rem; text-align: left; }
+.theme-demo-task:is(:hover, [aria-expanded=true]) { color: var(--demo-accent); }
+.theme-demo-task small { font-size: .78rem; opacity: .88; }
+.theme-demo-detail { margin-top: .75rem; border-left: 3px solid var(--demo-accent); padding: .5rem .8rem; }
+.theme-demo-detail h4, .theme-demo-detail p { margin: 0 0 .45rem; }
+[data-theme-preview=afisha] .theme-demo-detail h4 { font-family: PTS Demo Marck, cursive; font-size: 1.4rem; }
+.theme-demo-detail button { background: transparent; color: var(--demo-accent); border: 1px solid var(--demo-line); border-radius: 4px; padding: .4rem .55rem; }
+.theme-demo-window :focus-visible { outline: 2px solid var(--demo-focus); outline-offset: 2px; }
+.theme-demo-docs { display: inline-block; margin-top: .9rem; text-underline-offset: .2em; }
+.theme-demo-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 650px) {
+  .theme-demo-window { grid-template-columns: minmax(0, 1fr); }
+  .theme-demo-sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; border: 0; border-bottom: 1px solid var(--demo-line); padding: .55rem; gap: .25rem; }
+  .theme-demo-sidebar strong { margin: 0 .35rem; }
+  .theme-demo-sidebar button { padding: .4rem; }
+}

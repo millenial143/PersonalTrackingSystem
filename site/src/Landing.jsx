@@ -1,5 +1,6 @@
 import { Diagram } from './Diagram'
 import { Features } from './Features'
+import { ThemeDemo } from './ThemeDemo'
 import { nodes } from './architecture'
 import './landing.css'
 
@@ -22,6 +23,7 @@ export function Landing() {
         </header>
         <Diagram />
         <Features />
+        <ThemeDemo />
       </div>
     </main>
   )
