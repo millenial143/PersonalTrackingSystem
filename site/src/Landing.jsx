@@ -14,10 +14,10 @@ export function Landing() {
   return (
     <main className="landing landing-preview" onPointerMove={updateGlow}>
       <div className="frame">
-        <nav className="mast"><b>PTS</b><a href="#/docs/sync">Документация</a></nav>
+        <nav className="mast" aria-label="Основная навигация"><b>PTS</b><a href="#/docs/sync">Документация</a></nav>
         <header className="hero">
           <h1>Personal <br />Tracking System<span>.</span></h1>
-          <p>Хранилище задач и проектов, которое можно развернуть у себя. Ведите дела на компьютере и отправляйте голосовые записи с телефона на свой сервер.</p>
+          <p>Хранилище задач и проектов, которое можно развернуть у себя. Планируйте дела в Desktop и отправляйте голосовые записи с Android на свой сервер.</p>
         </header>
         <Diagram />
       </div>

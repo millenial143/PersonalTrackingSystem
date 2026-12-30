@@ -4,6 +4,9 @@
 
 body {
   margin:0;
+  background:#141c29;
+  color:#ccebf8;
+  color-scheme:dark;
   font:16px/1.5 system-ui,sans-serif;
 }
 
@@ -39,10 +42,7 @@ body {
   align-items:center;
   gap:16px;
   flex-wrap:wrap;
-}
-
-.mast {
-  border-bottom:1px solid;
+  border-bottom:1px solid #53697c;
   padding-bottom:14px;
 }
 
@@ -87,7 +87,9 @@ body {
 }
 
 .article h1 {
-  font:3.5rem Georgia;
+  font:500 clamp(2.4rem,6vw,4.2rem)/1.08 system-ui,sans-serif;
+  letter-spacing:-.04em;
+  overflow-wrap:anywhere;
 }
 
 @media(max-width:720px) {
@@ -103,3 +105,9 @@ body {
   display:none;
 }
 }
+
+.mast a:hover,.article a:hover { color:#91dcff; }
+
+:focus-visible { outline:2px solid #afe6ff; outline-offset:4px; }
+
+.article p { font-size:1.125rem; line-height:1.65; }
