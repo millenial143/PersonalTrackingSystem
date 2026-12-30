@@ -2,6 +2,7 @@ import {useEffect,useLayoutEffect,useId,useRef,useState} from 'react'
 import {groups,nodes,serviceTech} from './architecture'
 import './floating.css'
 
+const easeOut = progress => 1 - (1 - progress) ** 2
 const cluster=[['tls','sync','processor'],['asrtls','whisper'],['llmtls','api','ollama']]
 const layouts=[
  [[309,190],[492,258],[650,155]],
@@ -18,6 +19,28 @@ const journeys = {
 const names = Object.fromEntries(nodes.map(([id,name])=>[id,name]))
 export function Diagram(){
  const [count,setCount]=useState(1)
+ const [selected,setSelected]=useState(null)
+ const detail=useRef(null),trigger=useRef(null),stage=useRef(null)
+ const selectedNode=nodes.find(([id])=>id===selected)
+ function inspect(id,element){
+  trigger.current=element
+  setSelected(id)
+ }
+ function dismiss(){
+  setSelected(null)
+  trigger.current?.focus({preventScroll:true})
+ }
+ useLayoutEffect(()=>{
+  if(!selected||!detail.current||!trigger.current)return
+  const panel=detail.current, bounds=stage.current.getBoundingClientRect()
+  const anchor=trigger.current.getBoundingClientRect()
+  const below=anchor.bottom-bounds.top+8
+  const left=Math.max(0,Math.min(anchor.left-bounds.left,bounds.width-panel.offsetWidth))
+  const top=below+panel.offsetHeight<=bounds.height?below:Math.max(0,anchor.top-bounds.top-panel.offsetHeight-8)
+  panel.style.left=left+'px'
+  panel.style.top=top+'px'
+  panel.focus({preventScroll:true})
+ },[selected])
  const svg=useRef(null),pointer=useRef(null),target=useRef(null)
  const trip=useRef(null)
  const [status,setStatus]=useState('')
@@ -89,7 +112,7 @@ export function Diagram(){
    links.forEach((el,i)=>{
     const [from,to]=el.dataset.edge.split(' '), a=positions[from], b=positions[to]
     el.setAttribute('d',`M${a} L${b}`)
-    const phase=calm?.5:(t/2600+i*.23)%1
+    const phase=calm?.5:easeOut((t/2600+i*.23)%1)
     packets[i].setAttribute('cx',a[0]+(b[0]-a[0])*phase)
     packets[i].setAttribute('cy',a[1]+(b[1]-a[1])*phase)
    })
@@ -98,10 +121,11 @@ export function Diagram(){
     const from=run.route[run.step],to=run.route[run.step+1]
     const a=positions[from],b=positions[to]
     run.time+=dt
-    const phase=Math.min(1,run.time/.47)
+    const progress=Math.min(1,run.time/.47)
+    const phase=easeOut(progress)
     tracer.setAttribute('visibility',calm?'hidden':'visible')
     tracer.setAttribute('transform',`translate(${a[0]+(b[0]-a[0])*phase} ${a[1]+(b[1]-a[1])*phase})`)
-    if(phase===1){
+    if(progress===1){
      const length=Math.hypot(b[0]-a[0],b[1]-a[1])||1
      if(!calm){motion[to].vx+=(b[0]-a[0])*150/length;motion[to].vy+=(b[1]-a[1])*150/length}
      run.step++;run.time=0
@@ -121,7 +145,27 @@ export function Diagram(){
   root.addEventListener('start-request',refresh);refresh();media.addEventListener('change',refresh)
   return ()=>{root.removeEventListener('start-request',refresh);obs.disconnect();changes.disconnect();cancelAnimationFrame(frame);media.removeEventListener('change',refresh)}
  },[])
- return <section className="bubble-lab"><h2>Как связаны сервисы</h2><p>Оболочка показывает сервер, а узлы внутри — сервисы в Docker-контейнерах. Запустите пример, чтобы проследить запрос и ответ.</p><div className="bubble-controls"><nav aria-label="Размещение">{['Один сервер','Несколько серверов'].map((s,i)=><button key={s} aria-pressed={Boolean(i)===(count>1)} onClick={()=>setCount(i?3:1)}>{s}</button>)}{count>1&&<select aria-label="Количество серверов" value={count} onChange={e=>setCount(+e.target.value)}><option value="2">2 сервера</option><option value="3">3 сервера</option></select>}</nav><nav aria-label="Демонстрация запросов"><button onClick={()=>send('desktop')}>Запрос с Desktop</button><button onClick={()=>send('mobile')}>Запись с Android</button></nav></div><p className="request-status" role="status">{status}</p>
+ return <section className="bubble-lab" onKeyDown={event=>{
+  if(event.key==='Escape'&&selected){event.stopPropagation();dismiss()}
+ }}>
+  <h2>Как это работает</h2>
+  <div className="bubble-controls">
+   <div>
+    <p>Оболочка показывает сервер, а узлы внутри — сервисы в Docker-контейнерах.</p>
+    <nav aria-label="Размещение">{['Один сервер','Два сервера','Три сервера'].map((label,index)=>
+     <button key={label} type="button" aria-pressed={count===index+1} onClick={()=>setCount(index+1)}>{label}</button>
+    )}</nav>
+   </div>
+   <div className="demo-controls">
+    <p>Запустите пример, чтобы проследить запрос и ответ.</p>
+    <nav aria-label="Демонстрация запросов">
+     <button type="button" onClick={()=>send('desktop')}>Запрос с Desktop</button>
+     <button type="button" onClick={()=>send('mobile')}>Запись с Android</button>
+    </nav>
+    <p className="request-status" role="status">{status}</p>
+   </div>
+  </div>
+  <div className="bubble-stage" ref={stage}>
  <div className="bubble-scroll"><svg ref={svg} data-mode={count} viewBox="0 -103 850 598" aria-label="Устройства и серверные сервисы" onPointerLeave={()=>pointer.current=null} onPointerMove={e=>{if(e.pointerType==='mouse')pointer.current=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.current.getScreenCTM().inverse())}}>
  <defs><radialGradient id={'halo'+uid}><stop stopColor="#fffbb8"/><stop offset=".25" stopColor="#ffed79" stopOpacity=".9"/><stop offset=".58" stopColor="#ffd65a" stopOpacity=".36"/><stop offset="1" stopColor="#ffcf40" stopOpacity="0"/></radialGradient><filter id={'goo'+uid} x="-35%" y="-50%" width="170%" height="200%"><feGaussianBlur stdDeviation="11"/><feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 19 -8"/></filter><radialGradient id={'fluid'+uid} cx="35%" cy="24%" r="80%"><stop stopColor="var(--gleam)"/><stop offset=".74" stopColor="var(--deep)"/><stop offset="1" stopColor="var(--rim)"/></radialGradient></defs>
  <g filter={'url(#goo'+uid+')'}>{cluster.map(([id])=><ellipse key={id} className="membrane" rx="123" ry="122" fill={'url(#fluid'+uid+')'}/>)}</g>
@@ -130,5 +174,15 @@ export function Diagram(){
  {groups[0][2].map(([a,b])=><circle key={a+b} className="packet" r="2.2"/>)}
  {['Задачи','Речь','Текст'].map(s=><g className="cluster-label" key={s}><path d={icons.server} transform="translate(-25 -4) scale(.7)"/><text x="5">{s}</text></g>)}
  <g className="request-tracer" visibility="hidden"><circle r="13" fill={'url(#halo'+uid+')'}/><circle r="2" fill="#ffffdf"/></g>
- {nodes.map(([id,name])=><a key={id} href={'#/docs/'+id}><g data-node={id}><rect x="-49" y="-16" width="98" height="32" rx="13"/>{icons[id]&&<path d={icons[id]} transform="translate(-35 0) scale(.8)"/>}<text x={icons[id]?8:0} y={serviceTech[id]?-1:4}>{name}</text>{serviceTech[id]&&<text className="service-tech" y="11">{serviceTech[id]}</text>}</g></a>)}</svg></div></section>
+ {nodes.map(([id,name])=><a key={id} role="button" href={'#/docs/'+id} aria-label={name} aria-expanded={selected===id} aria-controls={selected===id?'service-'+uid:undefined} onClick={event=>{event.preventDefault();inspect(id,event.currentTarget)}} onKeyDown={event=>{if(event.key===' '){event.preventDefault();inspect(id,event.currentTarget)}}}><g data-node={id}><rect x="-49" y="-16" width="98" height="32" rx="13"/>{icons[id]&&<path d={icons[id]} transform="translate(-35 0) scale(.8)"/>}<text x={icons[id]?8:0} y={serviceTech[id]?-1:4}>{name}</text>{serviceTech[id]&&<text className="service-tech" y="11">{serviceTech[id]}</text>}</g></a>)}</svg></div>
+  {selectedNode&&<aside ref={detail} id={'service-'+uid} className="service-detail" tabIndex={-1} aria-labelledby={'service-name-'+uid}>
+   <div className="service-detail-heading">
+    <h3 id={'service-name-'+uid}>{selectedNode[1]}</h3>
+    <button type="button" onClick={dismiss}>Закрыть</button>
+   </div>
+   <p>{selectedNode[2]}</p>
+   <a href={'#/docs/'+selected}>Страница в документации</a>
+  </aside>}
+  </div>
+ </section>
 }

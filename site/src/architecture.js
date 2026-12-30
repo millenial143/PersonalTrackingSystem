@@ -19,7 +19,7 @@ export const nodes = groups[0][1]
 
 export const serviceTech = {
   desktop: 'Tauri · React',
-  mobile: 'Kotlin · Android',
+  mobile: 'Kotlin',
   tls: 'Go',
   sync: 'Rust · SQLite',
   asrtls: 'Go',

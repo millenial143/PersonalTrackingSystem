@@ -1,4 +1,5 @@
 import { Diagram } from './Diagram'
+import { Features } from './Features'
 import { nodes } from './architecture'
 import './landing.css'
 
@@ -20,6 +21,7 @@ export function Landing() {
           <p>Хранилище задач и проектов, которое можно развернуть у себя. Планируйте дела в Desktop и отправляйте голосовые записи с Android на свой сервер.</p>
         </header>
         <Diagram />
+        <Features />
       </div>
     </main>
   )
