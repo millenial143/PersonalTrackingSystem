@@ -9,6 +9,7 @@ const layouts=[
  [[260,195],[562,357],[660,35]]
 ]
 const offsets=[[-24,-59],[22,0],[-21,59]]
+const taskOffsets=[[-55,-12],[4,53],[51,-54]]
 const icons={desktop:'M-8 -7h16v10H-8z M0 3v4 M-5 7H5',mobile:'M-5 -9h10v18H-5z M-1 6h2',server:'M-8 -8h16v6H-8z M-8 1h16v6H-8z'}
 const journeys = {
  desktop: ['desktop','tls','sync','tls','desktop'],
@@ -53,7 +54,8 @@ export function Diagram(){
     const bob=calm?0:Math.sin(t/1600+i)*3.2
     for(const el of [blobs[i],rings[i]])el.setAttribute('transform',`translate(${x} ${y+bob})`)
     labels[i].setAttribute('transform',`translate(${x-(i===1?18:0)} ${y+bob+88})`)
-    cluster[i].forEach((id,j)=>{positions[id]=[x+offsets[j][0],y+bob+offsets[j][1]]})
+    const anchors=i===0?taskOffsets:offsets
+    cluster[i].forEach((id,j)=>{positions[id]=[x+anchors[j][0],y+bob+anchors[j][1]]})
     return [x,y]
    })
    const entries=Object.entries(positions)
