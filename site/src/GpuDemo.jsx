@@ -207,14 +207,9 @@ export function GpuDemo({ concept }) {
     }, 1350)
     return () => clearInterval(timer)
   }, [auto, drained])
-  return <div ref={board} className={'gpu-board gpu-layout-' + variant}>
+  return <>
+  <div ref={board} className={'gpu-board gpu-layout-' + variant}>
     {flights.map(([item, direction]) => <Flight key={item.id + '-' + direction} active={item} direction={direction} board={board} />)}
-    <div className="gpu-controls">
-      <div role="group" aria-label="Режим обработки">
-        {['shared', 'default'].map(mode => <button key={mode} type="button" aria-pressed={mode === state.mode} onClick={() => mode !== state.mode && dispatch({ type: 'mode', mode })}>{mode === 'shared' ? 'Shared' : 'Default'}</button>)}
-      </div>
-      {!concept && <label>Вариант <select value={picked} onChange={event => choose(Number(event.target.value))}>{layouts.map((name, index) => <option key={name} value={index}>{name}</option>)}</select></label>}
-    </div>
     <p className="gpu-explain">{shared ? 'Sync фиксирует пакет записей для Whisper, затем собирает пакет для обработки текста. Новые записи ждут следующего раунда.' : 'В этой демонстрации Default показывает параллельную работу Whisper и Ollama на независимых ресурсах. Каждый сервис берёт свою следующую запись из очереди.'}</p>
     <section className="gpu-sync" aria-label="Очередь Sync">
       <header><h3>Sync <span>{state.queue.length} в очереди</span></h3>
@@ -248,6 +243,13 @@ export function GpuDemo({ concept }) {
     </section>
     <div className="gpu-status"><p role="status">{state.message}</p><small>Готово: {state.completedCount}</small></div>
   </div>
+  <div className="gpu-controls">
+    <div role="group" aria-label="Режим обработки">
+      {['shared', 'default'].map(mode => <button key={mode} type="button" aria-pressed={mode === state.mode} onClick={() => mode !== state.mode && dispatch({ type: 'mode', mode })}>{mode === 'shared' ? 'Shared' : 'Default'}</button>)}
+    </div>
+    {!concept && <label>Вариант <select value={picked} onChange={event => choose(Number(event.target.value))}>{layouts.map((name, index) => <option key={name} value={index}>{name}</option>)}</select></label>}
+  </div>
+  </>
 }
 
 export function GpuSection({ children }) {
