@@ -83,6 +83,7 @@ function Glyph({ id }) {
 function Scene({ paused, updates, panel, onStatus }) {
   const svg = useRef(null)
   const shell = useId()
+  const hoverGlow = useId()
   const elapsed = useRef({ motion: 0, cycle: 0 })
   const settings = useRef({ paused, updates })
   useEffect(() => {
@@ -201,6 +202,11 @@ function Scene({ paused, updates, panel, onStatus }) {
         <stop offset=".48" stopColor="var(--landing-panel-raised)" />
         <stop offset="1" stopColor="var(--landing-panel)" />
       </radialGradient>
+      <radialGradient id={hoverGlow}>
+        <stop offset=".52" stopColor="var(--accent)" stopOpacity="0" />
+        <stop offset=".68" stopColor="var(--accent)" stopOpacity=".31" />
+        <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
+      </radialGradient>
     </defs>
     <g className="agent-orbits" transform={`translate(${core})`}>
       {orbitGuides.map(guide => <ellipse key={guide.rx} {...guide} />)}
@@ -222,12 +228,14 @@ function Scene({ paused, updates, panel, onStatus }) {
       <text y="22">Агент</text>
     </g>
     <g data-planet="read" className="agent-node agent-file-node" transform={transform(point(0, 0))}>
+      <circle className="agent-pair-halo" fill={`url(#${hoverGlow})`} r="44" />
       <circle className="agent-node-light" fill={`url(#${shell})`} r="28" />
       <g className="agent-glyph" transform="translate(0 -10)"><Glyph id="read" /></g>
       <text y="11" textLength="43" lengthAdjust="spacingAndGlyphs">AGENTS.md</text>
     </g>
     {actions.map(({ id, label }, index) => <g key={id} data-planet={id} className="agent-node"
       transform={transform(point(index + 1, 0))}>
+      <circle className="agent-pair-halo" fill={`url(#${hoverGlow})`} r="39" />
       <circle className="agent-node-light" fill={`url(#${shell})`} r="25" />
       <g className="agent-glyph" transform="translate(0 -10)"><Glyph id={id} /></g>
       <text y="10" textLength={id === 'github' ? 35 : undefined} lengthAdjust="spacingAndGlyphs">{label}</text>
@@ -243,7 +251,7 @@ export function AgentDemo() {
 
   return <section className="agent-demo" aria-label="Демонстрация работы агента">
     <div className="agent-workspace">
-      <fieldset ref={panel} className="agent-module">
+      <fieldset ref={panel} className="agent-module" tabIndex={0}>
         <legend>Модуль AGENTS.md</legend>
         {actions.map(action => <label key={action.id} data-rule={action.id}>
           <input type="checkbox" checked={updates[action.id]?.enabled ?? true} onChange={event => {
