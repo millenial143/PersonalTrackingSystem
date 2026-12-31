@@ -1,19 +1,47 @@
-.bubble-lab{--gleam:#478da6;--deep:#25455e;--rim:#53aabd;--light:#a4f6ff;padding-block:22px;border-top:1px solid #53697c}.bubble-lab h2{margin:0 0 16px;font:500 clamp(25px,3vw,42px)/1.1 system-ui}.bubble-controls nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.bubble-scroll{overflow:auto}.bubble-scroll svg{display:block;width:100%;min-width:680px;max-height:590px}.bubble-lab text{text-anchor:middle;fill:#e9f8ff;font:600 11px system-ui}.cluster-label text{letter-spacing:.07em}.bubble-lab a rect{fill:#152f45;stroke:#84bacb}.bubble-lab a path,.cluster-label path{fill:none;stroke:#ecfaff;stroke-width:1.6}.bubble-wire,.shell-line ellipse{stroke:#8bc5da;fill:none;stroke-width:1;opacity:.72}.shell-line{opacity:.13}.packet{fill:var(--light)}
+.bubble-lab {
+  --gleam: #478da6;
+  --deep: #25455e;
+  --rim: #53aabd;
+  --light: #a4f6ff;
+  padding-block: clamp(.85rem, 1.65vw, 1.35rem);
+  border-top: 1px solid #53697c;
+}
+.bubble-lab h2 {
+  margin: 0 0 .7rem;
+  font: 500 clamp(1.65rem, 3.2vw, 2.6rem)/1.12 system-ui;
+}
+.bubble-controls nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.bubble-scroll {
+  overflow: auto;
+  scrollbar-color: #4e7486 #162533;
+}
+.bubble-scroll svg {
+  display: block;
+  width: 100%;
+  min-width: 680px;
+  max-height: calc(740px * 455 / 598);
+}
+.bubble-lab text{text-anchor:middle;fill:#e9f8ff;font:600 11px system-ui}.cluster-label text{letter-spacing:.07em}.bubble-lab a rect{fill:#152f45;stroke:#84bacb}.bubble-lab a path,.cluster-label path{fill:none;stroke:#ecfaff;stroke-width:1.6}.bubble-wire,.shell-line ellipse{stroke:#8bc5da;fill:none;stroke-width:1;opacity:.72}.shell-line{opacity:.13}.packet{fill:var(--light)}
 .request-tracer{pointer-events:none}
 .bubble-lab .service-tech{font:500 8.5px system-ui;fill:#b8d5df}
 .request-status{min-height:1.45em;margin:.4rem 0;color:#ffefb0;font-size:.85rem}
 
-.bubble-scroll svg{max-height:740px}.bubble-controls :is(button,select):focus-visible{outline:2px solid #fff3ac;outline-offset:3px}.bubble-scroll{scrollbar-color:#4e7486 #162533}
+.bubble-controls button:focus-visible { outline: 2px solid #fff3ac; outline-offset: 3px; }
 
 .bubble-controls {
   align-items: start;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   justify-content: stretch;
-  gap: 18px 32px;
+  gap: .55rem 2rem;
+  margin-bottom: .65rem;
 }
-.bubble-controls p { margin: 0 0 8px; }
-.bubble-controls .request-status { margin: 8px 0 0; color: var(--accent); }
+.bubble-controls p { margin: 0 0 .35rem; }
+.bubble-controls .request-status { margin: .25rem 0 0; color: var(--accent); }
+@media (width > 700px) {
+  .demo-controls { text-align: end; }
+  .demo-controls nav { justify-content: flex-end; }
+}
 .bubble-controls button,
 .service-detail button {
   color: var(--ink);

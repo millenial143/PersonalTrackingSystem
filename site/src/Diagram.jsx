@@ -7,7 +7,7 @@ const cluster=[['tls','sync','processor'],['asrtls','whisper'],['llmtls','api','
 const layouts=[
  [[309,190],[492,258],[650,155]],
  [[258,193],[550,252],[694,146]],
- [[260,195],[562,357],[660,35]]
+ [[231,180],[491,270],[710,102]]
 ]
 const offsets=[[-24,-59],[22,0],[-21,59]]
 const taskOffsets=[[-55,-12],[4,53],[51,-54]]
@@ -166,7 +166,7 @@ export function Diagram(){
    </div>
   </div>
   <div className="bubble-stage" ref={stage}>
- <div className="bubble-scroll"><svg ref={svg} data-mode={count} viewBox="0 -103 850 598" aria-label="Устройства и серверные сервисы" onPointerLeave={()=>pointer.current=null} onPointerMove={e=>{if(e.pointerType==='mouse')pointer.current=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.current.getScreenCTM().inverse())}}>
+ <div className="bubble-scroll"><svg ref={svg} data-mode={count} viewBox="0 -42 850 455" aria-label="Устройства и серверные сервисы" onPointerLeave={()=>pointer.current=null} onPointerMove={e=>{if(e.pointerType==='mouse')pointer.current=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.current.getScreenCTM().inverse())}}>
  <defs><radialGradient id={'halo'+uid}><stop stopColor="#fffbb8"/><stop offset=".25" stopColor="#ffed79" stopOpacity=".9"/><stop offset=".58" stopColor="#ffd65a" stopOpacity=".36"/><stop offset="1" stopColor="#ffcf40" stopOpacity="0"/></radialGradient><filter id={'goo'+uid} x="-35%" y="-50%" width="170%" height="200%"><feGaussianBlur stdDeviation="11"/><feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 19 -8"/></filter><radialGradient id={'fluid'+uid} cx="35%" cy="24%" r="80%"><stop stopColor="var(--gleam)"/><stop offset=".74" stopColor="var(--deep)"/><stop offset="1" stopColor="var(--rim)"/></radialGradient></defs>
  <g filter={'url(#goo'+uid+')'}>{cluster.map(([id])=><ellipse key={id} className="membrane" rx="123" ry="122" fill={'url(#fluid'+uid+')'}/>)}</g>
  {cluster.map(([id])=><g key={id} className="shell-line"><ellipse rx="87" ry="94"/><ellipse rx="75" ry="87"/></g>)}

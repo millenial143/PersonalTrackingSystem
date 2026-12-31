@@ -7,7 +7,7 @@ const tickMs = 320
 const collapseMs = tickMs * 3 * .24 * 4
 const travelMs = tickMs * 3 * .76
 const flightTicks = Math.ceil((collapseMs + travelMs) / tickMs)
-const pauseTicks = 3
+const pauseTicks = 1
 const serviceTicks = { asr: 6, llm: 7 }
 const stage = { asr: 'Распознавание', llm: 'Обработка текста' }
 const job = id => ({ id, stage: 'asr' })
@@ -59,7 +59,7 @@ function update(state, action) {
     next = {
       ...next,
       active: { ...next.active, [stage]: null },
-      nextDispatch: { ...next.nextDispatch, [stage]: time + pauseTicks + 1 },
+      nextDispatch: { ...next.nextDispatch, [stage]: time + pauseTicks },
       batch: next.batch.filter(item => item !== id),
       queue: stage === 'asr' ? [...next.queue, { id, stage: 'llm' }].sort((a, b) => a.id - b.id) : next.queue,
       completed: stage === 'llm' ? [id, ...next.completed].slice(0, 3) : next.completed,
@@ -208,9 +208,15 @@ export function GpuDemo({ concept }) {
     return () => clearInterval(timer)
   }, [auto, drained])
   return <>
+  <p className="gpu-explain">{shared ? 'Sync сначала отправляет пачку в Whisper, затем на обработку текста. Новые записи ждут следующего раунда.' : 'В демо Whisper и Ollama работают параллельно. Каждый сервис берёт следующую запись для своего этапа.'}</p>
+  <div className="gpu-controls">
+    {!concept && <label>Вариант <select value={picked} onChange={event => choose(Number(event.target.value))}>{layouts.map((name, index) => <option key={name} value={index}>{name}</option>)}</select></label>}
+    <div className="gpu-mode-tabs" role="group" aria-label="Режим обработки">
+      {['shared', 'default'].map(mode => <button key={mode} type="button" aria-pressed={mode === state.mode} onClick={() => mode !== state.mode && dispatch({ type: 'mode', mode })}>{mode === 'shared' ? 'Shared' : 'Default'}</button>)}
+    </div>
+  </div>
   <div ref={board} className={'gpu-board gpu-layout-' + variant}>
     {flights.map(([item, direction]) => <Flight key={item.id + '-' + direction} active={item} direction={direction} board={board} />)}
-    <p className="gpu-explain">{shared ? 'Sync фиксирует пакет записей для Whisper, затем собирает пакет для обработки текста. Новые записи ждут следующего раунда.' : 'В этой демонстрации Default показывает параллельную работу Whisper и Ollama на независимых ресурсах. Каждый сервис берёт свою следующую запись из очереди.'}</p>
     <section className="gpu-sync" aria-label="Очередь Sync">
       <header><h3>Sync <span>{state.queue.length} в очереди</span></h3>
         <div className="gpu-actions"><button type="button" disabled={state.queue.length >= 24} onClick={() => dispatch({ type: 'add' })}>+ Добавить запись</button><button type="button" onClick={() => setAuto(!auto)}>{auto ? 'Пауза автоподачи' : 'Включить автоподачу'}</button></div>
@@ -241,13 +247,9 @@ export function GpuDemo({ concept }) {
       </article> : <p className="gpu-independent">Независимые ресурсы</p>}
       <Service kind="llm" active={state.active.llm} moving={inFlight(state.active.llm, state.tick)} />
     </section>
-    <div className="gpu-status"><p role="status">{state.message}</p><small>Готово: {state.completedCount}</small></div>
-  </div>
-  <div className="gpu-controls">
-    <div role="group" aria-label="Режим обработки">
-      {['shared', 'default'].map(mode => <button key={mode} type="button" aria-pressed={mode === state.mode} onClick={() => mode !== state.mode && dispatch({ type: 'mode', mode })}>{mode === 'shared' ? 'Shared' : 'Default'}</button>)}
+    <div className={variant === 4 ? 'gpu-status gpu-status-scope' : 'gpu-status'}>
+      <p role="status">{state.message}</p><small>Готово: {state.completedCount}</small>
     </div>
-    {!concept && <label>Вариант <select value={picked} onChange={event => choose(Number(event.target.value))}>{layouts.map((name, index) => <option key={name} value={index}>{name}</option>)}</select></label>}
   </div>
   </>
 }
