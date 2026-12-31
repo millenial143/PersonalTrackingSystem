@@ -88,7 +88,6 @@
 .gpu-signals i.on { animation-duration: .45s; }
 @media (prefers-reduced-motion: reduce) {
   .gpu-flight { display: none; }
-  .gpu-jobs li[data-flight-slot] { visibility: visible; }
 }
 .gpu-flight.gpu-motion-1 { border-radius: 2rem; background: #fff3cc; }
 .gpu-flight.gpu-motion-2 { border-radius: 0; background: #ffdab1; font-family: ui-monospace, monospace; }

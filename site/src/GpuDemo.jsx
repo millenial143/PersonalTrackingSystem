@@ -189,7 +189,7 @@ export function GpuDemo({ concept }) {
   const shared = state.mode === 'shared'
   const board = useRef(null)
   const active = Object.values(state.active).filter(Boolean)
-  const flights = active.map(item => [item, inFlight(item, state.tick)])
+  const flights = active.map(item => [item, inFlight(item, state.tick)]).filter(([, direction]) => direction)
   const rows = [...state.queue, ...flights.map(([item, direction]) => ({
     ...item, lane: direction === 'return' ? item.stage === 'asr' ? 'llm' : 'done' : item.stage, direction,
   })), ...state.completed.map(id => ({ id, lane: 'done' }))].sort((a, b) => b.id - a.id)
@@ -208,7 +208,7 @@ export function GpuDemo({ concept }) {
     return () => clearInterval(timer)
   }, [auto, drained])
   return <div ref={board} className={'gpu-board gpu-layout-' + variant}>
-    {flights.map(([item, direction]) => direction && <Flight key={item.id + '-' + direction} active={item} direction={direction} board={board} />)}
+    {flights.map(([item, direction]) => <Flight key={item.id + '-' + direction} active={item} direction={direction} board={board} />)}
     <div className="gpu-controls">
       <div role="group" aria-label="Режим обработки">
         {['shared', 'default'].map(mode => <button key={mode} type="button" aria-pressed={mode === state.mode} onClick={() => mode !== state.mode && dispatch({ type: 'mode', mode })}>{mode === 'shared' ? 'Shared' : 'Default'}</button>)}
