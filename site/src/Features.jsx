@@ -1,4 +1,4 @@
-import agentsArt from './assets/feature-agents.webp'
+import { AgentDemo } from './AgentDemo'
 import serverArt from './assets/feature-server.webp'
 import voiceArt from './assets/feature-voice.webp'
 import diaryArt from './assets/feature-diary.webp'
@@ -10,7 +10,7 @@ const topics = [
     title: 'Работа с агентами',
     paragraphs: [
       'Подключите агента через MCP. Он сможет читать, создавать и обновлять задачи в проектах, к которым вы дали ему доступ.',
-      'Возьмите готовый модуль с правилами трекера и добавьте свои: команды сборки, проверки и порядок работы. PTS собирает AGENTS.md из выбранных модулей, а общие инструкции можно подключить к нескольким проектам.',
+      'PTS собирает AGENTS.md из модулей. Добавьте команды сборки и проверок и используйте правила в разных проектах.',
     ],
     links: [['Подключить агента', 'README.md#подключение-агента-через-mcp'], ['Собрать AGENTS.md', 'docs/AGENTS_MODULES.md']],
   },
@@ -43,28 +43,29 @@ const topics = [
   },
 ]
 
-const illustrations = { agents: agentsArt, server: serverArt, voice: voiceArt, diary: diaryArt }
+const illustrations = { server: serverArt, voice: voiceArt, diary: diaryArt }
 const repo = 'https://github.com/millenial143/PersonalTrackingSystem/blob/develop/'
 
 function Feature({ topic }) {
   return (
     <article className="feature-item" id={'feature-' + topic.id}>
       <div className="feature-copy">
-        <h3>{topic.title}</h3>
-        {topic.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+        <h2>{topic.title}</h2>
+        <div className="feature-description">
+          {topic.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+        </div>
         <div className="feature-links">{topic.links.map(([label, path]) => <a key={path} href={repo + path}>{label} ↗</a>)}</div>
       </div>
-      <img className="feature-art" src={illustrations[topic.id]} width={560} height={390} loading="lazy" decoding="async" alt="" />
+      {topic.id === 'agents' ? (
+        <div className="agent-preview"><AgentDemo /></div>
+      ) : <img className="feature-art" src={illustrations[topic.id]} width={560} height={390} loading="lazy" decoding="async" alt="" />}
     </article>
   )
 }
 
 export function Features() {
   return (
-    <section className="feature-section" aria-labelledby="features-title">
-      <header className="feature-header">
-        <h2 id="features-title">Возможности PTS</h2>
-      </header>
+    <section className="feature-section" aria-label="Возможности PTS">
       <div className="feature-list">
         {topics.map(topic => <Feature key={topic.id} topic={topic} />)}
       </div>
