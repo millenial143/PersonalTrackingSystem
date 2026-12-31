@@ -14,6 +14,31 @@
         "role": "primary",
         "displayName": "Фиолетовый акцент «Орбиты»",
         "canonical": "#59439a"
+      },
+      "landing-background": {
+        "role": "neutral",
+        "displayName": "Фон лендинга",
+        "canonical": "#141c29"
+      },
+      "landing-dark-panel": {
+        "role": "secondary",
+        "displayName": "Тёмные панели демонстраций и выбранная кнопка числа серверов",
+        "canonical": "#131d2b"
+      },
+      "landing-service": {
+        "role": "secondary",
+        "displayName": "Синий цвет сервисов на схеме",
+        "canonical": "#152f45"
+      },
+      "landing-text": {
+        "role": "neutral",
+        "displayName": "Основной текст лендинга",
+        "canonical": "#ccebf8"
+      },
+      "landing-accent": {
+        "role": "primary",
+        "displayName": "Выбор, фокус и сигналы лендинга",
+        "canonical": "#ffefb0"
       }
     }
   },
@@ -28,6 +53,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "748a1f5092b2067565728fbf46170ed4261c526f2254e79553522cebc2578954"
+    "digest": "1e1af7f26863a6419e9b9c465886d9783d719f9343a7d71b6d46783e461f7341"
   }
 }

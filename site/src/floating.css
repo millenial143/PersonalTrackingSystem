@@ -21,7 +21,7 @@
   min-width: 680px;
   max-height: calc(740px * 455 / 598);
 }
-.bubble-lab text{text-anchor:middle;fill:#e9f8ff;font:600 11px system-ui}.cluster-label text{letter-spacing:.07em}.bubble-lab a rect{fill:#152f45;stroke:#84bacb}.bubble-lab a path,.cluster-label path{fill:none;stroke:#ecfaff;stroke-width:1.6}.bubble-wire,.shell-line ellipse{stroke:#8bc5da;fill:none;stroke-width:1;opacity:.72}.shell-line{opacity:.13}.packet{fill:var(--light)}
+.bubble-lab text{text-anchor:middle;fill:#e9f8ff;font:600 11px system-ui}.cluster-label text{letter-spacing:.07em}.bubble-lab a rect{fill:var(--landing-service);stroke:#84bacb}.bubble-lab a path,.cluster-label path{fill:none;stroke:#ecfaff;stroke-width:1.6}.bubble-wire,.shell-line ellipse{stroke:#8bc5da;fill:none;stroke-width:1;opacity:.72}.shell-line{opacity:.13}.packet{fill:var(--light)}
 .request-tracer,.request-tail{pointer-events:none}
 .request-tail{fill:none;stroke-width:1.8;stroke-linecap:round}
 .bubble-lab .service-tech{font:500 8.5px system-ui;fill:#b8d5df}
@@ -56,10 +56,14 @@
   cursor: pointer;
   transition: background-color var(--interaction), color var(--interaction), border-color var(--interaction);
 }
-.bubble-controls button[aria-pressed=true] { color:var(--accent); background:#101b29; border-color:var(--accent); }
+.bubble-controls button[aria-pressed=true] {
+  color:var(--accent);
+  background:var(--landing-dark-panel);
+  border-color:var(--accent);
+}
 .bubble-controls button:is(:hover,:focus-visible),
 .service-detail button:is(:hover,:focus-visible) {
-  color: var(--paper);
+  color: var(--landing-service);
   background: var(--accent);
   border-color: var(--accent);
 }

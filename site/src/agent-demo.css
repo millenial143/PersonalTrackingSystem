@@ -1,5 +1,5 @@
 .agent-preview { width: 100%; min-width: 0; }
-.agent-demo { --agent-muted: #afd0e3; --agent-line: #52718d; isolation: isolate; color: var(--ink); text-align: left; }
+.agent-demo { --agent-muted: var(--landing-muted); --agent-line: var(--landing-edge); isolation: isolate; color: var(--ink); text-align: left; }
 .agent-workspace {
   display: grid;
   grid-template-columns: minmax(12rem, 1fr) minmax(0, 4fr);
@@ -16,8 +16,8 @@
   min-width: 0;
   margin: 0;
   padding: .65rem .85rem .75rem;
-  background: #142438;
-  border: 1px solid #52718d;
+  background: var(--landing-dark-panel);
+  border: 1px solid var(--landing-edge);
   border-radius: .65rem;
 }
 .agent-module legend { padding-inline: .3rem; color: var(--agent-muted); font: .85rem ui-monospace, monospace; }
@@ -38,14 +38,14 @@
   padding: .5rem .85rem;
   font: inherit;
   color: var(--ink);
-  background: #192f46;
-  border: 1px solid #6f98b4;
+  background: var(--landing-panel-raised);
+  border: 1px solid var(--landing-edge);
   border-radius: .55rem;
   cursor: pointer;
   transition: color var(--interaction), background var(--interaction);
 }
 .agent-task button { min-width: 7.5rem; }
-.agent-task button:hover { background: var(--accent); color: #141c29; }
+.agent-task button:hover { background: var(--accent); color: var(--landing-service); }
 .agent-demo :is(button,input):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .agent-task p { margin: 0; }
 .agent-task .agent-status { color: var(--agent-muted); font-size: .86rem; }
@@ -115,7 +115,7 @@
   overflow: visible;
   pointer-events: none;
 }
-.agent-orbits { fill: none; stroke: #6189a4; stroke-opacity: .38; stroke-dasharray: 2 6; }
+.agent-orbits { fill: none; stroke: #83b9cc; stroke-opacity: .4; stroke-dasharray: 2 6; }
 .agent-orbits ellipse:first-child { stroke-dasharray: 0; stroke-opacity: .26; }
 .agent-orbits ellipse:nth-child(3) { stroke-dasharray: 1 4; }
 .agent-link, .agent-module-link { fill: none; stroke: var(--agent-line); stroke-width: 1.2; stroke-dasharray: 3 6; transition: opacity var(--interaction); }
@@ -123,9 +123,9 @@
 .agent-packet, .agent-module-pulse, .agent-module-link { opacity: 0; transition: opacity var(--interaction); }
 .agent-packet, .agent-module-pulse { fill: #fff9db; filter: drop-shadow(0 0 3px #ffd65c) drop-shadow(0 0 7px #ffd65cef); }
 .agent-orbit-map [data-visible="true"] { opacity: 1; }
-.agent-node-light { stroke: #41647f; stroke-width: .8; }
-.agent-core-halo { fill: none; stroke: #78a7c3; stroke-opacity: .6; }
-.agent-core-rotor { fill: none; stroke: #9dc9e3; stroke-width: 1.5; }
+.agent-node-light { stroke: var(--landing-edge); stroke-width: .8; }
+.agent-core-halo { fill: none; stroke: #94c7d8; stroke-opacity: .6; }
+.agent-core-rotor { fill: none; stroke: #b0dceb; stroke-width: 1.5; }
 .agent-glyph { fill: none; stroke: #d7efff; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .agent-orbit-map text { fill: var(--ink); text-anchor: middle; font-size: 12px; font-weight: 650; }
 .agent-file-node text { font-size: 10px; }

@@ -3,7 +3,8 @@ import './gpu-demo.css'
 
 const layouts = ['Пульт', 'Табло', 'Терминал', 'Конвейер', 'Осциллограмма']
 const service = { asr: 'Whisper', llm: 'Ollama' }
-const tickMs = 320
+const playbackRate = 1.5
+const tickMs = 320 / playbackRate
 const collapseMs = tickMs * 3 * .24 * 4
 const travelMs = tickMs * 3 * .76
 const flightTicks = Math.ceil((collapseMs + travelMs) / tickMs)
@@ -121,7 +122,7 @@ function GpuValue({ name, value, comma }) {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const animation = element.current.animate(
       [{ color: 'var(--accent)', background: '#ffefb038' }, { color: 'inherit', background: 'transparent' }],
-      { duration: 720, easing: 'ease-out' },
+      { duration: 720 / playbackRate, easing: 'ease-out' },
     )
     return () => animation.cancel()
   }, [value])
@@ -154,6 +155,12 @@ function Flight({ active, direction, board }) {
     const duration = tickMs * flightTicks
     const split = collapseMs / duration
     const labelFade = split * Math.min(.65, .8 * (origin.width - labelWidth) / Math.max(origin.width - compactWidth, 1))
+    const fadeDistance = Math.max(.12, Math.min(
+      .32,
+      (target.width - compactWidth) / (2 * Math.max(Math.abs(dx), 1)),
+      (target.height - origin.height) / (2 * Math.max(Math.abs(dy), 1)),
+    ))
+    const fadeStart = 1 - fadeDistance
     const glow = {
       backgroundColor: 'var(--accent)',
       color: '#172131',
@@ -161,9 +168,10 @@ function Flight({ active, direction, board }) {
       boxShadow: '0 0 1.3rem #fff1a8c9',
     }
     const frames = [
-      { transform: 'translate(0,0)', width: origin.width + 'px', offset: 0 },
-      { ...glow, transform: `translate(${inset}px,0)`, width: compact.width, borderRadius: compact.borderRadius, offset: split },
-      { ...glow, ...compact, transform: `translate(${dx + inset}px,${dy}px)`, offset: 1 },
+      { transform: 'translate(0,0)', width: origin.width + 'px', opacity: 1, offset: 0 },
+      { ...glow, ...compact, transform: `translate(${inset}px,0)`, opacity: 1, offset: split },
+      { ...glow, ...compact, transform: `translate(${inset + dx * fadeStart}px,${dy * fadeStart}px)`, opacity: 1, offset: split + (1 - split) * fadeStart },
+      { ...glow, ...compact, transform: `translate(${dx + inset}px,${dy}px)`, opacity: 0, offset: 1 },
     ]
     const timing = { duration, direction: direction === 'return' ? 'reverse' : 'normal', fill: 'both', easing: 'ease-in-out' }
     const motionAnimation = el.animate(frames, timing)
@@ -207,7 +215,7 @@ export function GpuDemo({ concept }) {
     if (!auto || !drained) return
     const timer = setInterval(() => {
       if (!document.hidden && board.current?.getClientRects().length) dispatch({ type: 'replenish' })
-    }, 1350)
+    }, 1350 / playbackRate)
     return () => clearInterval(timer)
   }, [auto, drained])
   return <>
@@ -258,7 +266,7 @@ export function GpuDemo({ concept }) {
 }
 
 export function GpuSection({ children }) {
-  return <section className="gpu-section" aria-labelledby="gpu-title">
+  return <section className="gpu-section" aria-labelledby="gpu-title" style={{ '--gpu-time-scale': 1 / playbackRate }}>
     <h2 id="gpu-title">Режим Shared GPU</h2>
     <p className="gpu-lead">Одна видеокарта для распознавания речи и обработки текста. Добавьте записи и сравните, как Sync отправляет их в двух режимах.</p>
     {children}

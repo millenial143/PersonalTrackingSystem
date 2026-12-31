@@ -197,9 +197,9 @@ function Scene({ paused, updates, panel, onStatus }) {
   return <svg ref={svg} className="agent-orbit-map" viewBox="0 0 780 625" aria-hidden="true">
     <defs>
       <radialGradient id={shell} cx="30%" cy="24%" r="80%">
-        <stop stopColor="#456a84" />
-        <stop offset=".48" stopColor="#254458" />
-        <stop offset="1" stopColor="#112333" />
+        <stop stopColor="#3f697f" />
+        <stop offset=".48" stopColor="var(--landing-panel-raised)" />
+        <stop offset="1" stopColor="var(--landing-panel)" />
       </radialGradient>
     </defs>
     <g className="agent-orbits" transform={`translate(${core})`}>
