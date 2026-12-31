@@ -1,4 +1,5 @@
 import { Diagram } from './Diagram'
+import { GpuDemo, GpuSection } from './GpuDemo'
 import { Features } from './Features'
 import { ThemeDemo } from './ThemeDemo'
 import { nodes } from './architecture'
@@ -22,6 +23,9 @@ export function Landing() {
           <p>Хранилище задач и проектов, которое можно развернуть у себя. Планируйте дела в Desktop и отправляйте голосовые записи с Android на свой сервер.</p>
         </header>
         <Diagram />
+        <GpuSection>
+          <div className="gpu-preview"><GpuDemo concept={5} /></div>
+        </GpuSection>
         <Features />
         <ThemeDemo />
       </div>
