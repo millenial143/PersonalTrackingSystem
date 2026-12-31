@@ -8,6 +8,7 @@ const collapseMs = tickMs * 3 * .24 * 4
 const travelMs = tickMs * 3 * .76
 const flightTicks = Math.ceil((collapseMs + travelMs) / tickMs)
 const pauseTicks = 1
+const doneSlots = 3
 const serviceTicks = { asr: 6, llm: 7 }
 const stage = { asr: 'Распознавание', llm: 'Обработка текста' }
 const job = id => ({ id, stage: 'asr' })
@@ -62,7 +63,7 @@ function update(state, action) {
       nextDispatch: { ...next.nextDispatch, [stage]: time + pauseTicks },
       batch: next.batch.filter(item => item !== id),
       queue: stage === 'asr' ? [...next.queue, { id, stage: 'llm' }].sort((a, b) => a.id - b.id) : next.queue,
-      completed: stage === 'llm' ? [id, ...next.completed].slice(0, 3) : next.completed,
+      completed: stage === 'llm' ? [id, ...next.completed].slice(0, doneSlots) : next.completed,
       completedCount: next.completedCount + Number(stage === 'llm'),
       message: stage === 'asr' ? `Запись ${number(id)} распознана и ждёт обработки текста.` : `Запись ${number(id)} обработана.`,
     }
@@ -190,9 +191,11 @@ export function GpuDemo({ concept }) {
   const board = useRef(null)
   const active = Object.values(state.active).filter(Boolean)
   const flights = active.map(item => [item, inFlight(item, state.tick)]).filter(([, direction]) => direction)
+  const returningDone = inFlight(state.active.llm, state.tick) === 'return'
+  const completed = state.completed.slice(0, doneSlots - Number(returningDone))
   const rows = [...state.queue, ...flights.map(([item, direction]) => ({
     ...item, lane: direction === 'return' ? item.stage === 'asr' ? 'llm' : 'done' : item.stage, direction,
-  })), ...state.completed.map(id => ({ id, lane: 'done' }))].sort((a, b) => b.id - a.id)
+  })), ...completed.map(id => ({ id, lane: 'done' }))].sort((a, b) => b.id - a.id)
   const drained = !state.queue.length && !active.length && state.owner === 'free'
   useEffect(() => {
     const timer = setInterval(() => {
@@ -224,7 +227,7 @@ export function GpuDemo({ concept }) {
       <div className="gpu-columns">
         {Object.entries(columns).map(([lane, title]) => {
           const items = rows.filter(item => (item.lane ?? item.stage) === lane)
-          return <div className="gpu-column" key={lane}>
+          return <div className="gpu-column" data-lane={lane} key={lane}>
             <h4>{title}</h4>
             <div className="gpu-queue-viewport">
               {items.length ? <ul className="gpu-jobs">

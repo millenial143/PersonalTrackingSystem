@@ -1,5 +1,5 @@
 .feature-section {
-  padding-block: clamp(2.5rem, 7vw, 6rem);
+  padding-block-end: clamp(2.5rem, 7vw, 6rem);
   border-top: 1px solid #53697c;
 }
 

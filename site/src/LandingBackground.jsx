@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { ContourBackground } from './ContourBackground'
 
 export const backgrounds = [
   ['tide', 'Прилив'],
@@ -40,26 +41,13 @@ const painters = {
       }
     }
   },
-  contours(context, { width, height, time, x, y, presence }) {
-    light(context, width * .63, height * .58, Math.max(width, height) * .52, '49,114,141', .16)
-    context.lineWidth = 1
-    context.strokeStyle = 'rgba(126,185,208,.16)'
-    const wave = offset => {
-      context.beginPath()
-      for (let px = 0; px < width + 24; px += 24) {
-        const base = offset + 29 * Math.sin(px / 220 + offset / 210 + time / 3900) - px * .15
-        const distance = (x - px) ** 2 + (y - base) ** 2
-        const py = base + (y - base) * presence * Math.exp(-distance / 41000) * .44
-        if (px === 0) context.moveTo(px, py)
-        else context.lineTo(px, py)
-      }
-      context.stroke()
-    }
-    for (let offset = -70; offset < height + width * .15 + 70; offset += 40) wave(offset)
-  },
 }
 
 export function LandingBackground({ mode }) {
+  return mode === 'contours' ? <ContourBackground /> : <CanvasBackground mode={mode} />
+}
+
+function CanvasBackground({ mode }) {
   const canvas = useRef(null)
 
   useEffect(() => {
@@ -70,7 +58,6 @@ export function LandingBackground({ mode }) {
     let width, height, frame, last, lastPaint
     let time = 0, x = 0, y = 0, presence = 0
     let cursor = null, overFrame = false
-    const slowCursor = mode === 'contours'
 
     function paint() {
       context.clearRect(0, 0, width, height)
@@ -93,16 +80,12 @@ export function LandingBackground({ mode }) {
       const delta = Math.min(64, now - (last ?? now))
       last = lastPaint = now
       time += delta
-      const weight = 1 - Math.exp(-delta / (slowCursor ? 480 : 120))
+      const weight = 1 - Math.exp(-delta / 120)
       const active = cursor && !overFrame
       presence += ((active ? 1 : 0) - presence) * weight
       if (active) {
-        const dx = (cursor.x - x) * weight
-        const dy = (cursor.y - y) * weight
-        const distance = Math.hypot(dx, dy)
-        const step = slowCursor && distance > 0 ? Math.min(1, delta * .46 / distance) : 1
-        x += dx * step
-        y += dy * step
+        x += (cursor.x - x) * weight
+        y += (cursor.y - y) * weight
       }
       paint()
     }

@@ -275,6 +275,9 @@
 
 @media (max-width: 590px) {
   .gpu-column h4 { min-block-size: 2lh; }
+  .gpu-column[data-lane="done"] .gpu-queue-viewport { scrollbar-gutter: auto; }
+  .gpu-column[data-lane="done"] .gpu-record { padding-inline: .15rem; }
+  .gpu-column[data-lane="done"] .gpu-record:nth-child(n + 3) { display: none; }
   .gpu-queue-viewport { block-size: 8rem; }
   .gpu-explain { min-block-size: 4lh; }
   .gpu-status { min-block-size: 4lh; }

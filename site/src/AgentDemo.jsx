@@ -252,7 +252,9 @@ export function AgentDemo() {
           }} />{action.rule}
         </label>)}
       </fieldset>
-      <Scene paused={paused} updates={updates} panel={panel} onStatus={setStatus} />
+      <div className="agent-stage">
+        <Scene paused={paused} updates={updates} panel={panel} onStatus={setStatus} />
+      </div>
     </div>
     <div className="agent-task">
       <div><p>Пробная задача: исправить форму записи</p><p className="agent-status">{status}</p></div>

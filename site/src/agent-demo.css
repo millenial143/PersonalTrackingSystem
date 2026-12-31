@@ -1,5 +1,5 @@
 .agent-preview { width: 100%; min-width: 0; }
-.agent-demo { --agent-muted: #afd0e3; --agent-line: #52718d; color: var(--ink); text-align: left; }
+.agent-demo { --agent-muted: #afd0e3; --agent-line: #52718d; isolation: isolate; color: var(--ink); text-align: left; }
 .agent-workspace {
   display: grid;
   grid-template-columns: minmax(12rem, 1fr) minmax(0, 4fr);
@@ -16,6 +16,7 @@
   min-width: 0;
   margin: 0;
   padding: .65rem .85rem .75rem;
+  background: #142438;
   border: 1px solid #52718d;
   border-radius: .65rem;
 }
@@ -48,7 +49,72 @@
 .agent-demo :is(button,input):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .agent-task p { margin: 0; }
 .agent-task .agent-status { color: var(--agent-muted); font-size: .86rem; }
-.agent-orbit-map { display: block; width: min(100%, 42rem); margin-inline: auto; overflow: visible; pointer-events: none; }
+.agent-stage {
+  position: relative;
+  width: min(100%, 42rem);
+  margin-inline: auto;
+}
+.agent-stage::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 47% auto auto 50%;
+  translate: -50% -50%;
+  width: min(140%, calc(100vi - 14rem));
+  height: 140%;
+  pointer-events: none;
+  background: radial-gradient(ellipse 52% 49% at center, #09152d 17%, #0b1930f2 54%, #0c193080 76%, transparent 95%);
+}
+.agent-stage::after {
+  --star: #ffe19285;
+  --star-soft: #ffda7c59;
+  --star-faint: #ffd67b3d;
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  transform: translateZ(0);
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 13% 38%, var(--star-faint) .45px, transparent 1px),
+    radial-gradient(circle at 17% 30%, var(--star-soft) .65px, transparent 1.2px),
+    radial-gradient(circle at 20% 27%, var(--star-faint) .5px, transparent 1.05px),
+    radial-gradient(circle at 22% 34%, var(--star) .95px, transparent 1.55px),
+    radial-gradient(circle at 24% 31%, var(--star-faint) .55px, transparent 1.1px),
+    radial-gradient(circle at 26% 38%, var(--star-soft) .6px, transparent 1.25px),
+    radial-gradient(circle at 29% 24%, var(--star-faint) .45px, transparent 1px),
+    radial-gradient(circle at 34% 29%, var(--star-soft) .7px, transparent 1.25px),
+    radial-gradient(circle at 36% 45%, var(--star-faint) .5px, transparent 1.05px),
+    radial-gradient(circle at 41% 15%, var(--star-faint) .55px, transparent 1.1px),
+    radial-gradient(circle at 62% 19%, var(--star-faint) .45px, transparent 1px),
+    radial-gradient(circle at 68% 26%, var(--star) .85px, transparent 1.45px),
+    radial-gradient(circle at 71% 21%, var(--star-soft) .6px, transparent 1.15px),
+    radial-gradient(circle at 72% 29%, var(--star-faint) .55px, transparent 1.05px),
+    radial-gradient(circle at 77% 25%, var(--star-soft) .7px, transparent 1.3px),
+    radial-gradient(circle at 82% 34%, var(--star-faint) .55px, transparent 1.15px),
+    radial-gradient(circle at 90% 44%, var(--star-soft) .6px, transparent 1.2px),
+    radial-gradient(circle at 78% 48%, var(--star-faint) .45px, transparent 1px),
+    radial-gradient(circle at 18% 63%, var(--star-soft) .6px, transparent 1.2px),
+    radial-gradient(circle at 25% 69%, var(--star-faint) .5px, transparent 1.05px),
+    radial-gradient(circle at 33% 75%, var(--star-faint) .5px, transparent 1.1px),
+    radial-gradient(circle at 42% 65%, var(--star-soft) .65px, transparent 1.25px),
+    radial-gradient(circle at 45% 72%, var(--star-faint) .45px, transparent 1px),
+    radial-gradient(circle at 49% 69%, var(--star) .9px, transparent 1.5px),
+    radial-gradient(circle at 51% 76%, var(--star-faint) .5px, transparent 1.1px),
+    radial-gradient(circle at 53% 63%, var(--star-faint) .55px, transparent 1.05px),
+    radial-gradient(circle at 56% 75%, var(--star-soft) .7px, transparent 1.3px),
+    radial-gradient(circle at 59% 69%, var(--star-faint) .5px, transparent 1.05px),
+    radial-gradient(circle at 64% 79%, var(--star-faint) .45px, transparent 1px),
+    radial-gradient(circle at 69% 65%, var(--star-soft) .6px, transparent 1.2px),
+    radial-gradient(circle at 80% 63%, var(--star) .8px, transparent 1.35px),
+    radial-gradient(circle at 85% 58%, var(--star-faint) .5px, transparent 1.05px);
+}
+.agent-orbit-map {
+  display: block;
+  width: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
 .agent-orbits { fill: none; stroke: #6189a4; stroke-opacity: .38; stroke-dasharray: 2 6; }
 .agent-orbits ellipse:first-child { stroke-dasharray: 0; stroke-opacity: .26; }
 .agent-orbits ellipse:nth-child(3) { stroke-dasharray: 1 4; }
@@ -67,6 +133,7 @@
 .agent-node[data-off="true"] :is(.agent-glyph, text) { opacity: .46; }
 @media (max-width: 620px) {
   .agent-workspace { grid-template-columns: minmax(0, 1fr); }
+  .agent-stage::before { width: min(140%, calc(100vi - 1.5rem)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .agent-demo * { transition: none !important; }
