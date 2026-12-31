@@ -130,7 +130,11 @@ export function ContourBackground() {
   }, [])
 
   return <div ref={root} className="landing-background contour-background" aria-hidden="true">
-    <div className="contour-shimmer" />
+    <div className="contour-shimmer">
+      <span />
+      <span />
+      <span />
+    </div>
     <div ref={spot} className="contour-cursor" />
     <div className="contour-grain" />
     <canvas ref={base} className="contour-base" />
