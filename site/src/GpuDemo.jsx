@@ -9,11 +9,15 @@ const travelMs = tickMs * 3 * .76
 const flightTicks = Math.ceil((collapseMs + travelMs) / tickMs)
 const pauseTicks = 3
 const serviceTicks = { asr: 6, llm: 7 }
-const paths = [0, -30, 30, -55, 55]
 const stage = { asr: 'Распознавание', llm: 'Обработка текста' }
 const job = id => ({ id, stage: 'asr' })
 const initial = mode => ({ mode, queue: [job(1), job(2), job(3)], next: 4, batchSize: 2, phase: null, batch: [], active: { asr: null, llm: null }, tick: 0, nextDispatch: { asr: 0, llm: 0 }, generation: 0, owner: 'free', signal: null, completed: [], completedCount: 0, message: 'Sync готов отправить первую запись.' })
 const number = id => String(id).padStart(2, '0')
+const columns = { asr: 'Голос', llm: 'Расшифровка', done: 'Готовая запись' }
+
+function RecordLabel({ id, lane }) {
+  return <span className="gpu-record-label"><b>{number(id)}</b><span>{columns[lane]}</span></span>
+}
 
 function inFlight(active, time) {
   if (!active) return null
@@ -123,7 +127,7 @@ function GpuValue({ name, value, comma }) {
   return <>{'  "' + name + '": '}<span ref={element}>{JSON.stringify(value)}</span>{comma ? ',\n' : '\n'}</>
 }
 
-function Flight({ active, direction, board, flightStyle }) {
+function Flight({ active, direction, board }) {
   const packet = useRef(null)
   useLayoutEffect(() => {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -131,48 +135,57 @@ function Flight({ active, direction, board, flightStyle }) {
     const root = board.current
     const row = root.querySelector('[data-flight-slot="' + active.id + '"]')
     const destination = root.querySelector('[data-gpu-service="' + active.stage + '"]')
-    if (!row || !destination) return
+    const sourceLabel = row?.querySelector('.gpu-record-label')
+    if (!row || !sourceLabel || !destination) return
     const box = root.getBoundingClientRect()
     const target = destination.getBoundingClientRect()
     const origin = row.getBoundingClientRect()
+    const labelWidth = sourceLabel.getBoundingClientRect().width
     const x = origin.left - box.left - root.clientLeft
     const y = origin.top - box.top - root.clientTop
     const dx = target.left + target.width / 2 - origin.left - origin.width / 2
     const dy = target.top + target.height / 2 - origin.top - origin.height / 2
     Object.assign(el.style, { left: x + 'px', top: y + 'px', width: origin.width + 'px', height: origin.height + 'px' })
+    el.firstElementChild.style.inlineSize = labelWidth + 'px'
     const compactWidth = Math.min(origin.width, origin.height)
     const inset = (origin.width - compactWidth) / 2
     const compact = { width: compactWidth + 'px', borderRadius: '.75rem' }
     const duration = tickMs * flightTicks
     const split = collapseMs / duration
-    const easing = ['ease-in-out', 'cubic-bezier(.18,.62,.22,1)', 'linear', 'cubic-bezier(.4,0,.2,1)', 'cubic-bezier(.35,.8,.18,1)'][flightStyle]
+    const labelFade = split * Math.min(.65, .8 * (origin.width - labelWidth) / Math.max(origin.width - compactWidth, 1))
+    const glow = {
+      backgroundColor: 'var(--accent)',
+      color: '#172131',
+      borderTopColor: 'var(--accent)',
+      boxShadow: '0 0 1.3rem #fff1a8c9',
+    }
     const frames = [
-      { transform: 'translate(0,0)', width: origin.width + 'px', borderRadius: '.35rem', offset: 0, easing: 'ease-in-out' },
-      { ...compact, transform: `translate(${inset}px,0)`, offset: split, easing },
-      { ...compact, transform: `translate(${dx * .52 + paths[flightStyle] + inset}px,${dy * .45}px)`, offset: split + (1 - split) * .45, easing },
-      { ...compact, transform: `translate(${dx + inset}px,${dy}px)`, offset: 1 },
+      { transform: 'translate(0,0)', width: origin.width + 'px', offset: 0 },
+      { ...glow, transform: `translate(${inset}px,0)`, width: compact.width, borderRadius: compact.borderRadius, offset: split },
+      { ...glow, ...compact, transform: `translate(${dx + inset}px,${dy}px)`, offset: 1 },
     ]
-    const timing = { duration, direction: direction === 'return' ? 'reverse' : 'normal', fill: 'both' }
+    const timing = { duration, direction: direction === 'return' ? 'reverse' : 'normal', fill: 'both', easing: 'ease-in-out' }
     const motionAnimation = el.animate(frames, timing)
-    const labelAnimation = el.firstElementChild.animate(
-      [{ opacity: 1 }, { opacity: 0, offset: split * .6 }, { opacity: 0 }],
+    const labelAnimation = el.animate(
+      [
+        { '--gpu-label-opacity': 1 },
+        { '--gpu-label-opacity': 0, offset: labelFade },
+        { '--gpu-label-opacity': 0 },
+      ],
       timing,
     )
     return () => { motionAnimation.cancel(); labelAnimation.cancel() }
-  }, [active, board, direction, flightStyle])
+  }, [active, board, direction])
 
-  const label = direction === 'return' ? active.stage === 'asr' ? 'Расшифровка' : 'Готово' : active.stage === 'asr' ? 'Голосовая запись' : 'Расшифровка'
-  return <div ref={packet} className={'gpu-flight gpu-motion-' + flightStyle} aria-hidden="true"><span>{number(active.id)} · {label}</span></div>
+  const lane = direction === 'return' ? (active.stage === 'asr' ? 'llm' : 'done') : active.stage
+  return <div ref={packet} className="gpu-flight gpu-record" aria-hidden="true"><RecordLabel id={active.id} lane={lane} /></div>
 }
 
-const columns = { asr: 'Голос', llm: 'Расшифровка', done: 'Готовая запись' }
-
-export function GpuDemo({ concept, motion }) {
+export function GpuDemo({ concept }) {
   const [picked, choose] = useState(0)
   const [auto, setAuto] = useState(true)
   const [state, dispatch] = useReducer(update, 'shared', initial)
   const variant = concept ? concept - 1 : picked
-  const flightStyle = motion ? motion - 1 : variant
   const shared = state.mode === 'shared'
   const board = useRef(null)
   const active = Object.values(state.active).filter(Boolean)
@@ -195,7 +208,7 @@ export function GpuDemo({ concept, motion }) {
     return () => clearInterval(timer)
   }, [auto, drained])
   return <div ref={board} className={'gpu-board gpu-layout-' + variant}>
-    {flights.map(([item, direction]) => direction && <Flight key={item.id + '-' + direction} active={item} direction={direction} board={board} flightStyle={flightStyle} />)}
+    {flights.map(([item, direction]) => direction && <Flight key={item.id + '-' + direction} active={item} direction={direction} board={board} />)}
     <div className="gpu-controls">
       <div role="group" aria-label="Режим обработки">
         {['shared', 'default'].map(mode => <button key={mode} type="button" aria-pressed={mode === state.mode} onClick={() => mode !== state.mode && dispatch({ type: 'mode', mode })}>{mode === 'shared' ? 'Shared' : 'Default'}</button>)}
@@ -214,10 +227,8 @@ export function GpuDemo({ concept, motion }) {
             <h4>{title}</h4>
             <div className="gpu-queue-viewport">
               {items.length ? <ul className="gpu-jobs">
-                {items.map(item => <li key={item.id} data-flight-slot={item.direction ? item.id : undefined}>
-                  <b>{number(item.id)}</b>
-                  <small>{item.start != null ? 'В работе' : lane === 'done' ? 'Обработана'
-                    : shared && state.phase && !state.batch.includes(item.id) && lane === 'asr' ? 'Следующий раунд' : 'Ожидает'}</small>
+                {items.map(item => <li className="gpu-record" key={item.id} data-flight-slot={item.direction ? item.id : undefined}>
+                  <RecordLabel id={item.id} lane={lane} />
                 </li>)}
               </ul> : <p className="gpu-empty">Пусто</p>}
             </div>
@@ -228,11 +239,11 @@ export function GpuDemo({ concept, motion }) {
     <div className="gpu-flow" aria-hidden="true"><span>↓</span><span>↓</span></div>
     <section className={'gpu-services ' + (shared ? 'gpu-shared' : 'gpu-default')} aria-label={shared ? 'Общая GPU' : 'Независимые сервисы'}>
       <Service kind="asr" active={state.active.asr} moving={inFlight(state.active.asr, state.tick)} />
-      {shared && <article className="gpu-json">
+      {shared ? <article className="gpu-json">
         <h3>Общая GPU</h3>
         <div className="gpu-signals" aria-hidden="true"><i key={'whisper' + state.generation + state.owner} className={state.signal === 'whisper' ? 'on' : ''}>→</i><span>state.json</span><i key={'llm' + state.generation + state.owner} className={state.signal === 'llm' ? 'on' : ''}>←</i></div>
         <pre>{'{\n'}<GpuValue name="owner" value={state.owner} comma /><GpuValue name="generation" value={state.generation} comma /><GpuValue name="phase" value={state.owner === 'free' ? 'idle' : 'active'} />{'}'}</pre>
-      </article>}
+      </article> : <p className="gpu-independent">Независимые ресурсы</p>}
       <Service kind="llm" active={state.active.llm} moving={inFlight(state.active.llm, state.tick)} />
     </section>
     <div className="gpu-status"><p role="status">{state.message}</p><small>Готово: {state.completedCount}</small></div>
