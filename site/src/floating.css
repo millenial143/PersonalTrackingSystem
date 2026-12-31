@@ -22,11 +22,13 @@
   max-height: calc(740px * 455 / 598);
 }
 .bubble-lab text{text-anchor:middle;fill:#e9f8ff;font:600 11px system-ui}.cluster-label text{letter-spacing:.07em}.bubble-lab a rect{fill:#152f45;stroke:#84bacb}.bubble-lab a path,.cluster-label path{fill:none;stroke:#ecfaff;stroke-width:1.6}.bubble-wire,.shell-line ellipse{stroke:#8bc5da;fill:none;stroke-width:1;opacity:.72}.shell-line{opacity:.13}.packet{fill:var(--light)}
-.request-tracer{pointer-events:none}
+.request-tracer,.request-tail{pointer-events:none}
+.request-tail{fill:none;stroke-width:1.8;stroke-linecap:round}
 .bubble-lab .service-tech{font:500 8.5px system-ui;fill:#b8d5df}
 .request-status{min-height:1.45em;margin:.4rem 0;color:#ffefb0;font-size:.85rem}
 
-.bubble-controls button:focus-visible { outline: 2px solid #fff3ac; outline-offset: 3px; }
+.bubble-controls button:focus-visible,
+.service-detail-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .bubble-controls {
   align-items: start;
@@ -45,8 +47,8 @@
 .bubble-controls button,
 .service-detail button {
   color: var(--ink);
-  background: #172b3e;
-  border: 1px solid #5a768d;
+  background: #172a3e;
+  border: 1px solid #527089;
   border-radius: 20px;
   padding: 7px 12px;
   font: inherit;
@@ -54,7 +56,7 @@
   cursor: pointer;
   transition: background-color var(--interaction), color var(--interaction), border-color var(--interaction);
 }
-.bubble-controls button[aria-pressed=true] { color:#142332; background:#c9ebf5; border-color:#c9ebf5; }
+.bubble-controls button[aria-pressed=true] { color:var(--accent); background:#101b29; border-color:var(--accent); }
 .bubble-controls button:is(:hover,:focus-visible),
 .service-detail button:is(:hover,:focus-visible) {
   color: var(--paper);
@@ -84,11 +86,23 @@
   padding: 1rem;
 }
 .service-detail-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
+.service-detail button.service-detail-close {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:2rem;
+  height:2rem;
+  padding:0;
+}
+.service-detail-close svg { width:1rem; height:1rem; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; }
 .service-detail h3, .service-detail p { margin: 0; }
 .service-detail p { margin-block: .6rem .8rem; }
 .service-detail a { color: var(--accent); text-underline-offset: .2em; }
 @media (max-width: 700px) {
   .bubble-controls { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .request-tail { display:none; }
 }
 
 .membrane, .shell-line, .bubble-wire, .packet, .cluster-label { pointer-events:none; }
