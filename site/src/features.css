@@ -57,11 +57,3 @@
   }
   #feature-agents .feature-description p:first-child { text-align: start; }
 }
-
-.feature-art {
-  display: block;
-  width: min(100%, 44rem);
-  height: auto;
-  border: 1px solid var(--landing-edge);
-  border-radius: clamp(.85rem, 3vw, 1.6rem);
-}

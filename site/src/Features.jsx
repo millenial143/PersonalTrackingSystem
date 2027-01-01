@@ -1,9 +1,6 @@
 import { AgentDemo } from './AgentDemo'
 import { OpticsDemo } from './OpticsDemo'
 import { DozzleDemo } from './DozzleDemo'
-import serverArt from './assets/feature-server.webp'
-import voiceArt from './assets/feature-voice.webp'
-import diaryArt from './assets/feature-diary.webp'
 import './features.css'
 
 const topics = [
@@ -35,36 +32,8 @@ const topics = [
     links: [['Настроить Dozzle', 'services/dozzle/README.md'], ['Читать журналы сервисов', 'docs/SERVICE_LOGS.md']],
     preview: () => <DozzleDemo />,
   },
-  {
-    id: 'server',
-    title: 'Развёртывание на своём сервере',
-    paragraphs: [
-      'Запустите сервер синхронизации, Whisper и Ollama в Docker. Их можно разместить на одной машине или разнести. Если у Whisper и Ollama общая видеокарта, они используют её по очереди.',
-      'Выберите модель обработки и задайте отдельные инструкции для задач и дневника.',
-    ],
-    links: [['Развернуть сервисы', 'docs/DEPLOYMENT_QUICKSTART.md'], ['Настроить обработку', 'docs/RECORDING_PROCESSING.md']],
-  },
-  {
-    id: 'voice',
-    title: 'Голосовые задачи на Android',
-    paragraphs: [
-      'Выберите проект и надиктуйте задачу. После обработки в трекере появится карточка с названием и описанием.',
-      'Запись можно поставить на паузу и продолжить. Если сети нет, запись останется на телефоне до отправки.',
-    ],
-    links: [['Руководство Android', 'apps/mobile/README.md']],
-  },
-  {
-    id: 'diary',
-    title: 'Дневник для Obsidian',
-    paragraphs: [
-      'Надиктуйте запись, а PTS расшифрует её и сохранит заметку Markdown в выбранной папке.',
-      'При обработке PTS предложит заголовок, определит темы и добавит ссылки между заметками. Размечать темы вручную не нужно.',
-    ],
-    links: [['Как обрабатываются записи', 'docs/RECORDING_PROCESSING.md']],
-  },
 ]
 
-const illustrations = { server: serverArt, voice: voiceArt, diary: diaryArt }
 const repo = 'https://github.com/millenial143/PersonalTrackingSystem/blob/develop/'
 
 function Feature({ topic }) {
@@ -77,7 +46,7 @@ function Feature({ topic }) {
         </div>
         <div className="feature-links">{topic.links.map(([label, path]) => <a key={path} href={repo + path}>{label} ↗</a>)}</div>
       </div>
-      {topic.preview ? topic.preview() : <img className="feature-art" src={illustrations[topic.id]} width={560} height={390} loading="lazy" decoding="async" alt="" />}
+      {topic.preview()}
     </article>
   )
 }
