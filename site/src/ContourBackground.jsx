@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { ContourFluctuations } from './ContourFluctuations'
 
 const wavePeriod = 576
 const travelTime = 18000
@@ -22,7 +23,7 @@ function drawContours(context, width, height) {
   context.stroke()
 }
 
-export function ContourBackground() {
+export function ContourBackground({ palette }) {
   const root = useRef(null)
   const base = useRef(null)
   const spot = useRef(null)
@@ -130,11 +131,7 @@ export function ContourBackground() {
   }, [])
 
   return <div ref={root} className="landing-background contour-background" aria-hidden="true">
-    <div className="contour-shimmer">
-      <span />
-      <span />
-      <span />
-    </div>
+    <ContourFluctuations palette={palette} />
     <div ref={spot} className="contour-cursor" />
     <div className="contour-grain" />
     <canvas ref={base} className="contour-base" />

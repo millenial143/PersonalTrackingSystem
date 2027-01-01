@@ -8,7 +8,7 @@ import { nodes } from './architecture'
 import './landing.css'
 
 export function Landing() {
-  const [background, setBackground] = useState('contours')
+  const [background, setBackground] = useState('contours-ice')
 
   return (
     <main className="landing landing-preview">

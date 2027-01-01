@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { ContourBackground } from './ContourBackground'
+import { contourPalettes } from './ContourFluctuations'
 
 export const backgrounds = [
   ['tide', 'Прилив'],
   ['field', 'Поле'],
-  ['contours', 'Контуры'],
+  ...contourPalettes.map(({ id, label }) => [id, label]),
 ]
 
 function light(context, x, y, radius, color, strength) {
@@ -44,7 +45,8 @@ const painters = {
 }
 
 export function LandingBackground({ mode }) {
-  return mode === 'contours' ? <ContourBackground /> : <CanvasBackground mode={mode} />
+  const palette = contourPalettes.find(({ id }) => id === mode)
+  return palette ? <ContourBackground palette={palette} /> : <CanvasBackground mode={mode} />
 }
 
 function CanvasBackground({ mode }) {

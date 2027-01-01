@@ -74,71 +74,11 @@ body {
   100% { transform:translate(max(-3vw,-54px),min(2vh,28px)); }
 }
 
-.contour-shimmer {
+.contour-fluctuations {
   position:absolute;
   inset:0;
-}
-
-.contour-shimmer > span {
-  position:absolute;
-  width:clamp(240px,42vw,600px);
-  height:clamp(210px,47vh,430px);
-  translate:-50% -50%;
-}
-
-.contour-shimmer > span:nth-child(1) {
-  --shimmer-cycle:contour-light-left 15.5s -2.7s;
-  top:44%;
-  left:45%;
-  background-image:radial-gradient(ellipse closest-side, rgba(46,104,144,.29), rgba(46,104,144,.105) 48%, rgba(46,104,144,0));
-  opacity:.58;
-}
-
-.contour-shimmer > span:nth-child(2) {
-  --shimmer-cycle:contour-light-right 19s -8.2s;
-  top:54%;
-  left:55%;
-  background-image:radial-gradient(ellipse closest-side, rgba(155,205,225,.13), rgba(155,205,225,.042) 48%, rgba(155,205,225,0));
-  opacity:.55;
-}
-
-.contour-shimmer > span:nth-child(3) {
-  --shimmer-cycle:contour-light-center 23.5s -13.6s;
-  top:57%;
-  left:50%;
-  background-image:radial-gradient(ellipse closest-side, rgba(77,139,184,.23), rgba(77,139,184,.069) 48%, rgba(77,139,184,0));
-  opacity:.59;
-}
-
-@media (prefers-reduced-motion:no-preference) {
-  .contour-shimmer > span {
-    animation:var(--shimmer-cycle) ease-in-out infinite;
-    will-change:transform,opacity;
-  }
-}
-
-@keyframes contour-light-left {
-  0%,100% { transform:translate(-17%,-5%); opacity:.45; }
-  22% { transform:translate(8%,-16%); opacity:.78; }
-  43% { transform:translate(17%,5%); opacity:.63; }
-  71% { transform:translate(-5%,13%); opacity:.82; }
-  88% { transform:translate(-19%,4%); opacity:.53; }
-}
-
-@keyframes contour-light-right {
-  0%,100% { transform:translate(17%,11%); opacity:.67; }
-  16% { transform:translate(-7%,17%); opacity:.43; }
-  39% { transform:translate(-20%,-3%); opacity:.82; }
-  57% { transform:translate(3%,-12%); opacity:.64; }
-  83% { transform:translate(14%,-6%); opacity:.51; }
-}
-
-@keyframes contour-light-center {
-  0%,100% { transform:translate(1%,16%); opacity:.47; }
-  21% { transform:translate(-16%,-6%); opacity:.72; }
-  46% { transform:translate(-5%,-16%); opacity:.60; }
-  64% { transform:translate(18%,-1%); opacity:.80; }
-  82% { transform:translate(8%,12%); opacity:.62; }
+  width:100%;
+  height:100%;
 }
 
 .contour-cursor {
