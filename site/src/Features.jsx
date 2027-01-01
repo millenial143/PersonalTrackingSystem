@@ -1,5 +1,6 @@
 import { AgentDemo } from './AgentDemo'
 import { OpticsDemo } from './OpticsDemo'
+import { DozzleDemo } from './DozzleDemo'
 import serverArt from './assets/feature-server.webp'
 import voiceArt from './assets/feature-voice.webp'
 import diaryArt from './assets/feature-diary.webp'
@@ -24,6 +25,15 @@ const topics = [
     ],
     links: [['Настроить обработку заметок', 'docs/RECORDING_PROCESSING.md']],
     preview: () => <OpticsDemo />,
+  },
+  {
+    id: 'dozzle',
+    title: 'Журналы сервисов в Dozzle',
+    paragraphs: [
+      'Смотрите журналы контейнеров в одном окне, даже если сервисы работают на разных машинах. Выберите запись в примере, чтобы найти её события по recording_id.',
+    ],
+    links: [['Настроить Dozzle', 'services/dozzle/README.md'], ['Читать журналы сервисов', 'docs/SERVICE_LOGS.md']],
+    preview: () => <DozzleDemo />,
   },
   {
     id: 'server',

@@ -1,0 +1,244 @@
+#feature-dozzle {
+  gap: clamp(1rem, 2.4vw, 1.8rem);
+  padding-block: clamp(1.6rem, 4vw, 3.25rem);
+}
+
+#feature-dozzle .feature-copy h2 { margin-bottom: .55rem; }
+#feature-dozzle .feature-copy p { max-width: 67ch; }
+#feature-dozzle .feature-links { margin-top: .65rem; }
+
+.dozzle-demo {
+  position: relative;
+  width: min(100%, 66rem);
+  min-width: 0;
+  color: var(--ink);
+  text-align: start;
+}
+
+.dozzle-stage {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, .94fr) minmax(0, 1.3fr) minmax(0, 1.45fr);
+  align-items: stretch;
+  gap: clamp(1rem, 4vw, 3.4rem);
+}
+
+.dozzle-stage > :is(.dozzle-sources, .dozzle-journal, .dozzle-output) {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+.dozzle-stage h3 {
+  margin: 0 0 .58rem;
+  color: var(--landing-muted);
+  font-size: .79rem;
+  font-weight: 650;
+}
+
+.dozzle-stage code, .dozzle-stage time {
+  font: .78rem/1.35 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.dozzle-sources {
+  align-self: center;
+  margin-block-start: 1.65rem;
+  padding: .68rem;
+  border: 1px solid var(--landing-edge);
+  border-radius: .72rem;
+  background: var(--landing-dark-panel);
+}
+
+.dozzle-records { display: grid; }
+
+.dozzle-records button + button {
+  border-block-start: 1px solid color-mix(in srgb, var(--landing-edge) 36%, transparent);
+}
+
+.dozzle-records button {
+  position: relative;
+  display: grid;
+  gap: .13rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: .5rem .65rem;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: .83rem/1.3 system-ui, sans-serif;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: color var(--interaction);
+}
+
+.dozzle-records button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #ffefb035, #ffefb00a 76%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--interaction);
+}
+
+.dozzle-records button:hover::before { opacity: .48; }
+.dozzle-records button[aria-pressed=true] > code { color: var(--accent); }
+.dozzle-records button[aria-pressed=true]::before { opacity: 1; }
+.dozzle-records button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.dozzle-containers { display: grid; gap: clamp(.85rem, 1.65vw, 1.25rem); }
+
+.dozzle-container,
+.dozzle-output {
+  border: 1px solid var(--landing-edge);
+  border-radius: .72rem;
+  background: var(--landing-dark-panel);
+}
+
+.dozzle-container { padding: .52rem .55rem .58rem; }
+
+.dozzle-container h4 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .2rem .48rem;
+  margin: 0 .12rem .28rem;
+  font-size: .88rem;
+}
+
+.dozzle-container h4 small { color: var(--landing-muted); font: 400 .72rem/1.35 system-ui, sans-serif; }
+.dozzle-log-label { margin-inline-start: auto; }
+
+.dozzle-lines,
+.dozzle-timeline ol { display: grid; gap: .12rem; margin: 0; padding: 0; list-style: none; }
+
+.dozzle-lines li {
+  position: relative;
+  isolation: isolate;
+  padding: .13rem .2rem;
+  border-radius: .23rem;
+  color: var(--landing-muted);
+  font-size: .76rem;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+  transition: color var(--interaction);
+}
+
+.dozzle-lines li > code, .dozzle-records button > code { transition: color var(--interaction); }
+
+.dozzle-lines li::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ffefb049, #ffefb00a 86%, transparent);
+  opacity: 0;
+  transition: opacity var(--interaction);
+}
+
+.dozzle-lines li[data-dozzle-match=true] { color: var(--ink); }
+.dozzle-lines li[data-dozzle-match=true] > code { color: var(--accent); }
+.dozzle-lines li[data-dozzle-match=true]::before { opacity: 1; }
+
+.dozzle-output {
+  display: grid;
+  align-content: start;
+  min-block-size: 15rem;
+  padding: .7rem;
+}
+
+.dozzle-empty {
+  align-self: start;
+  margin: .15rem 0 0;
+  color: var(--landing-muted);
+  font-size: .84rem;
+}
+
+.dozzle-result {
+  display: grid;
+}
+
+.dozzle-result > * {
+  grid-area: 1 / 1;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 270ms ease-out, visibility 0s linear 270ms;
+}
+
+.dozzle-result > [data-visible=true] {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.dozzle-timeline-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .28rem .7rem;
+  margin-bottom: .6rem;
+  color: var(--landing-muted);
+  font-size: .8rem;
+}
+
+.dozzle-timeline-heading code { color: var(--accent); }
+.dozzle-timeline ol { gap: .3rem; }
+
+.dozzle-timeline li {
+  padding: .32rem .48rem;
+  border-radius: .28rem;
+  background: linear-gradient(92deg, #ffefb033, #ffefb00a 70%, transparent);
+  opacity: 0;
+  transition: opacity 380ms ease-out;
+}
+
+.dozzle-timeline[data-visible=true] li { opacity: 1; transition-delay: var(--dozzle-stagger); }
+
+.dozzle-event-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2rem .52rem;
+  color: var(--landing-muted);
+  font-size: .75rem;
+}
+
+.dozzle-event-source b { color: var(--ink); }
+.dozzle-timeline li p { margin: .13rem 0 0; font-size: .83rem; }
+.dozzle-stage .dozzle-error,
+.dozzle-lines li.dozzle-error[data-dozzle-match=true] { color: #efabae; }
+
+.dozzle-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 790px) {
+  .dozzle-stage { grid-template-columns: minmax(0, 1fr); gap: 1.3rem; }
+  .dozzle-sources { align-self: start; margin-block-start: 0; }
+  .dozzle-records { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dozzle-records button + button {
+    border-block-start: 0;
+    border-inline-start: 1px solid color-mix(in srgb, var(--landing-edge) 36%, transparent);
+  }
+  .dozzle-records button { padding-inline: .33rem; font-size: .75rem; }
+  .dozzle-journal { margin-inline-end: 1.25rem; }
+  .dozzle-output { min-block-size: 13rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dozzle-records button, .dozzle-records button::before,
+  .dozzle-records button > code, .dozzle-lines li, .dozzle-lines li::before,
+  .dozzle-lines li > code, .dozzle-result > *, .dozzle-timeline li { transition: none; }
+}
