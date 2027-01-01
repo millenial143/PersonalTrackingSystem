@@ -1,4 +1,5 @@
 import { AgentDemo } from './AgentDemo'
+import { OpticsDemo } from './OpticsDemo'
 import serverArt from './assets/feature-server.webp'
 import voiceArt from './assets/feature-voice.webp'
 import diaryArt from './assets/feature-diary.webp'
@@ -13,6 +14,16 @@ const topics = [
       'PTS собирает AGENTS.md из модулей. Добавьте команды сборки и проверок и используйте правила в разных проектах.',
     ],
     links: [['Подключить агента', 'README.md#подключение-агента-через-mcp'], ['Собрать AGENTS.md', 'docs/AGENTS_MODULES.md']],
+    preview: () => <div className="agent-preview"><AgentDemo /></div>,
+  },
+  {
+    id: 'optics',
+    title: 'Настройте обработку заметок',
+    paragraphs: [
+      'В PTS можно задать свои инструкции для каждого этапа: как отредактировать расшифровку, подобрать темы и сформулировать заголовок. Добавляйте и убирайте линзы, чтобы увидеть, как каждый этап меняет готовую заметку для Obsidian.',
+    ],
+    links: [['Настроить обработку заметок', 'docs/RECORDING_PROCESSING.md']],
+    preview: () => <OpticsDemo />,
   },
   {
     id: 'server',
@@ -56,9 +67,7 @@ function Feature({ topic }) {
         </div>
         <div className="feature-links">{topic.links.map(([label, path]) => <a key={path} href={repo + path}>{label} ↗</a>)}</div>
       </div>
-      {topic.id === 'agents' ? (
-        <div className="agent-preview"><AgentDemo /></div>
-      ) : <img className="feature-art" src={illustrations[topic.id]} width={560} height={390} loading="lazy" decoding="async" alt="" />}
+      {topic.preview ? topic.preview() : <img className="feature-art" src={illustrations[topic.id]} width={560} height={390} loading="lazy" decoding="async" alt="" />}
     </article>
   )
 }

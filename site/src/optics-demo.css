@@ -1,0 +1,246 @@
+#feature-optics {
+  gap: clamp(1rem, 2.4vw, 1.8rem);
+  padding-block: clamp(1.6rem, 4vw, 3.25rem);
+}
+
+#feature-optics .feature-copy h2 { margin-bottom: .55rem; }
+#feature-optics .feature-copy p { max-width: 74ch; }
+#feature-optics .feature-links { margin-top: .65rem; }
+
+.optics-demo {
+  --optics-diagram-height: clamp(178px, 30vw, 226px);
+  position: relative;
+  width: min(100%, 70rem);
+  min-width: 0;
+  color: var(--ink);
+  text-align: start;
+}
+
+.optics-flow {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 2.1fr) minmax(0, 1.06fr);
+  grid-template-rows: auto auto;
+}
+
+.optics-document {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: 1 / span 2;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.optics-source { grid-column: 1; }
+.optics-note { grid-column: 3; }
+
+.optics-document-body {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  padding: .8rem .85rem;
+}
+
+.optics-source .optics-document-body { padding-inline-end: clamp(1rem, 2vw, 1.65rem); }
+.optics-note .optics-document-body {
+  gap: .58rem;
+  padding-inline-start: clamp(1rem, 2vw, 1.65rem);
+}
+
+.optics-document-body::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid color-mix(in srgb, var(--landing-edge) 75%, transparent);
+  border-radius: .72rem;
+  background: var(--landing-dark-panel);
+  pointer-events: none;
+}
+
+.optics-source .optics-document-body::before {
+  inset-inline-end: .38rem;
+  mask-image: linear-gradient(to right, transparent, #000 85%);
+}
+
+.optics-note .optics-document-body::before {
+  inset-inline-start: .38rem;
+  mask-image: linear-gradient(to left, transparent, #000 85%);
+}
+
+.optics-document-body::after,
+.optics-diagram::before,
+.optics-diagram::after,
+.optics-receiver-flash {
+  position: absolute;
+  inset-block-start: calc(var(--optics-diagram-height) / 2);
+  z-index: 1;
+  width: 3px;
+  height: clamp(40px, 6vw, 64px);
+  background: linear-gradient(transparent, #ffdb947d 22%, #fff6cf 50%, #ffdb947d 78%, transparent);
+  box-shadow: 0 0 .58rem #ffe6a384;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.optics-source .optics-document-body::after { content: ""; inset-inline-end: 0; }
+.optics-note .optics-document-body::after { content: ""; inset-inline-start: 0; }
+
+.optics-receiver-flash {
+  inset-inline-start: 0;
+  z-index: 2;
+  background: linear-gradient(transparent, #fff5cd, transparent);
+  box-shadow: 0 0 .92rem .22rem #ffe3a3b6;
+  animation: optics-receiver-flash 380ms ease-out both;
+}
+
+.optics-diagram > .optics-receiver-flash { display: none; inset-inline: auto 0; }
+@keyframes optics-receiver-flash { from { opacity: .8; } to { opacity: 0; } }
+
+.optics-document h3 {
+  margin: 0 0 .48rem;
+  padding-inline: .85rem;
+  align-self: end;
+  color: var(--landing-muted);
+  font-size: .79rem;
+  font-weight: 650;
+}
+
+.optics-document p {
+  margin: 0;
+  font-size: .85rem;
+  line-height: 1.56;
+}
+
+.optics-source p { color: var(--landing-muted); }
+
+.optics-apparatus {
+  grid-column: 2;
+  grid-row: 2;
+  align-content: start;
+  min-width: 0;
+  container-type: inline-size;
+  display: grid;
+  gap: .35rem;
+}
+
+.optics-diagram {
+  position: relative;
+  min-width: 0;
+}
+
+.optics-lenses {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-inline: 14%;
+}
+
+.optics-lens {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: .15rem;
+  padding-inline: .3rem;
+  text-align: center;
+}
+
+.optics-lens button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: .42rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--landing-edge);
+  border-radius: .55rem;
+  padding: 0 .45rem;
+  background: var(--landing-dark-panel);
+  color: var(--landing-muted);
+  font: 650 .89rem/1.2 system-ui, sans-serif;
+  cursor: pointer;
+  transition: border-color var(--interaction), background-color var(--interaction), color var(--interaction);
+}
+
+.optics-lens button[aria-pressed=true] {
+  color: var(--accent);
+  background: var(--landing-service);
+  border-color: color-mix(in srgb, var(--landing-edge), var(--accent) 45%);
+}
+.optics-lens button:hover { color: var(--accent); border-color: var(--accent); }
+.optics-lens button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.optics-lens-indicator {
+  display: block;
+  flex: none;
+  width: .56rem;
+  height: .56rem;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.optics-lens button[aria-pressed=true] .optics-lens-indicator { background: currentColor; }
+.optics-lens p { margin: 0; color: var(--landing-muted); font: .78rem/1.48 system-ui, sans-serif; }
+
+.optics-note h4 { margin: 0; font-size: clamp(1rem, 1.5vw, 1.16rem); line-height: 1.22; text-wrap: pretty; }
+.optics-note-field { position: relative; }
+.optics-note-switch { display: grid; }
+.optics-note-switch > :is(h4, p) { grid-area: 1 / 1; }
+.optics-note-switch > :is(h4, p)[aria-hidden=true],
+.optics-note-metadata > div[aria-hidden=true] { visibility: hidden; }
+.optics-note-metadata > div { display: grid; gap: .22rem; }
+.optics-note-metadata .optics-note-tags { color: var(--accent); font-size: .76rem; }
+.optics-note-metadata .optics-note-links { color: #a4d5e6; font-size: .76rem; }
+.optics-note-flash {
+  position: absolute;
+  inset: -.2rem -.28rem;
+  pointer-events: none;
+  border-radius: .3rem;
+  background: var(--accent);
+  animation: optics-note-flash 630ms ease-out both;
+}
+
+@keyframes optics-note-flash { from { opacity: .19; } to { opacity: 0; } }
+
+.optics-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@container (max-width: 500px) {
+  .optics-lens { padding-inline: .15rem; }
+  .optics-lens button { gap: .3rem; padding-inline: .2rem; font-size: .8rem; }
+  .optics-lens-indicator { width: .45rem; height: .45rem; }
+}
+
+@media (max-width: 880px) {
+  .optics-flow {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    gap: .85rem;
+  }
+  .optics-document, .optics-apparatus { grid-area: auto; }
+  .optics-document { grid-template-rows: auto auto; }
+  .optics-source .optics-document-body, .optics-note .optics-document-body { padding-inline: .85rem; }
+  .optics-source .optics-document-body::before, .optics-note .optics-document-body::before { inset: 0; }
+  .optics-document .optics-document-body::after { content: none; }
+  .optics-diagram::before { content: ""; inset-inline-start: 0; }
+  .optics-diagram::after { content: ""; inset-inline-end: 0; }
+  .optics-note .optics-receiver-flash { display: none; }
+  .optics-diagram > .optics-receiver-flash { display: block; }
+}
+
+@media (max-width: 460px) {
+  .optics-lenses { grid-template-columns: minmax(0, 1fr); gap: .8rem; margin-inline: 0; }
+  .optics-lens { padding-inline: 0; text-align: start; }
+  .optics-lens button { justify-content: start; padding-inline: .75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .optics-demo button { transition: none; }
+  .optics-note-flash, .optics-receiver-flash { animation: none; opacity: 0; }
+}
