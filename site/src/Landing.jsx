@@ -3,6 +3,7 @@ import { Diagram } from './Diagram'
 import { GpuDemo, GpuSection } from './GpuDemo'
 import { Features } from './Features'
 import { ThemeDemo } from './ThemeDemo'
+import { CrystalArt, CrystalHero } from './CrystalHero'
 import { backgrounds, LandingBackground } from './LandingBackground'
 import { nodes } from './architecture'
 import './landing.css'
@@ -13,22 +14,24 @@ export function Landing() {
   return (
     <main className="landing landing-preview">
       <LandingBackground mode={background} />
-      <div className="frame">
-        <nav className="mast" aria-label="Основная навигация">
-          <b>PTS</b>
-          <div className="mast-actions">
-            <label className="background-option">Фон
-              <select value={background} onChange={event => setBackground(event.target.value)}>
-                {backgrounds.map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
-              </select>
-            </label>
-            <a href="#/docs/sync">Документация</a>
-          </div>
-        </nav>
-        <header className="hero">
-          <h1>Personal <br />Tracking System<span>.</span></h1>
-          <p>Хранилище задач и проектов, которое можно развернуть у себя. Планируйте дела в Desktop и отправляйте голосовые записи с Android на свой сервер.</p>
-        </header>
+      <div className="crystal-screen">
+        <CrystalArt />
+        <div className="frame crystal-frame">
+          <nav className="mast" aria-label="Основная навигация">
+            <b>PTS</b>
+            <div className="mast-actions">
+              <label className="background-option">Фон
+                <select value={background} onChange={event => setBackground(event.target.value)}>
+                  {backgrounds.map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+                </select>
+              </label>
+              <a href="#/docs/sync">Документация</a>
+            </div>
+          </nav>
+          <CrystalHero />
+        </div>
+      </div>
+      <div className="frame landing-sections">
         <Diagram />
         <GpuSection>
           <div className="gpu-preview"><GpuDemo concept={5} /></div>
