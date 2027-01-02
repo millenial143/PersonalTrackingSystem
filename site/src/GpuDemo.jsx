@@ -193,10 +193,12 @@ function Flight({ active, direction, board }) {
 export function GpuDemo({ concept }) {
   const [picked, choose] = useState(0)
   const [auto, setAuto] = useState(true)
+  const [playing, setPlaying] = useState(false)
   const [state, dispatch] = useReducer(update, 'shared', initial)
   const variant = concept ? concept - 1 : picked
   const shared = state.mode === 'shared'
   const board = useRef(null)
+  const pausedAnimations = useRef(new Set())
   const active = Object.values(state.active).filter(Boolean)
   const flights = active.map(item => [item, inFlight(item, state.tick)]).filter(([, direction]) => direction)
   const returningDone = inFlight(state.active.llm, state.tick) === 'return'
@@ -206,18 +208,48 @@ export function GpuDemo({ concept }) {
   })), ...completed.map(id => ({ id, lane: 'done' }))].sort((a, b) => b.id - a.id)
   const drained = !state.queue.length && !active.length && state.owner === 'free'
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (!document.hidden && board.current?.getClientRects().length) dispatch({ type: 'tick' })
-    }, tickMs)
-    return () => clearInterval(timer)
+    let visible = false
+    const syncVisibility = () => setPlaying(visible && !document.hidden)
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting
+      syncVisibility()
+    })
+    observer.observe(board.current)
+    document.addEventListener('visibilitychange', syncVisibility)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', syncVisibility)
+    }
   }, [])
+  useLayoutEffect(() => {
+    const paused = pausedAnimations.current
+    if (playing && !paused.size) return
+    const animations = board.current.getAnimations({ subtree: true })
+    for (const animation of paused) {
+      if (!animations.includes(animation)) {
+        paused.delete(animation)
+      } else if (playing) {
+        animation.play()
+        paused.delete(animation)
+      }
+    }
+    if (playing) return
+    for (const animation of animations) {
+      if (animation.playState !== 'running') continue
+      animation.pause()
+      paused.add(animation)
+    }
+  }, [playing, state])
   useEffect(() => {
-    if (!auto || !drained) return
-    const timer = setInterval(() => {
-      if (!document.hidden && board.current?.getClientRects().length) dispatch({ type: 'replenish' })
-    }, 1350 / playbackRate)
+    if (!playing || drained) return
+    const timer = setInterval(() => dispatch({ type: 'tick' }), tickMs)
     return () => clearInterval(timer)
-  }, [auto, drained])
+  }, [playing, drained])
+  useEffect(() => {
+    if (!playing || !auto || !drained) return
+    const timer = setTimeout(() => dispatch({ type: 'replenish' }), 1350 / playbackRate)
+    return () => clearTimeout(timer)
+  }, [playing, auto, drained])
   return <>
   <p className="gpu-explain">{shared ? 'Sync сначала отправляет пачку в Whisper, затем на обработку текста. Новые записи ждут следующего раунда.' : 'В демо Whisper и Ollama работают параллельно. Каждый сервис берёт следующую запись для своего этапа.'}</p>
   <div className="gpu-controls">

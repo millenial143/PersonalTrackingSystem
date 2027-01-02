@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useId,useRef,useState} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useId,useRef,useState} from 'react'
 import {groups,nodes,serviceTech} from './architecture'
 import './floating.css'
 
@@ -18,7 +18,8 @@ const journeys = {
 }
 const names = Object.fromEntries(nodes.map(([id,name])=>[id,name]))
 const trailSlots = [0,1]
-export function Diagram(){
+const viewTops = [0, -19, -46]
+export function Diagram({stableFrame=false}){
  const [count,setCount]=useState(1)
  const [selected,setSelected]=useState(null)
  const detail=useRef(null),trigger=useRef(null),stage=useRef(null)
@@ -58,12 +59,18 @@ export function Diagram(){
  const svg=useRef(null),pointer=useRef(null),target=useRef(null)
  const trip=useRef(null)
  const [status,setStatus]=useState('')
- function send(client){
+ const send=useCallback(client=>{
    trip.current={route:journeys[client],step:0,time:0}
    const root=svg.current
    setStatus('Отправка · '+names[client])
    root.dispatchEvent(new Event('start-request'))
- }
+ },[])
+ useEffect(()=>{
+  if(!stableFrame)return
+  const launch=()=>send('mobile')
+  window.addEventListener('pts:gallery-android-journey',launch)
+  return ()=>window.removeEventListener('pts:gallery-android-journey',launch)
+ },[stableFrame,send])
  const uid=useId().replace(/:/g,'')
  useLayoutEffect(()=>{target.current=layouts[count-1]},[count])
  useEffect(()=>{
@@ -231,7 +238,7 @@ export function Diagram(){
     )}</nav>
    </div>
    <div className="demo-controls">
-    <p>Запустите пример, чтобы проследить запрос и ответ.</p>
+    <p>Запустите пример, чтобы проследить запрос и&nbsp;ответ.</p>
     <nav aria-label="Демонстрация запросов">
      <button type="button" onClick={()=>send('desktop')}>Запрос с Desktop</button>
      <button type="button" onClick={()=>send('mobile')}>Запись с Android</button>
@@ -239,8 +246,9 @@ export function Diagram(){
     <p className="request-status" role="status">{status}</p>
    </div>
   </div>
+  <p className="edition-scroll-help">Прокрутите схему по горизонтали, чтобы увидеть все&nbsp;сервисы.</p>
   <div className="bubble-stage" ref={stage}>
- <div className="bubble-scroll"><svg ref={svg} data-mode={count} viewBox="0 -42 850 455" aria-label="Устройства и серверные сервисы" onPointerLeave={()=>pointer.current=null} onPointerMove={e=>{if(e.pointerType==='mouse')pointer.current=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.current.getScreenCTM().inverse())}}>
+ <div className="bubble-scroll" tabIndex={0} role="region" aria-label="Схема сервисов с горизонтальной прокруткой"><svg ref={svg} data-mode={count} viewBox={`0 ${stableFrame ? -46 : viewTops[count - 1]} 850 455`} aria-label="Устройства и серверные сервисы" onPointerLeave={()=>pointer.current=null} onPointerMove={e=>{if(e.pointerType==='mouse')pointer.current=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.current.getScreenCTM().inverse())}}>
  <defs><radialGradient id={'halo'+uid}><stop stopColor="#fffbb8"/><stop offset=".25" stopColor="#ffed79" stopOpacity=".9"/><stop offset=".58" stopColor="#ffd65a" stopOpacity=".36"/><stop offset="1" stopColor="#ffcf40" stopOpacity="0"/></radialGradient><filter id={'goo'+uid} x="-35%" y="-50%" width="170%" height="200%"><feGaussianBlur stdDeviation="11"/><feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 19 -8"/></filter><radialGradient id={'fluid'+uid} cx="35%" cy="24%" r="80%"><stop stopColor="var(--gleam)"/><stop offset=".74" stopColor="var(--deep)"/><stop offset="1" stopColor="var(--rim)"/></radialGradient>
  {trailSlots.map(index=><linearGradient key={index} id={`tail-${uid}-${index}`} data-trail-gradient={index} gradientUnits="userSpaceOnUse">
   <stop stopColor="#ffdf78" stopOpacity="0"/>

@@ -110,24 +110,24 @@ function splitStrength(elapsed, departure, opacity) {
   return opacity * ease((elapsed - departure) / rise) * (1 - ease((elapsed - journalArrival + 40) / (duration - journalArrival + 40)))
 }
 
-function drawOpening(context, left, right, gap, opening, paint) {
+function drawOpening(context, left, right, gap, opening, paint, color) {
   const top = gap - opening / 2
   const shade = context.createLinearGradient(0, top, 0, top + opening)
   shade.addColorStop(0, 'transparent')
-  shade.addColorStop(.34, yellow)
-  shade.addColorStop(.66, yellow)
+  shade.addColorStop(.34, color)
+  shade.addColorStop(.66, color)
   shade.addColorStop(1, 'transparent')
   clip(context, left, top, right - left, opening, () => paint(shade))
 }
 
-function fringes(context, x, top, bottom, right, gaps, progress) {
+function fringes(context, x, top, bottom, right, gaps, progress, color) {
   const distance = Math.max(12, x - right)
   for (let y = top + 8; y < bottom; y += 6) {
     const pathDifference = Math.hypot(distance, y - gaps[0]) - Math.hypot(distance, y - gaps[1])
     const intensity = Math.cos(pathDifference * Math.PI / 23) ** 4
     const width = 8 + 22 * intensity
     const gradient = context.createRadialGradient(x, y, 0, x, y, width)
-    gradient.addColorStop(0, yellow)
+    gradient.addColorStop(0, color)
     gradient.addColorStop(1, 'transparent')
     context.save()
     context.translate(x, y)
@@ -140,7 +140,7 @@ function fringes(context, x, top, bottom, right, gaps, progress) {
   }
 }
 
-function drawHorizontal(context, geometry, elapsed, opacity) {
+function drawHorizontal(context, geometry, elapsed, opacity, color) {
   const { height, receiver, stack, left, right, originX, originY, screen, gaps, speed, slitArrivals } = geometry
   const incident = incidentStrength(geometry, elapsed, opacity)
   if (incident > 0) {
@@ -148,19 +148,19 @@ function drawHorizontal(context, geometry, elapsed, opacity) {
       .78 * incident, stroke)
     const shade = context.createLinearGradient(originX, 0, left + 1, 0)
     shade.addColorStop(0, 'transparent')
-    shade.addColorStop(.24, yellow)
-    shade.addColorStop(1, yellow)
+    shade.addColorStop(.24, color)
+    shade.addColorStop(1, color)
     clip(context, originX, 0, left - originX, height, () => paint(shade))
     for (const [index, gap] of gaps.entries()) {
-      drawOpening(context, left, right, gap, stack[index + 1].top - stack[index].bottom, paint)
+      drawOpening(context, left, right, gap, stack[index + 1].top - stack[index].bottom, paint, color)
     }
   }
 
   if (elapsed < geometry.firstSlitArrival) return
   context.globalCompositeOperation = 'lighter'
   const shade = context.createLinearGradient(right, 0, screen + 4, 0)
-  shade.addColorStop(0, yellow)
-  shade.addColorStop(.61, yellow)
+  shade.addColorStop(0, color)
+  shade.addColorStop(.61, color)
   shade.addColorStop(1, 'transparent')
   clip(context, right, 0, screen - right + 4, height, () => {
     for (const [index, gap] of gaps.entries()) {
@@ -172,11 +172,11 @@ function drawHorizontal(context, geometry, elapsed, opacity) {
   if (elapsed >= journalArrival - 90) {
     const fringeGlow = opacity * ease((elapsed - journalArrival + 90) / 150)
       * (1 - ease((elapsed - journalArrival) / (duration - journalArrival)))
-    fringes(context, screen, receiver.top, receiver.bottom, right, gaps, fringeGlow)
+    fringes(context, screen, receiver.top, receiver.bottom, right, gaps, fringeGlow, color)
   }
 }
 
-function drawStacked(context, geometry, elapsed, opacity) {
+function drawStacked(context, geometry, elapsed, opacity, color) {
   const { width, receiver, stack, left, right, originX, originY, gaps, speed, slitArrivals } = geometry
   const top = stack[0].top
   const incident = incidentStrength(geometry, elapsed, opacity)
@@ -185,11 +185,11 @@ function drawStacked(context, geometry, elapsed, opacity) {
       .74 * incident, stroke)
     const shade = context.createLinearGradient(0, originY, 0, top)
     shade.addColorStop(0, 'transparent')
-    shade.addColorStop(.32, yellow)
-    shade.addColorStop(1, yellow)
+    shade.addColorStop(.32, color)
+    shade.addColorStop(1, color)
     clip(context, 0, originY, width, top - originY, () => paint(shade))
     for (const [index, gap] of gaps.entries()) {
-      drawOpening(context, left, right, gap, stack[index + 1].top - stack[index].bottom, paint)
+      drawOpening(context, left, right, gap, stack[index + 1].top - stack[index].bottom, paint, color)
     }
   }
   if (elapsed < geometry.firstSlitArrival) return
@@ -200,8 +200,8 @@ function drawStacked(context, geometry, elapsed, opacity) {
     const strength = splitStrength(elapsed, departure, opacity)
     const paint = stroke => wavefronts(context, right, gap, (elapsed - departure) * speed, 18, 0, Math.PI, .82 * strength, stroke)
     const shade = context.createLinearGradient(0, gap, 0, receiver.top)
-    shade.addColorStop(0, yellow)
-    shade.addColorStop(.72, yellow)
+    shade.addColorStop(0, color)
+    shade.addColorStop(.72, color)
     shade.addColorStop(1, 'transparent')
     clip(context, right, gap, width - right, lastBottom - gap, () => paint(shade))
     clip(context, 0, lastBottom, width, receiver.top - lastBottom, () => paint(shade))
@@ -257,10 +257,12 @@ export function DozzleWaves({ stageRef, run, onPhase }) {
       }
     }
 
+    const color = getComputedStyle(canvas).getPropertyValue('--gallery-apricot').trim() || yellow
+
     function paint(geometry, elapsed, opacity) {
       context.save()
-      if (geometry.stacked) drawStacked(context, geometry, elapsed, opacity)
-      else drawHorizontal(context, geometry, elapsed, opacity)
+      if (geometry.stacked) drawStacked(context, geometry, elapsed, opacity, color)
+      else drawHorizontal(context, geometry, elapsed, opacity, color)
       context.restore()
     }
 

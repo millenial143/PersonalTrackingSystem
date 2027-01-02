@@ -13,6 +13,8 @@ export function ThemeDemo() {
   const [theme, setTheme] = useState(readDesignTheme)
   const [readySession, setReadySession] = useState(-1)
   const frame = useRef(null)
+  const viewport = useRef(null)
+  const initialScroll = useRef(false)
 
   useEffect(() => {
     function receive(event) {
@@ -20,6 +22,11 @@ export function ThemeDemo() {
       if (event.data?.type !== 'pts-demo:appearance' || !isDesignTheme(event.data.theme)) return
       setTheme(event.data.theme)
       setReadySession(session)
+      const panel = viewport.current
+      if (!initialScroll.current && panel && panel.clientWidth < 620 && panel.scrollLeft === 0) {
+        panel.scrollLeft = 218
+      }
+      initialScroll.current = true
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
@@ -42,10 +49,13 @@ export function ThemeDemo() {
               disabled={readySession !== session} onClick={() => choose(id)}>{name}</button>
           ))}
         </div>
+        <a href="./desktop-demo.html" target="_blank" rel="noopener">Открыть Desktop в отдельной вкладке</a>
         <button type="button" onClick={() => setSession(value => value + 1)}>Сбросить демо</button>
       </div>
-      <div className="theme-demo-viewport" tabIndex={0} role="region" aria-label="Демонстрация Desktop">
-        <iframe key={session} ref={frame} src="./desktop-demo.html" title="Desktop с пробными задачами"
+      <p className="edition-scroll-help">Прокрутите окно влево, чтобы открыть проекты, и вправо, чтобы увидеть рабочую область целиком.</p>
+      <div className="theme-demo-viewport" ref={viewport} tabIndex={0} role="region" aria-label="Демонстрация Desktop">
+        {readySession !== session && <p className="theme-demo-loading" role="status">Загружается Desktop… Если окно долго не открывается, используйте сброс или отдельную вкладку.</p>}
+        <iframe key={session} ref={frame} loading="lazy" src="./desktop-demo.html" title="Desktop с пробными задачами"
           onLoad={() => frame.current?.contentWindow?.postMessage({ type: 'pts-demo:appearance' }, location.origin)} />
       </div>
     </section>

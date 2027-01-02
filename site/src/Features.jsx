@@ -12,7 +12,7 @@ const topics = [
       'PTS собирает AGENTS.md из модулей. Добавьте команды сборки и проверок и используйте правила в разных проектах.',
     ],
     links: [['Подключить агента', 'README.md#подключение-агента-через-mcp'], ['Собрать AGENTS.md', 'docs/AGENTS_MODULES.md']],
-    preview: () => <div className="agent-preview"><AgentDemo /></div>,
+    preview: optionalRulesOff => <div className="agent-preview"><AgentDemo optionalRulesOff={optionalRulesOff} /></div>,
   },
   {
     id: 'optics',
@@ -36,7 +36,8 @@ const topics = [
 
 const repo = 'https://github.com/millenial143/PersonalTrackingSystem/blob/develop/'
 
-function Feature({ topic }) {
+export function Feature({ id, optionalRulesOff }) {
+  const topic = topics.find(topic => topic.id === id)
   return (
     <article className="feature-item" id={'feature-' + topic.id}>
       <div className="feature-copy">
@@ -46,17 +47,7 @@ function Feature({ topic }) {
         </div>
         <div className="feature-links">{topic.links.map(([label, path]) => <a key={path} href={repo + path}>{label} ↗</a>)}</div>
       </div>
-      {topic.preview()}
+      {topic.preview(optionalRulesOff)}
     </article>
-  )
-}
-
-export function Features() {
-  return (
-    <section className="feature-section" aria-label="Возможности PTS">
-      <div className="feature-list">
-        {topics.map(topic => <Feature key={topic.id} topic={topic} />)}
-      </div>
-    </section>
   )
 }

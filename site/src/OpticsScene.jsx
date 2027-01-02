@@ -11,8 +11,8 @@ function glassShape(context, x, y, height, radius) {
   context.closePath()
 }
 
-function drawGlass(context, { x, y, h, radius, fixed }, lit, hovered) {
-  const edge = hovered ? 'rgba(255, 239, 177, .86)' : fixed ? 'rgba(166, 206, 219, .52)' : 'rgba(174, 218, 234, .74)'
+function drawGlass(context, { x, y, h, radius, fixed }, lit, hovered, light) {
+  const edge = hovered ? light('rgba(255, 239, 177, .86)', .86) : fixed ? 'rgba(166, 206, 219, .52)' : 'rgba(174, 218, 234, .74)'
   const fill = context.createLinearGradient(x - radius, y, x + radius, y)
   fill.addColorStop(0, 'rgba(143, 191, 212, .37)')
   fill.addColorStop(.24, 'rgba(59, 106, 127, .19)')
@@ -41,9 +41,9 @@ function drawGlass(context, { x, y, h, radius, fixed }, lit, hovered) {
 
   if (lit) {
     const glow = context.createRadialGradient(x, y, 0, x, y, radius + 8)
-    glow.addColorStop(0, 'rgba(255, 247, 211, .45)')
-    glow.addColorStop(.35, 'rgba(255, 223, 150, .14)')
-    glow.addColorStop(1, 'rgba(255, 223, 150, 0)')
+    glow.addColorStop(0, light('rgba(255, 247, 211, .45)', .45))
+    glow.addColorStop(.35, light('rgba(255, 223, 150, .14)', .14))
+    glow.addColorStop(1, light('rgba(255, 223, 150, 0)', 0))
     context.fillStyle = glow
     context.fillRect(x - radius - 8, y - radius - 8, (radius + 8) * 2, (radius + 8) * 2)
   }
@@ -77,14 +77,14 @@ function beamProfile(width, enabled) {
     .map(radius => radius * scale)
 }
 
-function drawBeam(context, width, center, profile, progress) {
+function drawBeam(context, width, center, profile, progress, light) {
   context.save()
   const envelope = context.createLinearGradient(0, 0, width, 0)
-  envelope.addColorStop(0, 'rgba(255, 217, 131, .55)')
-  envelope.addColorStop(.15, 'rgba(255, 211, 121, .79)')
-  envelope.addColorStop(.5, 'rgba(255, 226, 156, .76)')
-  envelope.addColorStop(.83, 'rgba(255, 216, 141, .84)')
-  envelope.addColorStop(1, 'rgba(255, 235, 174, .67)')
+  envelope.addColorStop(0, light('rgba(255, 217, 131, .55)', .55))
+  envelope.addColorStop(.15, light('rgba(255, 211, 121, .79)', .79))
+  envelope.addColorStop(.5, light('rgba(255, 226, 156, .76)', .76))
+  envelope.addColorStop(.83, light('rgba(255, 216, 141, .84)', .84))
+  envelope.addColorStop(1, light('rgba(255, 235, 174, .67)', .67))
 
   for (let layer = 17; layer > 0; layer -= 1) {
     const depth = layer / 17
@@ -99,10 +99,10 @@ function drawBeam(context, width, center, profile, progress) {
   }
 
   const inner = context.createLinearGradient(0, 0, width, 0)
-  inner.addColorStop(0, 'rgba(255, 237, 181, .62)')
-  inner.addColorStop(.35, 'rgba(255, 239, 180, .28)')
-  inner.addColorStop(.67, 'rgba(255, 232, 161, .42)')
-  inner.addColorStop(1, 'rgba(255, 246, 198, .64)')
+  inner.addColorStop(0, light('rgba(255, 237, 181, .62)', .62))
+  inner.addColorStop(.35, light('rgba(255, 239, 180, .28)', .28))
+  inner.addColorStop(.67, light('rgba(255, 232, 161, .42)', .42))
+  inner.addColorStop(1, light('rgba(255, 246, 198, .64)', .64))
   for (const [index, position] of [-.42, -.14, .15, .41].entries()) {
     const centers = profile.map((radius, stop) => center + (stop === 0 || stop === profile.length - 1
       ? 0
@@ -122,9 +122,9 @@ function drawBeam(context, width, center, profile, progress) {
     const x = width * progress
     const radius = Math.max(19, width * .09)
     const pulse = context.createRadialGradient(x, center, 0, x, center, radius)
-    pulse.addColorStop(0, 'rgba(255, 247, 206, .84)')
-    pulse.addColorStop(.24, 'rgba(255, 227, 151, .35)')
-    pulse.addColorStop(1, 'rgba(255, 212, 132, 0)')
+    pulse.addColorStop(0, light('rgba(255, 247, 206, .84)', .84))
+    pulse.addColorStop(.24, light('rgba(255, 227, 151, .35)', .35))
+    pulse.addColorStop(1, light('rgba(255, 212, 132, 0)', 0))
     context.globalAlpha = Math.min(1, progress * 9) * .87
     context.fillStyle = pulse
     context.fillRect(x - radius, center - radius, radius * 2, radius * 2)
@@ -132,7 +132,7 @@ function drawBeam(context, width, center, profile, progress) {
   context.restore()
 }
 
-function drawScene(context, width, height, lifts, profile, hovered, progress) {
+function drawScene(context, width, height, lifts, profile, hovered, progress, light) {
   context.clearRect(0, 0, width, height)
   const center = height / 2
   const scale = Math.min(1, Math.max(.58, width / 420))
@@ -149,8 +149,8 @@ function drawScene(context, width, height, lifts, profile, hovered, progress) {
       lit: lift < .13,
     }
   })
-  drawBeam(context, width, center, profile, progress)
-  lenses.forEach((lens, index) => drawGlass(context, lens, lens.lit, !lens.fixed && hovered === index - 1))
+  drawBeam(context, width, center, profile, progress, light)
+  lenses.forEach((lens, index) => drawGlass(context, lens, lens.lit, !lens.fixed && hovered === index - 1, light))
   return lenses.slice(1, -1)
 }
 
@@ -177,6 +177,10 @@ export function OpticsScene({ enabled, revision, onToggle, onArrival }) {
       return
     }
 
+    const accent = getComputedStyle(node).getPropertyValue('--gallery-apricot').trim()
+    const light = accent
+      ? (_, alpha) => `color-mix(in srgb, ${accent} ${alpha * 100}%, transparent)`
+      : fallback => fallback
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const play = pending && !motion.matches
     const targetLifts = enabled.map(active => active ? 0 : 1)
@@ -201,7 +205,7 @@ export function OpticsScene({ enabled, revision, onToggle, onArrival }) {
       displayedProfile.current = originProfile && lensProgress < 1
         ? target.map((value, index) => originProfile[index] + (value - originProfile[index]) * lensProgress)
         : target
-      hitAreas.current = drawScene(context, width, height, displayedLifts.current, displayedProfile.current, hover.current, progress)
+      hitAreas.current = drawScene(context, width, height, displayedLifts.current, displayedProfile.current, hover.current, progress, light)
     }
 
     function pulse(time) {

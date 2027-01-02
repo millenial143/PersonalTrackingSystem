@@ -9,6 +9,10 @@ const actions = [
   { id: 'chat', label: 'Чат', rule: 'Сообщить о результате', status: 'Сообщает о результате в чате команды' },
 ]
 
+function initiallyEnabled(id, optionalRulesOff) {
+  return !optionalRulesOff || (id !== 'ci' && id !== 'chat')
+}
+
 const read = { id: 'read', status: 'Читает AGENTS.md', duration: 1100 }
 const work = { id: 'work', status: 'Выполняет задачу', duration: 1750 }
 const end = { id: 'end', status: 'Задача выполнена', duration: 850 }
@@ -80,7 +84,7 @@ function Glyph({ id }) {
   }
 }
 
-function Scene({ paused, updates, panel, onStatus }) {
+function Scene({ paused, updates, panel, onStatus, optionalRulesOff }) {
   const svg = useRef(null)
   const shell = useId()
   const hoverGlow = useId()
@@ -102,7 +106,7 @@ function Scene({ paused, updates, panel, onStatus }) {
     const rotor = stage.querySelector('.agent-core-rotor')
     const readNode = stage.querySelector('[data-planet="read"]')
     const media = matchMedia('(prefers-reduced-motion: reduce)')
-    const rules = actions.map(() => ({ enabled: true, update: null, travel: 0 }))
+    const rules = actions.map(({ id }) => ({ enabled: initiallyEnabled(id, optionalRulesOff), update: null, travel: 0 }))
     let visible = false, frame, last, lastStep
     function draw(time) {
       frame = undefined
@@ -193,7 +197,7 @@ function Scene({ paused, updates, panel, onStatus }) {
       document.removeEventListener('visibilitychange', refresh)
       cancelAnimationFrame(frame)
     }
-  }, [panel, onStatus])
+  }, [panel, onStatus, optionalRulesOff])
 
   return <svg ref={svg} className="agent-orbit-map" viewBox="0 0 780 625" aria-hidden="true">
     <defs>
@@ -211,7 +215,7 @@ function Scene({ paused, updates, panel, onStatus }) {
     <g className="agent-orbits" transform={`translate(${core})`}>
       {orbitGuides.map(guide => <ellipse key={guide.rx} {...guide} />)}
     </g>
-    {actions.map(({ id }) => <path key={id} data-link={id} className="agent-link" data-enabled="true" />)}
+    {actions.map(({ id }) => <path key={id} data-link={id} className="agent-link" data-enabled={initiallyEnabled(id, optionalRulesOff)} />)}
     {actions.map(({ id }) => <path key={id} data-rule-link={id} className="agent-module-link" />)}
     {actions.map(({ id }) => <circle key={id} data-packet={id} className="agent-packet" r="3" />)}
     {actions.map(({ id }) => <circle key={id} data-rule-pulse={id} className="agent-module-pulse" r="4" />)}
@@ -243,7 +247,7 @@ function Scene({ paused, updates, panel, onStatus }) {
   </svg>
 }
 
-export function AgentDemo() {
+export function AgentDemo({ optionalRulesOff = false }) {
   const [paused, setPaused] = useState(false)
   const [status, setStatus] = useState(read.status)
   const [updates, setUpdates] = useState({})
@@ -254,14 +258,14 @@ export function AgentDemo() {
       <fieldset ref={panel} className="agent-module" tabIndex={0}>
         <legend>Модуль AGENTS.md</legend>
         {actions.map(action => <label key={action.id} data-rule={action.id}>
-          <input type="checkbox" checked={updates[action.id]?.enabled ?? true} onChange={event => {
+          <input type="checkbox" checked={updates[action.id]?.enabled ?? initiallyEnabled(action.id, optionalRulesOff)} onChange={event => {
             const enabled = event.target.checked
             setUpdates(previous => ({ ...previous, [action.id]: { enabled } }))
           }} />{action.rule}
         </label>)}
       </fieldset>
       <div className="agent-stage">
-        <Scene paused={paused} updates={updates} panel={panel} onStatus={setStatus} />
+        <Scene paused={paused} updates={updates} panel={panel} onStatus={setStatus} optionalRulesOff={optionalRulesOff} />
       </div>
     </div>
     <div className="agent-task">

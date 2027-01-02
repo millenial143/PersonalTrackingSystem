@@ -1,0 +1,118 @@
+.edition .edition-section {
+  --demo-base: #131315;
+  --demo-dark: color-mix(in srgb, var(--demo-base), var(--signal) 7%);
+  --demo-raised: color-mix(in srgb, var(--demo-base), var(--signal) 14%);
+  --demo-active: color-mix(in srgb, var(--demo-base), var(--signal) 24%);
+  --demo-edge: color-mix(in srgb, var(--demo-base), var(--signal) 52%);
+  --demo-text: #f9f7f6;
+  --demo-muted: color-mix(in srgb, #d0ccca, var(--signal) 18%);
+  --demo-ink: #101013;
+  --ink: var(--demo-text);
+  --landing-muted: var(--demo-muted);
+  --landing-dark-panel: var(--demo-dark);
+  --landing-panel: var(--demo-raised);
+  --landing-panel-raised: var(--demo-raised);
+  --landing-edge: var(--demo-edge);
+  --landing-service: var(--demo-raised);
+  --accent: var(--signal);
+}
+
+.edition .edition-section .gpu-section {
+  --gpu-surface: transparent;
+  --gpu-recess: var(--demo-dark);
+  --gpu-sync-surface: var(--demo-raised);
+  --gpu-compute: var(--demo-dark);
+  --gpu-data: var(--demo-dark);
+  --gpu-data-ink: var(--demo-muted);
+  --gpu-record-surface: var(--demo-active);
+  --gpu-sync-button: var(--demo-dark);
+  --gpu-frame: var(--demo-edge);
+  --gpu-station-edge: var(--demo-edge);
+  --gpu-sync-edge: var(--demo-edge);
+  --gpu-channel: var(--demo-dark);
+  --gpu-channel-edge: var(--demo-edge);
+  --gpu-status-edge: var(--demo-edge);
+  --gpu-muted: var(--demo-muted);
+}
+
+.edition .edition-section :is(.gpu-board, .gpu-services.gpu-shared) {
+  background: none;
+  border: 0;
+}
+
+.edition .edition-section .gpu-sync { background: var(--gpu-sync-surface); }
+.edition .edition-section .gpu-service { background: var(--gpu-compute); }
+.edition .edition-section .gpu-running { border-color: var(--accent); }
+.edition .edition-section :is(.gpu-sync h3 span, .gpu-jobs small, .gpu-column h4) { color: var(--gpu-muted); }
+.edition .edition-section .gpu-jobs li { border-color: var(--gpu-channel-edge); }
+.edition .edition-section :is(.gpu-queue-viewport, .bubble-scroll, .theme-demo-viewport) {
+  scrollbar-color: var(--demo-edge) transparent;
+}
+.edition .edition-section .gpu-mode-tabs button[aria-pressed=true] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--demo-ink);
+}
+.edition .edition-section .gpu-status-scope > p { border-inline-start: 0; padding-inline-start: 0; }
+.edition .edition-section .gpu-flight {
+  background: var(--accent);
+  color: var(--demo-ink);
+  box-shadow: none;
+}
+
+.edition .edition-section :is(.bubble-controls button, .service-detail button, .agent-task button) {
+  background: var(--demo-raised);
+  border-color: var(--demo-edge);
+  color: var(--demo-text);
+}
+
+.edition .edition-section :is(.bubble-controls button, .service-detail button, .agent-task button):is(:hover, :focus-visible, [aria-pressed=true]) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--demo-ink);
+}
+
+.edition .edition-section :is(.bubble-lab svg text, .agent-orbit-map text) { fill: var(--demo-text); }
+.edition .edition-section .bubble-lab .service-tech { fill: var(--demo-muted); }
+.edition .edition-section .bubble-lab svg a rect {
+  fill: var(--demo-raised);
+  stroke: var(--demo-edge);
+}
+.edition .edition-section .bubble-lab svg a:is(:hover, :focus-visible, [aria-expanded=true]) rect {
+  fill: var(--demo-active);
+  stroke: var(--accent);
+}
+.edition .edition-section :is(.bubble-lab svg a path, .cluster-label path, .agent-glyph) { stroke: var(--demo-text); }
+.edition .edition-section :is(.bubble-wire, .shell-line ellipse, .agent-orbits) { stroke: var(--demo-edge); }
+.edition .edition-section .service-detail {
+  background: var(--demo-dark);
+  border-color: var(--demo-edge);
+}
+
+.edition .edition-section :is(.agent-core-halo, .agent-core-rotor) { stroke: var(--accent); }
+.edition .edition-section :is(.agent-packet, .agent-module-pulse) {
+  fill: var(--accent);
+  filter: drop-shadow(0 0 4px var(--accent));
+}
+.edition .edition-section .optics-note-metadata .optics-note-links { color: var(--demo-muted); }
+
+.edition .edition-section .dozzle-records button::before,
+.edition .edition-section .dozzle-lines li::before,
+.edition .edition-section .dozzle-timeline li {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.edition .edition-section .agent-orbit-map radialGradient stop:first-child { stop-color: var(--demo-active); }
+.edition .edition-section .bubble-lab radialGradient[id^="halo"] stop,
+.edition .edition-section .bubble-lab linearGradient[id^="tail-"] stop { stop-color: var(--accent); }
+
+.edition-gallery .edition-section { --accent: var(--gallery-apricot); }
+.edition-gallery .edition-section .bubble-lab { --light: var(--gallery-apricot); }
+.edition-gallery .edition-section .bubble-lab .request-tracer > circle:last-child { fill: var(--gallery-apricot); }
+.edition-gallery .edition-section :is(.feature-links a, .gpu-guide):is(:hover, :focus-visible) {
+  color: var(--gallery-apricot);
+}
+.edition-gallery .edition-section .optics-receiver-flash {
+  background: linear-gradient(transparent, var(--gallery-apricot), transparent);
+  box-shadow: 0 0 .92rem .22rem color-mix(in srgb, var(--gallery-apricot), transparent 30%);
+}
