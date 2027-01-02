@@ -28,31 +28,9 @@ body {
   isolation:isolate;
 }
 
-.article a {
-  color:inherit;
-  text-underline-offset:4px;
-  transition:color var(--interaction);
-}
-
-.article {
-  max-width:65ch;
-  margin:12vh auto;
-  padding:24px;
-}
-
-.article h1 {
-  font:500 clamp(2.4rem,6vw,4.2rem)/1.08 system-ui,sans-serif;
-  letter-spacing:-.04em;
-  overflow-wrap:anywhere;
-}
-
 .landing .bubble-lab > h2 { text-align:center; }
 
-.article a:hover { color:var(--accent); }
-
 :focus-visible { outline:2px solid var(--accent); outline-offset:4px; }
-
-.article p { font-size:1.125rem; line-height:1.65; }
 
 @media (prefers-reduced-motion: reduce) {
   body { --interaction:0ms; }

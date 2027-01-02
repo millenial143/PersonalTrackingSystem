@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useLayoutEffect,useId,useRef,useState} from 'react'
 import {groups,nodes,serviceTech} from './architecture'
+import {docsHref,serviceSections} from './docs-routes'
 import './floating.css'
 
 const easeOut = progress => 1 - (1 - progress) ** 2
@@ -263,7 +264,7 @@ export function Diagram({stableFrame=false}){
  {['Задачи','Речь','Текст'].map(s=><g className="cluster-label" key={s}><path d={icons.server} transform="translate(-25 -4) scale(.7)"/><text x="5">{s}</text></g>)}
  {trailSlots.map(index=><path key={index} className="request-tail" data-trail={index} stroke={`url(#tail-${uid}-${index})`} aria-hidden="true"/>)}
  <g className="request-tracer" visibility="hidden"><circle r="9" fill={'url(#halo'+uid+')'}/><circle r="2.4" fill="#ffffdf"/></g>
- {nodes.map(([id,name])=><a key={id} role="button" href={'#/docs/'+id} aria-label={name} aria-expanded={selected===id} aria-controls={selected===id?'service-'+uid:undefined} onClick={event=>{event.preventDefault();inspect(id,event.currentTarget)}} onKeyDown={event=>{if(event.key===' '){event.preventDefault();inspect(id,event.currentTarget)}}}><g data-node={id}><rect x="-49" y="-16" width="98" height="32" rx="13"/>{icons[id]&&<path d={icons[id]} transform="translate(-35 0) scale(.8)"/>}<text x={icons[id]?8:0} y={serviceTech[id]?-1:4}>{name}</text>{serviceTech[id]&&<text className="service-tech" y="11">{serviceTech[id]}</text>}</g></a>)}</svg></div>
+ {nodes.map(([id,name])=><a key={id} role="button" href={docsHref(serviceSections[id])} aria-label={name} aria-expanded={selected===id} aria-controls={selected===id?'service-'+uid:undefined} onClick={event=>{event.preventDefault();inspect(id,event.currentTarget)}} onKeyDown={event=>{if(event.key===' '){event.preventDefault();inspect(id,event.currentTarget)}}}><g data-node={id}><rect x="-49" y="-16" width="98" height="32" rx="13"/>{icons[id]&&<path d={icons[id]} transform="translate(-35 0) scale(.8)"/>}<text x={icons[id]?8:0} y={serviceTech[id]?-1:4}>{name}</text>{serviceTech[id]&&<text className="service-tech" y="11">{serviceTech[id]}</text>}</g></a>)}</svg></div>
   {selectedNode&&<aside ref={detail} id={'service-'+uid} className="service-detail" tabIndex={-1} aria-labelledby={'service-name-'+uid}>
    <div className="service-detail-heading">
     <h3 id={'service-name-'+uid}>{selectedNode[1]}</h3>
@@ -272,7 +273,7 @@ export function Diagram({stableFrame=false}){
     </button>
    </div>
    <p>{selectedNode[2]}</p>
-   <a href={'#/docs/'+selected}>Страница в документации</a>
+   <a href={docsHref(serviceSections[selected])}>Страница в документации</a>
   </aside>}
   </div>
  </section>

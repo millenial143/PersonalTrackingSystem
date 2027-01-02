@@ -5,13 +5,11 @@ import { Diagram } from './Diagram'
 import { GpuDemo, GpuSection } from './GpuDemo'
 import { Feature } from './Features'
 import { ThemeDemo } from './ThemeDemo'
-import { nodes } from './architecture'
 import './landing.css'
 import './editions.css'
 import './edition-demo-palette.css'
 
 const sections = ['architecture', 'agents', 'optics', 'dozzle', 'gpu', 'desktop']
-const guide = 'https://github.com/millenial143/PersonalTrackingSystem/blob/develop/README.md'
 
 function Section({ id }) {
   return (
@@ -73,7 +71,7 @@ export function Landing() {
       <div className="edition-top">
         <div className="edition-width edition-top-inner">
           <a className="edition-brand" href="./"><Layers3 aria-hidden="true" size={22} /> PTS</a>
-          <div className="edition-utilities"><a href={guide}>Развернуть PTS</a><a href="#/docs/sync">Документация <ArrowUpRight aria-hidden="true" size={15} /></a></div>
+          <div className="edition-utilities"><a href="#/docs">Развернуть PTS</a><a href="#/docs">Документация <ArrowUpRight aria-hidden="true" size={15} /></a></div>
         </div>
       </div>
       <main>
@@ -85,25 +83,11 @@ export function Landing() {
       <footer className="edition-footer">
         <div className="edition-width">
           <div><strong>Personal Tracking System</strong><p>Задачи и заметки на вашем сервере.</p></div>
-          <a href={guide}>Развернуть PTS <ArrowUpRight aria-hidden="true" size={16} /></a>
-          <a href="#/docs/sync">Документация <ArrowUpRight aria-hidden="true" size={16} /></a>
+          <a href="#/docs">Развернуть PTS <ArrowUpRight aria-hidden="true" size={16} /></a>
+          <a href="#/docs">Документация <ArrowUpRight aria-hidden="true" size={16} /></a>
           <a href="https://github.com/millenial143/PersonalTrackingSystem">Репозиторий <ArrowUpRight aria-hidden="true" size={16} /></a>
         </div>
       </footer>
     </div>
-  )
-}
-
-export function Article({ id }) {
-  const node = nodes.find(([key]) => key === id)
-  return (
-    <main className="article">
-      <a href="#/">← На главную</a>
-      <h1>{node?.[1] ?? 'Раздел не найден'}</h1>
-      {node && <>
-        <p>{node[2]}</p>
-        <a href={'https://github.com/millenial143/PersonalTrackingSystem/blob/develop/' + node[3]}>Полное руководство ↗</a>
-      </>}
-    </main>
   )
 }

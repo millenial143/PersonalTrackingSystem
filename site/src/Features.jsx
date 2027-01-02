@@ -1,6 +1,7 @@
 import { AgentDemo } from './AgentDemo'
 import { OpticsDemo } from './OpticsDemo'
 import { DozzleDemo } from './DozzleDemo'
+import { docsHref } from './docs-routes'
 import './features.css'
 
 const topics = [
@@ -11,7 +12,7 @@ const topics = [
       'Подключите агента через MCP. Он сможет читать, создавать и обновлять задачи в проектах, к которым вы дали ему доступ.',
       'PTS собирает AGENTS.md из модулей. Добавьте команды сборки и проверок и используйте правила в разных проектах.',
     ],
-    links: [['Подключить агента', 'README.md#подключение-агента-через-mcp'], ['Собрать AGENTS.md', 'docs/AGENTS_MODULES.md']],
+    links: [['Подключить агента', 'usage/agents']],
     preview: optionalRulesOff => <div className="agent-preview"><AgentDemo optionalRulesOff={optionalRulesOff} /></div>,
   },
   {
@@ -20,7 +21,7 @@ const topics = [
     paragraphs: [
       'В PTS можно задать свои инструкции для каждого этапа: как отредактировать расшифровку, подобрать темы и сформулировать заголовок. Добавляйте и убирайте линзы, чтобы увидеть, как каждый этап меняет готовую заметку для Obsidian.',
     ],
-    links: [['Настроить обработку заметок', 'docs/RECORDING_PROCESSING.md']],
+    links: [['Настроить обработку заметок', 'usage/prompts']],
     preview: () => <OpticsDemo />,
   },
   {
@@ -29,12 +30,10 @@ const topics = [
     paragraphs: [
       'Смотрите журналы контейнеров в одном окне, даже если сервисы работают на разных машинах. Выберите запись в примере, чтобы найти её события по recording_id.',
     ],
-    links: [['Настроить Dozzle', 'services/dozzle/README.md'], ['Читать журналы сервисов', 'docs/SERVICE_LOGS.md']],
+    links: [['Настроить Dozzle', 'server/dozzle'], ['Читать журналы сервисов', 'maintenance/logs']],
     preview: () => <DozzleDemo />,
   },
 ]
-
-const repo = 'https://github.com/millenial143/PersonalTrackingSystem/blob/develop/'
 
 export function Feature({ id, optionalRulesOff }) {
   const topic = topics.find(topic => topic.id === id)
@@ -45,7 +44,7 @@ export function Feature({ id, optionalRulesOff }) {
         <div className="feature-description">
           {topic.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
         </div>
-        <div className="feature-links">{topic.links.map(([label, path]) => <a key={path} href={repo + path}>{label} ↗</a>)}</div>
+        <div className="feature-links">{topic.links.map(([label, path]) => <a key={path} href={docsHref(path)}>{label} ↗</a>)}</div>
       </div>
       {topic.preview(optionalRulesOff)}
     </article>

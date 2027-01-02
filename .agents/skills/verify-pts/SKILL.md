@@ -5,7 +5,7 @@ description: Verify Personal Tracking System on Linux through its Tauri desktop 
 
 # Verify PTS
 
-Run commands from the repository root. Read the relevant [feature map](features/README.md) before choosing a harness. Find automated suites in [tests](../../../tests/README.md), user guides in [docs](../../../docs/site/index.md), product requirements in the [specification](../../../specs/SPECIFICATION.md), and recorded checks in the [implementation status](../../../specs/IMPLEMENTATION_STATUS.md). PTS uses a native Tauri window and a local Rust service over a Unix socket. A desktop check needs a graphical session with access to the actual test window. The portable CLI check uses the real local service without a window.
+Run commands from the repository root. Read the relevant [feature map](features/README.md) before choosing a harness. Find automated suites in [tests](../../../tests/README.md), user guides in [docs](../../../docs/guide/overview.md), product requirements in the [specification](../../../specs/SPECIFICATION.md), and recorded checks in the [implementation status](../../../specs/IMPLEMENTATION_STATUS.md). PTS uses a native Tauri window and a local Rust service over a Unix socket. A desktop check needs a graphical session with access to the actual test window. The portable CLI check uses the real local service without a window.
 
 ## Launch
 

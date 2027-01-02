@@ -302,6 +302,6 @@ export function GpuSection({ children }) {
     <h2 id="gpu-title">Режим Shared GPU</h2>
     <p className="gpu-lead">Одна видеокарта для распознавания речи и обработки текста. Добавьте записи и сравните, как Sync отправляет их в двух режимах.</p>
     {children}
-    <a className="gpu-guide" href="https://github.com/millenial143/PersonalTrackingSystem/blob/develop/services/whisper/README.md">Настройка общей видеокарты ↗</a>
+    <a className="gpu-guide" href="#/docs/server/shared-gpu">Настройка общей видеокарты ↗</a>
   </section>
 }

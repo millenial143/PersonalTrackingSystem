@@ -1,6 +1,8 @@
-import { useSyncExternalStore } from 'react'
+import { lazy, Suspense, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Article, Landing } from './Landing'
+import { Landing } from './Landing'
+
+const Documentation = lazy(() => import('./Documentation'))
 
 function subscribe(onChange) {
   window.addEventListener('hashchange', onChange)
@@ -9,7 +11,11 @@ function subscribe(onChange) {
 
 function App() {
   const hash = useSyncExternalStore(subscribe, () => location.hash)
-  if (hash.startsWith('#/docs/')) return <Article id={hash.slice(7)} />
+  if (hash === '#/docs' || hash.startsWith('#/docs/')) {
+    return <Suspense fallback={<p role="status">Загружается документация…</p>}>
+      <Documentation hash={hash} />
+    </Suspense>
+  }
   return <Landing />
 }
 
