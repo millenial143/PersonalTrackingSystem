@@ -10,7 +10,7 @@ import { bootstrap, chooseProjectFolder, claimProjectActivation, connectProject,
 import { runProjectTerminalAction, syncRequest } from './bridge';
 import { useProjectActions } from './ProjectActionSettings';
 import type { ApiError, ProjectView, TaskView } from './bridge';
-import type { ProjectsListResult, ReorderTask } from '../../../packages/contracts';
+import type { ProjectsListResult, ReorderTask } from './contracts';
 import rows from './TaskRows.module.css';
 import styles from './App.module.css';
 import { AgentSettingsDialog } from './AgentSettings';

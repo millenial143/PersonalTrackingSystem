@@ -2,13 +2,16 @@
 mod agent_instructions;
 mod database;
 #[cfg(test)]
+#[path = "../../../tests/rust/storage/unit/legacy/mod.rs"]
 mod legacy;
 #[cfg(test)]
+#[path = "../../../tests/rust/storage/unit/project_location_tests.rs"]
 mod project_location_tests;
 mod project_locations;
 mod queries;
 mod recurrence;
 #[cfg(test)]
+#[path = "../../../tests/rust/storage/unit/sqlite_tests.rs"]
 mod sqlite_tests;
 pub mod sync;
 

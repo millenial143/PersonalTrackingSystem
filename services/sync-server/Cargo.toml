@@ -22,3 +22,43 @@ libc = "0.2"
 
 tar = { version = "=0.4.46", default-features = false }
 tempfile = "3"
+
+[[test]]
+name = "backup"
+path = "../../tests/rust/sync-server/integration/backup.rs"
+
+[[test]]
+name = "diary_import"
+path = "../../tests/rust/sync-server/integration/diary_import.rs"
+
+[[test]]
+name = "diary_path_conflicts"
+path = "../../tests/rust/sync-server/integration/diary_path_conflicts.rs"
+
+[[test]]
+name = "graph_conflicts"
+path = "../../tests/rust/sync-server/integration/graph_conflicts.rs"
+
+[[test]]
+name = "http"
+path = "../../tests/rust/sync-server/integration/http.rs"
+
+[[test]]
+name = "instruction_modules"
+path = "../../tests/rust/sync-server/integration/instruction_modules.rs"
+
+[[test]]
+name = "processing_startup"
+path = "../../tests/rust/sync-server/integration/processing_startup.rs"
+
+[[test]]
+name = "recurrence_sync"
+path = "../../tests/rust/sync-server/integration/recurrence_sync.rs"
+
+[[test]]
+name = "request_logs"
+path = "../../tests/rust/sync-server/integration/request_logs.rs"
+
+[[test]]
+name = "task_move_seed"
+path = "../../tests/rust/sync-server/integration/task_move_seed.rs"

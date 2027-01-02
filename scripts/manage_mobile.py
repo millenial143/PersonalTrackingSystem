@@ -77,7 +77,10 @@ def prepare_stage() -> None:
 def build(offline: bool, tests: bool) -> None:
     prepare_stage()
     tasks = ["testDebugUnitTest", "assembleDebug", "assembleDebugAndroidTest"] if tests else ["assembleDebug"]
-    run([TOOLS / "gradle-8.13/bin/gradle", "--no-daemon", "--max-workers=2", "-p", STAGE, *( ["--offline"] if offline else []), *tasks], env=environment(), timeout=1800)
+    options = ["--offline"] if offline else []
+    if tests:
+        options.append(f"-PptsAndroidTestsDir={ROOT / 'tests/android'}")
+    run([TOOLS / "gradle-8.13/bin/gradle", "--no-daemon", "--max-workers=2", "-p", STAGE, *options, *tasks], env=environment(), timeout=1800)
     apk = STAGE / "app/build/outputs/apk/debug/app-debug.apk"
     run([SDK / "build-tools/35.0.0/apksigner", "verify", apk], env=environment())
     ARTIFACTS.mkdir(parents=True, exist_ok=True)

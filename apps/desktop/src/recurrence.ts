@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Task } from '../../../packages/contracts';
+import type { Task } from './contracts';
 
 export const recurrenceKey = 'pts.recurrence';
 export const occurrenceKey = 'pts.recurrence_occurrence';

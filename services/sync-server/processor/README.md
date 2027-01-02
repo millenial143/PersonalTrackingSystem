@@ -44,11 +44,11 @@ TLS проверяет имя сервера и доверие сертифик�
 Из корня репозитория в подготовленном Python-окружении:
 
 ```bash
-.cache/llm-server-venv/bin/python -m pytest services/sync-server/processor/tests/test_processor.py -q
-PTS_TEST_LOCAL_SOCKETS=1 .cache/llm-server-venv/bin/python -m pytest services/sync-server/processor/tests/test_socket_pipeline.py -q
+.cache/llm-server-venv/bin/python tests/python/run.py processor -q
+PTS_TEST_LOCAL_SOCKETS=1 .cache/llm-server-venv/bin/python tests/python/run.py processor -q -k socket_pipeline
 ```
 
-Второй набор требует полный репозиторий с `services/llm-server`; в отдельной копии sync-server он пропускается с объяснением. Обычные unit-тесты работают в самостоятельной папке. Второй набор использует реальные loopback TCP-соединения processor → gateway → fake Ollama, без моделей, GPU и Docker. Он проверяет deadline и отключение клиента: закрытие соединения с Ollama, запрос выгрузки, затем освобождение маркера GPU. Проверка metadata модели подменена; проверка настоящего tokenizer/context остаётся в тестах gateway и реальной приёмке. Сетевой sandbox может требовать отдельного разрешения на эти локальные сокеты.
+Обе команды используют тесты из полного репозитория. Вторая команда дополнительно использует реальные loopback TCP-соединения processor → gateway → fake Ollama, без моделей, GPU и Docker. Он проверяет deadline и отключение клиента: закрытие соединения с Ollama, запрос выгрузки, затем освобождение маркера GPU. Проверка metadata модели подменена; проверка настоящего tokenizer/context остаётся в тестах gateway и реальной приёмке. Сетевой sandbox может требовать отдельного разрешения на эти локальные сокеты.
 
 ### Diary processing and prompt overrides
 

@@ -15,7 +15,7 @@ UV = CACHE / "uv-bootstrap/bin/uv"
 PYTHON = CACHE / "services-venv/bin/python"
 REQUIREMENTS = ROOT / "tooling/requirements-services.txt"
 LOCK = ROOT / "tooling/requirements-services.lock"
-RUST_MANIFEST = ROOT / "tooling/server-smoke/Cargo.toml"
+RUST_MANIFEST = ROOT / "tests/tooling/server-smoke/Cargo.toml"
 UV_VERSION = "0.9.18"
 PYTHON_VERSION = "3.12.12"
 
@@ -79,7 +79,7 @@ def install(source: Path | None) -> None:
 def check() -> None:
     if not PYTHON.is_file() or not UV.is_file():
         raise RuntimeError("Services are not installed; run ./prepare-services.sh install")
-    run(PYTHON, ROOT / "tooling/smoke_services.py", "check")
+    run(PYTHON, ROOT / "tests/tooling/smoke_services.py", "check")
     run(UV, "pip", "check", "--python", PYTHON)
     run("cargo", "+stable", "metadata", "--manifest-path", RUST_MANIFEST,
         "--locked", "--offline", "--format-version", "1", "--no-deps", quiet_stdout=True)
@@ -89,7 +89,7 @@ def check() -> None:
 
 def smoke() -> None:
     check()
-    run(PYTHON, ROOT / "tooling/smoke_services.py", "smoke")
+    run(PYTHON, ROOT / "tests/tooling/smoke_services.py", "smoke")
     run("cargo", "+stable", "test", "--manifest-path", RUST_MANIFEST, "--locked", "--offline")
     print("Audio decoding and isolated Rust HTTP smoke passed; GPU inference was not run. No user data was used.")
 

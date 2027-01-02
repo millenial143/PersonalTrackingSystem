@@ -2,7 +2,7 @@ import { plannedDates, nearestPlannedDate, formatDate } from './plannedDates';
 import { useEffect, useMemo, useRef } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { getDashboard, normalizeError } from './bridge';
-import type { DashboardQuery, DashboardSection, ProjectView, TaskStatus, TaskView } from '../../../packages/contracts';
+import type { DashboardQuery, DashboardSection, ProjectView, TaskStatus, TaskView } from './contracts';
 import rows from './TaskRows.module.css';
 import styles from './App.module.css';
 import { TaskBadges } from './userTask';

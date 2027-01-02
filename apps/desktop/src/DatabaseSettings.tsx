@@ -3,7 +3,7 @@ import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Database, FileText, PencilLine, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
-import type { DatabaseInfo } from '../../../packages/contracts';
+import type { DatabaseInfo } from './contracts';
 import { adoptDatabaseContext, changeDatabase, chooseDatabaseFile, getDatabase, isDesktop, normalizeError } from './bridge';
 import { DiscardDialog, InstructionsEditor } from './ProjectInstructions';
 import styles from './App.module.css';

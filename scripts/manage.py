@@ -579,7 +579,12 @@ class Manager:
         print(json.dumps(report, ensure_ascii=False, indent=2))
 
     def check(self, quick=False):
-        commands = [[sys.executable, "scripts/test_manage.py"], ["npm", "run", "check"], ["cargo", "fmt", "--all", "--", "--check"], [sys.executable, "scripts/generate_contracts.py", "--check"]]
+        commands = [
+            [sys.executable, "tests/python/run.py", "--unittest", "scripts", "-p", "test_manage.py"],
+            ["npm", "run", "check"],
+            ["cargo", "fmt", "--all", "--", "--check"],
+            [sys.executable, "scripts/generate_contracts.py", "--check"],
+        ]
         if not quick:
             commands += [["npm", "run", "test:ui"], ["cargo", "test", "--workspace", "--locked", "--offline"], ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--offline", "--", "-D", "warnings"]]
         for command in commands:

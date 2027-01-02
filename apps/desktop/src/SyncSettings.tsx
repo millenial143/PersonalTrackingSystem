@@ -4,7 +4,7 @@ import { DiaryReprocess } from './DiaryReprocess';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { changeDatabase, chooseDatabaseFile, chooseProjectFolder, normalizeError, syncRequest } from './bridge';
-import type { DatabaseInfo, ProjectsListResult } from '../../../packages/contracts';
+import type { DatabaseInfo, ProjectsListResult } from './contracts';
 import styles from './App.module.css';
 import syncStyles from './SyncSettings.module.css';
 

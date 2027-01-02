@@ -17,7 +17,7 @@
 3. Старый клиент может изменить опубликованную историю с актуальной revision.
 4. Старый клиент может удалить опубликованную историю с актуальной revision.
 
-Регрессионные проверки находятся в `services/sync-server/tests/recurrence_sync.rs`. Они обращаются к HTTP API и читают отдельный серверный снимок. Исходные тесты не проверяли desktop conflict resolver.
+Регрессионные проверки находятся в `tests/rust/sync-server/integration/recurrence_sync.rs`. Они обращаются к HTTP API и читают отдельный серверный снимок. Исходные тесты не проверяли desktop conflict resolver.
 
 Ведущий агент также воспроизвёл ошибку через настоящий AppImage `Personal_Tracking_System_0.9.0_amd64_36f0d48c116d5a4f.AppImage`. Создание серии с расширениями ровно 16 384 байта успешно. Завершение отклоняется с `VALIDATION_ERROR`, поскольку служебная метка выполнения увеличивает размер расширений. Транзакция откатывается, история не создаётся.
 
@@ -77,7 +77,7 @@ AppImage `Personal_Tracking_System_0.9.0_amd64_97cc78d52b9b0a11.AppImage` соб
 | HTTP API | 23 обычных и 10 регрессионных тестов прошли у ведущего агента на временном сервере. Первоначальные четыре сбоя устранены. Проверены эквивалентные даты/UUID, квитанции старых запросов, отказ старому клиенту, удаление мастера и сохранение старых дубликатов. |
 | Клиентская служба | Исполнитель проверил восемь тестов сброса привязки и повторов, включая заголовок поддержки и потерянное подтверждение. До последних исправлений ведущий агент отдельно проверил 32 теста синхронизации. |
 | UI | 44 целевых теста прошли у ведущего агента последовательно в песочнице и отдельно вне неё. Первый параллельный прогон остановился по таймауту запуска рабочих потоков до выполнения тестов. Это проверки jsdom, не нативного окна. |
-| Обмен реальных процессов | `scripts/test_recurrence_roundtrip.py` прошёл с окончательным AppImage, production-координатором `sync_client` и отдельным sync-server. Проверены обе ветки выбора, доступность архивных результатов, одно параллельное выполнение, третий клиент, восстановление и перезапуски. Рабочие службы в проверке не участвовали. |
+| Обмен реальных процессов | `tests/python/scripts/test_recurrence_roundtrip.py` прошёл с окончательным AppImage, production-координатором `sync_client` и отдельным sync-server. Проверены обе ветки выбора, доступность архивных результатов, одно параллельное выполнение, третий клиент, восстановление и перезапуски. Рабочие службы в проверке не участвовали. |
 | MCP на AppImage | Целевой SDK-тест прошёл на окончательном пакете. Он проверяет границу 16 KiB с пометкой агента, сохранение неизвестных расширений, повтор запроса, перезапуск службы и единственную запись истории. |
 | Исходное воспроизведение | Тот же CLI-пробник, который обнаружил отказ завершения, успешно завершил серию с расширениями ровно 16 384 байта. Сохранена одна запись истории и назначена следующая дата. |
 | Статические проверки | TypeScript при сборке, Rust format для workspace и standalone server, разбор OpenAPI JSON и diff-check прошли. |
@@ -87,10 +87,10 @@ AppImage `Personal_Tracking_System_0.9.0_amd64_97cc78d52b9b0a11.AppImage` соб
 ```sh
 cargo test --locked --offline -p pts-domain -p pts-storage --lib
 cargo test --manifest-path services/sync-server/Cargo.toml --locked --offline --test http --test recurrence_sync -- --test-threads=1
-npm run test:ui -- --pool=threads --maxWorkers=1 apps/desktop/src/CardAutosave.test.tsx apps/desktop/src/Dashboard.test.tsx apps/desktop/src/TaskCompletionDates.test.tsx apps/desktop/src/SyncSettings.test.tsx
+npm run test:ui -- --pool=threads --maxWorkers=1 tests/desktop/frontend/CardAutosave.test.tsx tests/desktop/frontend/Dashboard.test.tsx tests/desktop/frontend/TaskCompletionDates.test.tsx tests/desktop/frontend/SyncSettings.test.tsx
 cargo build --locked --offline -p pts-service --example sync_client
 cargo build --manifest-path services/sync-server/Cargo.toml --locked --offline --bin pts-sync-server
-python3 scripts/test_recurrence_roundtrip.py --app artifacts/current.AppImage --sync-client target/debug/examples/sync_client --server services/sync-server/target/debug/pts-sync-server
+python3 tests/python/scripts/test_recurrence_roundtrip.py --app artifacts/current.AppImage --sync-client target/debug/examples/sync_client --server services/sync-server/target/debug/pts-sync-server
 PTS_MCP_TEST_APP="$PWD/artifacts/current.AppImage" cargo test --locked --offline -p pts-service --test mcp_process sdk_recurring_completion_replays_and_keeps_history_out_of_active_list
 ```
 

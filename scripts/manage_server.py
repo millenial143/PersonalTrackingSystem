@@ -66,7 +66,7 @@ def main():
         python = ROOT / ".cache/mobile-tools/services-venv/bin/python"
         if not python.exists():
             raise RuntimeError("Run prepare-services.sh install first")
-        run([python, "-m", "pytest", "-q", "services/whisper/test_app.py"])
+        run([python, "tests/python/run.py", "whisper", "test_app.py", "-q"])
     elif args.command == "check":
         env = os.environ.copy()
         env.update(CARGO_BUILD_JOBS="2", CARGO_TARGET_DIR=str(ROOT / ".cache/mobile-tools/product-server-target"))

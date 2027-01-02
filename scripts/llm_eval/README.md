@@ -93,7 +93,7 @@ JSON Schema на этапах `combined` и `metadata`. Для сравнени�
 Проверки раннера используют синтетические записи и имитацию HTTP:
 
 ```bash
-python3 -m unittest scripts.llm_eval.test_run -v
+python3 tests/python/run.py --unittest llm_eval -p test_run.py -v
 ```
 
 ## Загрузка моделей

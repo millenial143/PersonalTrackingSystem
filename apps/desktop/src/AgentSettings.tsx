@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Copy, Plus, X } from 'lucide-react';
 import { agentConfiguration, createAgentProfile, listAgentProfiles, normalizeError, revokeAgentProfile, testAgentService, updateAgentProfile } from './bridge';
-import type { AccessCreate, AccessList, AccessUpdate, ProfileView, ProjectView } from '../../../packages/contracts';
+import type { AccessCreate, AccessList, AccessUpdate, ProfileView, ProjectView } from './contracts';
 import styles from './App.module.css';
 import { AfishaBanner } from './AfishaBanner';
 

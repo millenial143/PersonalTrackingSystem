@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronDown, X } from 'lucide-react';
-import type { InstructionInspection, InstructionSettingsV2 } from '../../../packages/contracts';
+import type { InstructionInspection, InstructionSettingsV2 } from './contracts';
 import { applyInstructions, bootstrap, getInstructions, getInstructionsStatus, normalizeError } from './bridge';
 import type { InstructionPublishRequest, ProjectView } from './bridge';
 import { projectParents } from './hierarchy';

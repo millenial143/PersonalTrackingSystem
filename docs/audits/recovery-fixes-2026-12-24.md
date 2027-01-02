@@ -6,7 +6,7 @@
 
 Конфликт путей `sample/note.md` и файла `sample` сохранялся в метаданных дневника до ошибки проекции. Список и повтор запроса возвращали 503, следующий запуск сервера завершался с IO_ERROR. Вторая ошибка возникала при допустимых по отдельности изменениях X.parent=Y и Y.parent=X на разных клиентах. Сервер отклонял объединённый цикл, клиент повторял сохранённый запрос даже после исправления локальной задачи, а список конфликтов был пуст.
 
-Ведущий агент воспроизвёл оба случая на отдельных временных процессах. До изменения реализации добавлены постоянные проверки `services/sync-server/tests/diary_path_conflicts.rs`, `services/sync-server/tests/graph_conflicts.rs` и `scripts/test_audit_recovery.py`. Проверки падали по ожидаемым причинам.
+Ведущий агент воспроизвёл оба случая на отдельных временных процессах. До изменения реализации добавлены постоянные проверки `tests/rust/sync-server/integration/diary_path_conflicts.rs`, `services/sync-server/tests/graph_conflicts.rs` и `tests/python/scripts/test_audit_recovery.py`. Проверки падали по ожидаемым причинам.
 
 ```text
 AssertionError: parent upload returned HTTP 503 IO_ERROR, expected HTTP 409 PATH_CONFLICT
@@ -54,7 +54,7 @@ Laziness Protocol определил отказ от итеративного р
 Команда проверки исходных сбоев использует готовый AppImage, отдельный sync-server и клиент обмена.
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_audit_recovery.py \
+PYTHONDONTWRITEBYTECODE=1 python3 tests/python/scripts/test_audit_recovery.py \
   --app artifacts/current.AppImage \
   --sync-client target/debug/examples/sync_client \
   --server services/sync-server/target/debug/pts-sync-server --case all
@@ -67,7 +67,7 @@ PASS diary: prefix conflict preserves metadata, blob, listing and server restart
 PASS graph: cyclic proposal acknowledged, draft repaired by owner and restored after restart
 ```
 
-Дополнительно прошёл `scripts/test_recurrence_roundtrip.py` на том же пакете и сервере. Проверены групповые конфликты, обе ветки выбора, архив альтернатив, единственное выполнение при одновременном завершении, восстановление нового клиента и перезапуски.
+Дополнительно прошёл `tests/python/scripts/test_recurrence_roundtrip.py` на том же пакете и сервере. Проверены групповые конфликты, обе ветки выбора, архив альтернатив, единственное выполнение при одновременном завершении, восстановление нового клиента и перезапуски.
 
 ```text
 PASS: grouped conflicts, both choices, archived alternatives, one concurrent run, fresh restore and restart

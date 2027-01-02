@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { isDesktop, listTasks, normalizeError } from './bridge';
-import type { TasksListResult } from '../../../packages/contracts';
+import type { TasksListResult } from './contracts';
 
 export function useProjectTasks(projectId: string, enabled = true) {
   const client = useQueryClient();

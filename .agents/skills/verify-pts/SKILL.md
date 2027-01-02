@@ -33,7 +33,7 @@ For the window, run:
 PTS_DATA_DIR="$data" "$repo/status.sh" | tee "$evidence/status.json"
 ```
 
-Check the returned `data_dir`, `service_pid`, and available AppImage against the launch. Verify the target window is the test instance before sending input. If the runtime cannot reach that window, report native UI coverage as unavailable. The historical `scripts/verify_stage2.py` task flow expects legacy `.tasks` files and older labels.
+Check the returned `data_dir`, `service_pid`, and available AppImage against the launch. Verify the target window is the test instance before sending input. If the runtime cannot reach that window, report native UI coverage as unavailable. The historical `tests/python/scripts/verify_stage2.py` task flow expects legacy `.tasks` files and older labels.
 
 ## Drive and collect evidence
 

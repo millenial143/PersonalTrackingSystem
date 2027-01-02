@@ -203,12 +203,14 @@ API проверяет поколение, собственное владени
 
 ## Проверки
 
+Из корня полного репозитория запустите:
+
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.lock
-.venv/bin/python -m pytest tests -q
-# Дополнительно: настоящий loopback TCP без модели/GPU:
-PTS_TEST_LOCAL_SOCKETS=1 .venv/bin/python -m pytest tests/test_socket_cancellation.py -q
+python3 -m venv services/llm-server/.venv
+services/llm-server/.venv/bin/pip install -r services/llm-server/requirements.lock
+services/llm-server/.venv/bin/python tests/python/run.py llm_server -q
+# Дополнительная проверка loopback TCP без GPU
+PTS_TEST_LOCAL_SOCKETS=1 services/llm-server/.venv/bin/python tests/python/run.py llm_server -q -k socket_cancellation
 ```
 
 Unit/mock-проверки используют временные файлы и искусственные тексты. Они не заменяют

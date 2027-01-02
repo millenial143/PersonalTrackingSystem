@@ -330,6 +330,7 @@ README.md
 docs/                         # эксплуатация, контракты, результаты проверок
 schemas/                      # сгенерированные JSON Schema
 apps/desktop/src/             # React UI
+apps/desktop/src/contracts.ts # сгенерированные типы TypeScript
 apps/desktop/src-tauri/        # Tauri shell и прокси к службе
 crates/domain/                # сущности, правила, валидация; без UI и IO
 crates/storage/               # JSON, блокировки, journal, SQLite, backups
@@ -338,9 +339,11 @@ crates/calendar/              # адаптеры, нормализация, ка
 crates/ical/                  # минимальная безопасная обёртка libical
 crates/mcp/                   # MCP tools и proxy к службе
 crates/cli/                   # pts
-packages/contracts/           # generated TypeScript types
-tests/fixtures/               # проекты, повреждённые JSON, ICS
-tests/e2e/                    # реальные desktop-сценарии
+tests/desktop/                # тесты интерфейса Desktop
+tests/android/                # модульные и инструментальные проверки Android
+tests/rust/                   # Rust-тесты и интеграционные сценарии
+tests/python/                 # тесты скриптов и Python-сервисов
+tests/tooling/                # smoke-проекты для проверки окружения
 ```
 
 ## 8 Процессы и границы ответственности

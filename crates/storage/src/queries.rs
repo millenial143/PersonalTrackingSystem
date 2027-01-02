@@ -460,9 +460,9 @@ fn local_zone() -> Result<chrono_tz::Tz> {
 }
 
 #[cfg(test)]
-#[path = "sqlite_dashboard_tests.rs"]
+#[path = "../../../tests/rust/storage/unit/sqlite_dashboard_tests.rs"]
 mod dashboard_tests;
 
 #[cfg(test)]
-#[path = "inactive_dashboard_tests.rs"]
+#[path = "../../../tests/rust/storage/unit/inactive_dashboard_tests.rs"]
 mod inactive_dashboard_tests;
