@@ -13,3 +13,10 @@
 /llm-ca.pem
 
 /processor.env
+
+# Local pipeline checks and exported CA certificates.
+/test-full-pipeline.json
+/test.mp3
+/test2.mp3
+/whisper-ca.crt
+/llm-ca.crt

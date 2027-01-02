@@ -38,7 +38,7 @@ Rust собирается из локального кеша и запускае
 
 HTTPS, раздельные кэши моделей обоих движков, ключ и команды проверки описаны в [README Whisper](../services/whisper/README.md). Успешные unit-тесты с моками не заменяют реальный запрос к GPU-контейнеру.
 
-Для стенда разработки есть две отдельные команды:
+`server.sh` запускает проверки Sync и отдельно развёрнутого Whisper. Для проверки распознавания на синтетической речи используйте:
 
 ```bash
 ./server.sh fixture
@@ -47,6 +47,6 @@ HTTPS, раздельные кэши моделей обоих движков, �
 
 Первая создаёт синтетическую речь, используя только `fixture`-стадию Dockerfile Whisper и FFmpeg. Вторая требует уже работающий самостоятельный Compose этой папки и отправляет синтетический MP3 в его сервис `whisper`. Она не запускает контейнеры, не меняет настройки и не обращается к `whisper` в Compose сервера синхронизации. Проверка сверяет модель ответа с `PTS_ASR_MODEL` внутри контейнера (по умолчанию `medium`) и требует непустой текст. Результат сохраняется только в игнорируемом `.cache/sync-server/fixtures/asr-result.json`.
 
-`./server.sh check-asr` запускает локальные API-тесты без загрузки модели; GPU-инференс этим не проверяется.
+`./server.sh check-asr` запускает API-тесты Whisper без загрузки модели. `./server.sh check` запускает Rust-тесты Sync с уже установленными зависимостями.
 
 Источники: [OpenAI Whisper](https://github.com/openai/whisper), [Docker Compose GPU](https://docs.docker.com/compose/how-tos/gpu-support/), [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), [uv Python](https://docs.astral.sh/uv/guides/install-python/).

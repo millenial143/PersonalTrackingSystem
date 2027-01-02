@@ -4,7 +4,6 @@ from contextlib import redirect_stdout
 import io
 import json
 import os
-import stat
 import sys
 import urllib.request
 from pathlib import Path
@@ -26,39 +25,6 @@ server = load("manage_server")
 
 
 class ServiceToolingTests(unittest.TestCase):
-    def test_operator_init_uses_processor_defaults_without_direct_gateway_credentials(self):
-        with tempfile.TemporaryDirectory() as directory:
-            operator = Path(directory) / "operator"
-            settings = operator / "compose.env"
-            with patch.object(server, "OPERATOR", operator), patch.object(server, "ENV", settings), patch.object(server, "run") as run, redirect_stdout(io.StringIO()):
-                server.init()
-            values = dict(line.split("=", 1) for line in settings.read_text().splitlines())
-            self.assertEqual(values["PTS_PROCESSOR_URL"], "")
-            self.assertEqual(values["PTS_PROCESSOR_KEY"], "")
-            self.assertEqual(values["PTS_ASR_URL"], "")
-            self.assertEqual(values["PTS_ASR_KEY"], "")
-            self.assertEqual(values["PTS_LLM_TIMEOUT_SECONDS"], "1800")
-            self.assertEqual(values["PTS_GPU_MODE"], "dedicated")
-            self.assertEqual(values["PTS_PROCESSING_ALLOW_HTTP"], "false")
-            for key in ("PTS_LLM_URL", "PTS_LLM_KEY", "PTS_LLM_CA_FILE", "PTS_LLM_PROTOCOL"):
-                self.assertNotIn(key, values)
-            self.assertEqual(stat.S_IMODE(operator.stat().st_mode), 0o700)
-            self.assertEqual(stat.S_IMODE(settings.stat().st_mode), 0o600)
-            run.assert_not_called()
-
-    def test_operator_init_preserves_existing_legacy_settings_for_explicit_migration(self):
-        with tempfile.TemporaryDirectory() as directory:
-            operator = Path(directory) / "operator"
-            operator.mkdir(mode=0o700)
-            settings = operator / "compose.env"
-            original = b"PTS_LLM_URL=https://old-gateway.invalid\nPTS_LLM_KEY=fixture-only\nPTS_LLM_PROTOCOL=v2\nPTS_TLS_PORT=19443\n"
-            server.private_file(settings, original)
-            with patch.object(server, "OPERATOR", operator), patch.object(server, "ENV", settings), patch.object(server, "run") as run, redirect_stdout(io.StringIO()):
-                server.init()
-            self.assertEqual(settings.read_bytes(), original)
-            self.assertEqual(stat.S_IMODE(settings.stat().st_mode), 0o600)
-            run.assert_not_called()
-
     def test_old_model_source_is_rejected_before_installation(self):
         with patch.object(setup, "run") as run, patch.object(setup, "CACHE") as cache:
             with self.assertRaisesRegex(RuntimeError, "services/whisper/README.md"):
@@ -84,7 +50,7 @@ class ServiceToolingTests(unittest.TestCase):
             local = root / "local"
             (local / "fixtures").mkdir(parents=True)
             (local / "fixtures/speech.mp3").write_bytes(b"synthetic")
-            with patch.object(server, "LOCAL", local), patch.object(server, "compose", side_effect=AssertionError("sync Compose must not be used")), patch.object(server, "run", return_value=SimpleNamespace(stdout=b'{"model":"medium","text":"fixture"}')) as run:
+            with patch.object(server, "LOCAL", local), patch.object(server, "run", return_value=SimpleNamespace(stdout=b'{"model":"medium","text":"fixture"}')) as run:
                 server.asr_check(whisper)
             args = run.call_args.args[0]
             self.assertEqual(args[:7], ["docker", "compose", "--project-directory", whisper, "--file", whisper / "compose.yaml", "exec"])

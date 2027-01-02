@@ -1,8 +1,0 @@
-{
-    auto_https disable_redirects
-    admin off
-}
-{$PTS_TLS_ADDRESS:localhost}:443 {
-    tls internal
-    reverse_proxy sync:8000
-}
