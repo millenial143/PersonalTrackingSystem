@@ -79,7 +79,7 @@ class DeployTest(unittest.TestCase):
             source = SOURCE / name
             if source.is_file():
                 shutil.copy2(source, self.root / name)
-        for name in ("run.sh", "mobile.sh"):
+        for name in ("run.sh", "scripts/mobile.sh"):
             (self.root / name).touch()
         for name in ("Dockerfile", "Cargo.toml", "README.md"):
             (self.role / name).write_text("synthetic bundle\n")
@@ -143,7 +143,7 @@ class DeployTest(unittest.TestCase):
                 self.assertEqual(self.cli("plan", role).returncode, 0)
                 self.assertIn(role, overview.stdout)
         self.assertIn("run.sh", self.cli("plan", "desktop").stdout)
-        self.assertIn(f"{shlex.quote(str(self.root / 'mobile.sh'))} build", self.cli("plan", "android").stdout)
+        self.assertIn(f"{shlex.quote(str(self.root / 'scripts/mobile.sh'))} build", self.cli("plan", "android").stdout)
         sync = self.cli("plan", "sync").stdout
         self.assertNotIn("git -C", sync)
         redirects = [line.strip() for line in sync.splitlines() if " > " in line]

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(pts_toolchain_probe LANGUAGES C)
 if(NOT EXISTS "${LAME_SOURCE_DIR}/include/lame.h")
-    message(FATAL_ERROR "Run prepare-android.sh dependency-install to prepare pinned LAME sources")
+    message(FATAL_ERROR "Run scripts/prepare-android.sh dependency-install to prepare pinned LAME sources")
 endif()
 
 # Let the upstream configure script detect the actual NDK ABI; keep all its

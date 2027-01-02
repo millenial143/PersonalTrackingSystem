@@ -37,7 +37,7 @@ def asr_check(whisper_dir):
         raise RuntimeError("Configure the standalone Whisper deployment first: services/whisper/README.md")
     audio = LOCAL / "fixtures/speech.mp3"
     if not audio.exists():
-        raise RuntimeError("Run server.sh fixture first")
+        raise RuntimeError("Run tests/tooling/server.sh fixture first")
     command = "import os,sys,json,urllib.request; data=sys.stdin.buffer.read(); req=urllib.request.Request('http://127.0.0.1:8000/v1/transcribe',data=data,headers={'Content-Type':'audio/mpeg','Authorization':'Bearer '+os.environ['PTS_ASR_KEY']}); result=json.load(urllib.request.urlopen(req,timeout=300)); assert result['model']==os.environ.get('PTS_ASR_MODEL', 'medium') and result['text'].strip(); print(json.dumps(result,ensure_ascii=False))"
     result=run(["docker", "compose", "--project-directory", whisper_dir, "--file", whisper_dir / "compose.yaml", "exec", "-T", "whisper", "python", "-c", command], capture=True, input_data=audio.read_bytes())
     value=json.loads(result.stdout)
@@ -65,7 +65,7 @@ def main():
     elif args.command == "check-asr":
         python = ROOT / ".cache/mobile-tools/services-venv/bin/python"
         if not python.exists():
-            raise RuntimeError("Run prepare-services.sh install first")
+            raise RuntimeError("Run tests/tooling/prepare-services.sh install first")
         run([python, "tests/python/run.py", "whisper", "test_app.py", "-q"])
     elif args.command == "check":
         env = os.environ.copy()

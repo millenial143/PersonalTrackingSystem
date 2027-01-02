@@ -7,18 +7,18 @@
 Из корня репозитория:
 
 ```bash
-./prepare-services.sh install
-./mock-llm.sh unit
-./mock-llm.sh local-check
-./mock-llm.sh build
-./mock-llm.sh check
-./mock-llm.sh up
-./mock-llm.sh status
-./mock-llm.sh live-check
-./mock-llm.sh down
+./tests/tooling/prepare-services.sh install
+./tests/tooling/mock-llm.sh unit
+./tests/tooling/mock-llm.sh local-check
+./tests/tooling/mock-llm.sh build
+./tests/tooling/mock-llm.sh check
+./tests/tooling/mock-llm.sh up
+./tests/tooling/mock-llm.sh status
+./tests/tooling/mock-llm.sh live-check
+./tests/tooling/mock-llm.sh down
 ```
 
-`prepare-services.sh` устанавливает окружение разработки (его команды описаны в документации подготовки окружения). `build` явно собирает Docker-образ и загружает его зависимости. Остальные команды зависимости не устанавливают. `check` запускает отдельный временный контейнер и собственный HTTP-процесс, не обращаясь к запущенной службе. `local-check` проводит те же HTTP-проверки в venv. `unit` проверяет валидацию и контракт без сетевого порта. Тесты используют только синтетический текст.
+`tests/tooling/prepare-services.sh` устанавливает окружение разработки (его команды описаны в документации подготовки окружения). `build` явно собирает Docker-образ и загружает его зависимости. Остальные команды зависимости не устанавливают. `check` запускает отдельный временный контейнер и собственный HTTP-процесс, не обращаясь к запущенной службе. `local-check` проводит те же HTTP-проверки в venv. `unit` проверяет валидацию и контракт без сетевого порта. Тесты используют только синтетический текст.
 
 `up` запускает заранее собранный образ, ожидая успешного healthcheck. Адрес на ПК — `http://127.0.0.1:18765`; порт фиксирован. Docker Compose проект — `pts-mock-llm`; `down` останавливает только его. Постоянных томов нет. При занятом порте запуск завершится ошибкой, чужой процесс не останавливается.
 

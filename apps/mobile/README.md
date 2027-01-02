@@ -7,9 +7,9 @@
 Из корня репозитория после подготовки [Android-окружения](../../specs/ANDROID_TOOLCHAIN.md):
 
 ```bash
-./mobile.sh build
-./mobile.sh check
-./mobile.sh emulator-check --offline
+./scripts/mobile.sh build
+./scripts/mobile.sh check
+./scripts/mobile.sh emulator-check --offline
 ```
 
 Для агента команды вызываются по абсолютному пути. `build` собирает настоящий debug APK; `check` также запускает JVM-тесты и собирает instrumentation APK. Первый запуск Gradle загружает библиотеки, `--offline` использует прогретый кеш. Инструменты и результаты Gradle находятся в `.cache/mobile-tools/mobile-app/`; системная Java не меняется. Скрипт не устанавливает SDK автоматически.
@@ -19,10 +19,10 @@ APK для установки: `artifacts/mobile/PersonalTrackingSystem-debug.ap
 ## Запуск Android на ПК
 
 ```bash
-./mobile.sh run
+./scripts/mobile.sh run
 ```
 
-Команда устанавливает готовый APK и открывает приложение в видимом эмуляторе. Сборка не запускается: при отсутствии APK сначала выполните `./mobile.sh build`. Нужны графическая Linux-сессия, подготовленный API36 emulator и доступ к KVM. Окно остаётся открытым после завершения команды; закройте его крестиком. Повторный запуск использует то же окно и обновляет APK с сохранением данных. Ctrl-C во время первого запуска отменяет запуск нового окна; уже открытое окно не закрывается при ошибке повторного запуска.
+Команда устанавливает готовый APK и открывает приложение в видимом эмуляторе. Сборка не запускается: при отсутствии APK сначала выполните `./scripts/mobile.sh build`. Нужны графическая Linux-сессия, подготовленный API36 emulator и доступ к KVM. Окно остаётся открытым после завершения команды; закройте его крестиком. Повторный запуск использует то же окно и обновляет APK с сохранением данных. Ctrl-C во время первого запуска отменяет запуск нового окна; уже открытое окно не закрывается при ошибке повторного запуска.
 
 Ручной AVD `pts_mobile_user_api36` хранится отдельно от тестового `pts_mobile_api36`: настройки подключения, черновики и записи сохраняются между запусками. Проверки `emulator-check` его не очищают. Ручной режим использует adb-порт 15048 и emulator-порты 5592/5593. Лог запуска — `artifacts/mobile/manual-emulator.log`.
 
@@ -31,7 +31,7 @@ APK для установки: `artifacts/mobile/PersonalTrackingSystem-debug.ap
 Для сервера на том же ПК можно пробросить его HTTPS-порт:
 
 ```bash
-./mobile.sh run --reverse-port 18444
+./scripts/mobile.sh run --reverse-port 18444
 ```
 
 Тогда в приложении укажите `https://localhost` и порт `18444`, введите ключ `mobile` и импортируйте публичный CA сервера. Проброс порта повторяется после перезапуска эмулятора. Команда не настраивает сервер и не переносит ключи автоматически. Для внешнего сервера укажите его обычный HTTPS-адрес. Текущий локальный сервер после разработки содержит отдельную синтетическую тестовую базу; рабочую базу к нему подключать не следует.
@@ -62,7 +62,7 @@ APK для установки: `artifacts/mobile/PersonalTrackingSystem-debug.ap
 Для сквозной проверки с настоящим сервером и отдельными тестовыми данными:
 
 ```bash
-./mobile.sh emulator-e2e --offline \
+./scripts/mobile.sh emulator-e2e --offline \
   --endpoint https://localhost:18444 --reverse-port 18444 \
   --ca-file /absolute/path/to/test-root-ca.crt \
   --project-id PROJECT_UUID \
@@ -74,7 +74,7 @@ APK для установки: `artifacts/mobile/PersonalTrackingSystem-debug.ap
 
 С публичным тестовым CA instrumentation сначала проверяет отказ HTTPS без доверия к нему, затем подключается с CA. `--reverse-port` направляет только выбранный порт выделенного эмулятора к loopback компьютера. Для отдельной проверки без TLS остаётся вариант `--endpoint http://10.0.2.2:18766` без этих двух параметров.
 
-Публичные зависимости LAME закреплены в `prepare-android.sh`; LGPL-текст включён в assets APK. LAME собирается отдельной динамической библиотекой, точные исходники доступны через `prepare-android.sh dependency-install`.
+Публичные зависимости LAME закреплены в `scripts/prepare-android.sh`; LGPL-текст включён в assets APK. LAME собирается отдельной динамической библиотекой, точные исходники доступны через `scripts/prepare-android.sh dependency-install`.
 
 Требования foreground microphone service: [Android Developers](https://developer.android.com/about/versions/14/changes/fgs-types-required). Очередь использует [уникальные цепочки WorkManager](https://developer.android.com/reference/androidx/work/WorkManager) с повторными попытками.
 

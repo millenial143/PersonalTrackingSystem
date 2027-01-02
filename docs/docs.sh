@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 zensical="$project_root/.cache/docs-venv/bin/zensical"
 
 if [[ ${1:-} == "-h" || ${1:-} == "--help" ]]; then
-    printf '%s\n' "Использование: docs.sh build | serve" \
+    printf '%s\n' "Использование: docs/docs.sh build | serve" \
         "  build   Строгая сборка в docs/.build-site" \
         "  serve   Локальный просмотр на http://127.0.0.1:8765" \
         "Подготовка окружения описана в specs/DOCUMENTATION.md."
     exit 0
 fi
 if [[ $# != 1 || ( $1 != build && $1 != serve ) ]]; then
-    printf '%s\n' "Использование: docs.sh build | serve. Подробности: docs.sh --help." >&2
+    printf '%s\n' "Использование: docs/docs.sh build | serve. Подробности: docs/docs.sh --help." >&2
     exit 2
 fi
 if [[ ! -x "$zensical" ]]; then

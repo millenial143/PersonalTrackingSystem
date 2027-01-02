@@ -10,7 +10,7 @@ import release_versions as versions
 
 ROOT = Path(__file__).resolve().parents[3]
 NATIVE = (
-    "releases.json", "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
+    versions.RELEASE_MANIFEST, "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
     "apps/desktop/src-tauri/Cargo.toml", "apps/desktop/src-tauri/tauri.conf.json",
     "apps/mobile/app/build.gradle.kts", "services/sync-server/Cargo.toml",
     "services/sync-server/Cargo.lock", "services/sync-server/vendor/domain/Cargo.toml",
@@ -28,7 +28,7 @@ class ReleaseVersionTests(unittest.TestCase):
             for key, (directory, kind) in versions.COMPONENTS.items()
         }}
         fixtures = {
-            "releases.json": json.dumps(manifest, indent=2) + "\n",
+            versions.RELEASE_MANIFEST: json.dumps(manifest, indent=2) + "\n",
             "Cargo.toml": '[workspace.package]\nversion = "0.8.0"\nedition = "2024"\n',
             "Cargo.lock": 'version = 4\n\n' + ''.join(
                 '[[package]]\nname = "' + name + '"\nversion = "0.8.0"\n\n'
@@ -70,7 +70,7 @@ class ReleaseVersionTests(unittest.TestCase):
 
     def test_android_increments_install_version_once(self):
         before = self.snapshot()
-        self.assertEqual(set(versions.set_version(self.root, "android", "0.8.1")), {"releases.json", "apps/mobile/app/build.gradle.kts"})
+        self.assertEqual(set(versions.set_version(self.root, "android", "0.8.1")), {versions.RELEASE_MANIFEST, "apps/mobile/app/build.gradle.kts"})
         gradle = (self.root / "apps/mobile/app/build.gradle.kts").read_text()
         self.assertIn('versionName = "0.8.1"', gradle)
         self.assertIn("versionCode = 3", gradle)
@@ -80,16 +80,16 @@ class ReleaseVersionTests(unittest.TestCase):
 
     def test_sync_does_not_change_vendored_domain(self):
         before = self.snapshot()
-        self.assertEqual(set(versions.set_version(self.root, "sync-server", "0.2.0")), {"releases.json", "services/sync-server/Cargo.toml", "services/sync-server/Cargo.lock"})
+        self.assertEqual(set(versions.set_version(self.root, "sync-server", "0.2.0")), {versions.RELEASE_MANIFEST, "services/sync-server/Cargo.toml", "services/sync-server/Cargo.lock"})
         self.assertEqual(versions.validate_versions(self.root), [])
         self.assertEqual((self.root / "services/sync-server/vendor/domain/Cargo.toml").read_bytes(), before["services/sync-server/vendor/domain/Cargo.toml"])
         self.assertEqual((self.root / "Cargo.lock").read_bytes(), before["Cargo.lock"])
 
     def test_wrapper_service_changes_registry_only(self):
         before = self.snapshot()
-        self.assertEqual(versions.set_version(self.root, "whisper", "0.2.0"), ["releases.json"])
+        self.assertEqual(versions.set_version(self.root, "whisper", "0.2.0"), [versions.RELEASE_MANIFEST])
         after = self.snapshot()
-        self.assertEqual([path for path in NATIVE if after[path] != before[path]], ["releases.json"])
+        self.assertEqual([path for path in NATIVE if after[path] != before[path]], [versions.RELEASE_MANIFEST])
 
     def test_inconsistent_native_version_refuses_without_writes(self):
         path = self.root / "apps/desktop/src-tauri/tauri.conf.json"
@@ -132,7 +132,7 @@ class ReleaseVersionTests(unittest.TestCase):
         for version in ("01.0.0", "1.2", "1.0.0-beta", "../1.0.0"):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 versions.set_version(self.root, "whisper", version)
-        path = self.root / "releases.json"
+        path = self.root / versions.RELEASE_MANIFEST
         manifest = json.loads(path.read_text())
         manifest["components"]["whisper"]["source_dir"] = "../secret"
         path.write_text(json.dumps(manifest))

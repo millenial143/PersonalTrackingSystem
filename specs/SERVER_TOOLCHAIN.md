@@ -1,15 +1,15 @@
 # Подготовка серверной среды и Whisper
 
-`prepare-services.sh` готовит локальные HTTP-инструменты и тесты разработки. Самостоятельные серверы разворачиваются отдельно: [sync-server](../services/sync-server/README.md), [Whisper GPU](../services/whisper/README.md). Для их Docker-развёртывания запускать этот скрипт на сервере не требуется.
+`tests/tooling/prepare-services.sh` готовит локальные HTTP-инструменты и тесты разработки. Самостоятельные серверы разворачиваются отдельно: [sync-server](../services/sync-server/README.md), [Whisper GPU](../services/whisper/README.md). Для их Docker-развёртывания запускать этот скрипт на сервере не требуется.
 
 ## Команды разработки
 
 Из корня репозитория:
 
 ```bash
-./prepare-services.sh install
-./prepare-services.sh check
-./prepare-services.sh smoke
+./tests/tooling/prepare-services.sh install
+./tests/tooling/prepare-services.sh check
+./tests/tooling/prepare-services.sh smoke
 ```
 
 Агент вызывает скрипт по абсолютному пути. `install` явно устанавливает проектные инструменты и лёгкие зависимости; `check` проверяет версии, импорты, согласованность зависимостей и Rust lockfile. `smoke` декодирует синтетическую MP3 через FFmpeg и запускает изолированный Rust HTTP fixture на localhost. Whisper, PyTorch, CUDA и модель на хост этим скриптом не устанавливаются. Команда не запускает inference и не подтверждает готовность GPU.
@@ -38,15 +38,15 @@ Rust собирается из локального кеша и запускае
 
 HTTPS, раздельные кэши моделей обоих движков, ключ и команды проверки описаны в [README Whisper](../services/whisper/README.md). Успешные unit-тесты с моками не заменяют реальный запрос к GPU-контейнеру.
 
-`server.sh` запускает проверки Sync и отдельно развёрнутого Whisper. Для проверки распознавания на синтетической речи используйте:
+`tests/tooling/server.sh` запускает проверки Sync и отдельно развёрнутого Whisper. Для проверки распознавания на синтетической речи используйте:
 
 ```bash
-./server.sh fixture
-./server.sh asr-check --whisper-dir /absolute/path/to/configured/services/whisper
+./tests/tooling/server.sh fixture
+./tests/tooling/server.sh asr-check --whisper-dir /absolute/path/to/configured/services/whisper
 ```
 
 Первая создаёт синтетическую речь, используя только `fixture`-стадию Dockerfile Whisper и FFmpeg. Вторая требует уже работающий самостоятельный Compose этой папки и отправляет синтетический MP3 в его сервис `whisper`. Она не запускает контейнеры, не меняет настройки и не обращается к `whisper` в Compose сервера синхронизации. Проверка сверяет модель ответа с `PTS_ASR_MODEL` внутри контейнера (по умолчанию `medium`) и требует непустой текст. Результат сохраняется только в игнорируемом `.cache/sync-server/fixtures/asr-result.json`.
 
-`./server.sh check-asr` запускает API-тесты Whisper без загрузки модели. `./server.sh check` запускает Rust-тесты Sync с уже установленными зависимостями.
+`./tests/tooling/server.sh check-asr` запускает API-тесты Whisper без загрузки модели. `./tests/tooling/server.sh check` запускает Rust-тесты Sync с уже установленными зависимостями.
 
 Источники: [OpenAI Whisper](https://github.com/openai/whisper), [Docker Compose GPU](https://docs.docker.com/compose/how-tos/gpu-support/), [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), [uv Python](https://docs.astral.sh/uv/guides/install-python/).

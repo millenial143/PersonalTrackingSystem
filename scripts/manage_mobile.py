@@ -49,7 +49,7 @@ def environment() -> dict[str, str]:
 def prepare_stage() -> None:
     SETUP.check()
     if not (TOOLS / "sources/lame-3.100/include/lame.h").is_file():
-        raise RuntimeError("Run prepare-android.sh dependency-install first")
+        raise RuntimeError("Run scripts/prepare-android.sh dependency-install first")
     STAGE.mkdir(parents=True, exist_ok=True)
     manifest = STAGE / ".source-manifest.json"
     old = set(json.loads(manifest.read_text())) if manifest.exists() else set()
@@ -98,7 +98,7 @@ def manual_emulator(args: argparse.Namespace) -> None:
     if not apk.is_file() and (ARTIFACTS / "PersonalTaskTracker-debug.apk").is_file():
         apk = ARTIFACTS / "PersonalTaskTracker-debug.apk"  # Retained pre-PTS build.
     if not apk.is_file():
-        raise RuntimeError("Готовый APK не найден. Сначала выполните mobile.sh build")
+        raise RuntimeError("Готовый APK не найден. Сначала выполните scripts/mobile.sh build")
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         raise RuntimeError("Для окна Android нужна графическая сессия Linux")
     required = [SDK / "emulator/emulator", SDK / "platform-tools/adb", SDK / "cmdline-tools/19.0/bin/avdmanager",

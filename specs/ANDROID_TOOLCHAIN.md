@@ -9,14 +9,14 @@
 Из корня проекта (для разрешений агенту предпочтителен абсолютный путь к скрипту):
 
 ```bash
-./prepare-android.sh install --accept-licenses --with-emulator
-./prepare-android.sh dependency-install
-./prepare-android.sh check
-./prepare-android.sh smoke
-./prepare-android.sh emulator-smoke --offline
+./scripts/prepare-android.sh install --accept-licenses --with-emulator
+./scripts/prepare-android.sh dependency-install
+./scripts/prepare-android.sh check
+./scripts/prepare-android.sh smoke
+./scripts/prepare-android.sh emulator-smoke --offline
 ```
 
-`install` загружает инструменты и Android SDK. Флаг `--accept-licenses` явно принимает лицензии Android SDK/NDK и запрашиваемых образов в локальном SDK; без него установка прекращается до загрузок. Лицензии выводятся самим `sdkmanager`, принятые лицензии сохраняются в `android-sdk/licenses/`. Без `--with-emulator` большой образ устройства не скачивается. Его можно добавить позже командой `./prepare-android.sh emulator-install --accept-licenses`.
+`install` загружает инструменты и Android SDK. Флаг `--accept-licenses` явно принимает лицензии Android SDK/NDK и запрашиваемых образов в локальном SDK; без него установка прекращается до загрузок. Лицензии выводятся самим `sdkmanager`, принятые лицензии сохраняются в `android-sdk/licenses/`. Без `--with-emulator` большой образ устройства не скачивается. Его можно добавить позже командой `./scripts/prepare-android.sh emulator-install --accept-licenses`.
 
 `dependency-install` скачивает исходники LAME 3.100 с официального SourceForge, проверяет закреплённый SHA256 и распаковывает их в `sources/lame-3.100`. Никакие системные библиотеки не устанавливаются. `check` проверяет наличие основных файлов и запуск Java, Gradle и adb без скачиваний. `smoke` собирает отдельный Kotlin/Compose APK и instrumentation APK, запускает JVM-тест, обрабатывает Room через kapt, компилирует JNI-библиотеку и LAME через CMake/NDK для arm64-v8a и x86_64 и проверяет подпись APK. Для генерации конфигурации LAME используется его upstream `configure` с NDK-компилятором; нужны обычные `sh` и `make`. Первый запуск скачивает Maven-зависимости; после него `smoke --offline` проверяет доступность прогретого кэша. Это сборка отдельного проверочного приложения, а не продуктового клиента; запись голоса здесь не проверяется.
 
@@ -24,7 +24,7 @@
 
 Нужен доступ к `/dev/kvm`. Песочница агента может скрывать устройство, существующее в основной системе: тогда требуется разрешение на запуск этой конкретной команды вне песочницы. При занятых портах 15037, 5580 или 5581 проверка прекращается, чужие процессы не останавливаются. Таймаут загрузки устройства — 5 минут, instrumentation — 2 минуты. Лог: `.cache/mobile-tools/android-emulator-smoke.log`.
 
-Для ручной разработки `./prepare-android.sh env` печатает экспорты локального окружения. Скрипт сам их не записывает в настройки shell. Сгенерированный APK находится в `.cache/mobile-tools/android-smoke/app/build/outputs/apk/debug/app-debug.apk`.
+Для ручной разработки `./scripts/prepare-android.sh env` печатает экспорты локального окружения. Скрипт сам их не записывает в настройки shell. Сгенерированный APK находится в `.cache/mobile-tools/android-smoke/app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Зафиксированная совместимая связка
 

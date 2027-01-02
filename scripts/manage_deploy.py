@@ -77,12 +77,12 @@ def tell_desktop():
 
 
 def tell_android():
-    if not (ROOT / "mobile.sh").is_file():
+    if not (ROOT / "scripts/mobile.sh").is_file():
         print("Для сборки Android используйте полную копию репозитория и apps/mobile/README.md.")
         return
     print("Android после первого обмена базы с ПК")
-    print(f"  Android-инструменты: {shell_path(ROOT / 'prepare-android.sh')} check")
-    print(f"  Сборка клиента: {shell_path(ROOT / 'mobile.sh')} build")
+    print(f"  Android-инструменты: {shell_path(ROOT / 'scripts/prepare-android.sh')} check")
+    print(f"  Сборка клиента: {shell_path(ROOT / 'scripts/mobile.sh')} build")
     print("  APK: artifacts/mobile/PersonalTrackingSystem-debug.apk. Подготовка SDK и установка описаны в apps/mobile/README.md.")
     print("  Подключите HTTPS-адрес sync с его публичным CA и отдельным ключом mobile, затем обновите проекты.")
 

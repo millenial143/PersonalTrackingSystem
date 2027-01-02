@@ -19,7 +19,7 @@ class DocsCommandTest(unittest.TestCase):
         self.config = self.repo / CONFIG
         self.config.parent.mkdir(parents=True)
         shutil.copy2(SOURCE / CONFIG, self.config)
-        shutil.copy2(SOURCE / "docs.sh", self.repo / "docs.sh")
+        shutil.copy2(SOURCE / "docs/docs.sh", self.repo / "docs/docs.sh")
         self.executable = self.repo / ".cache/docs-venv/bin/zensical"
         self.executable.parent.mkdir(parents=True)
         self.executable.write_text(
@@ -31,7 +31,7 @@ class DocsCommandTest(unittest.TestCase):
         self.sentinel.write_text("unchanged")
 
     def call(self, *args):
-        return subprocess.run([str(self.repo / "docs.sh"), *args], cwd=self.work,
+        return subprocess.run([str(self.repo / "docs/docs.sh"), *args], cwd=self.work,
                               capture_output=True, text=True, timeout=5)
 
     def test_build_and_serve_use_only_dedicated_config_without_clean(self):

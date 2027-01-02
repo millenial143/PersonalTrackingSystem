@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 project_name="${PTS_MOCK_PROJECT:-${LTT_MOCK_PROJECT:-pts-mock-llm}}"
 mock_dir="$project_root/tests/tooling/mock-llm"
 compose=(docker compose --project-name "$project_name" --file "$project_root/tests/tooling/compose.mock-llm.yaml")
@@ -18,7 +18,7 @@ case "$1" in
   unit|local-check)
     python_bin="$project_root/.cache/mobile-tools/services-venv/bin/python"
     if [[ ! -x "$python_bin" ]]; then
-      echo "Services venv missing. Run prepare-services.sh install first (see specs/MOCK_LLM.md)." >&2
+      echo "Services venv missing. Run tests/tooling/prepare-services.sh install first (see specs/MOCK_LLM.md)." >&2
       exit 1
     fi
     if [[ "$1" == unit ]]; then

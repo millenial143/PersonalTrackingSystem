@@ -73,12 +73,12 @@ def install(source: Path | None) -> None:
     if RUST_MANIFEST.with_name("Cargo.lock").exists():
         args.append("--locked")
     run(*args)
-    print("Services installed. Run ./prepare-services.sh smoke to compile and exercise them.")
+    print("Services installed. Run ./tests/tooling/prepare-services.sh smoke to compile and exercise them.")
 
 
 def check() -> None:
     if not PYTHON.is_file() or not UV.is_file():
-        raise RuntimeError("Services are not installed; run ./prepare-services.sh install")
+        raise RuntimeError("Services are not installed; run ./tests/tooling/prepare-services.sh install")
     run(PYTHON, ROOT / "tests/tooling/smoke_services.py", "check")
     run(UV, "pip", "check", "--python", PYTHON)
     run("cargo", "+stable", "metadata", "--manifest-path", RUST_MANIFEST,

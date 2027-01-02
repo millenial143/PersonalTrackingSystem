@@ -13,7 +13,7 @@ docker compose logs -f
 docker compose down
 ```
 
-На хосте нужны Docker с Compose и Python 3 со стандартной библиотекой для генератора. Rust и компилятор устанавливаются только в build-образе. `prepare-services.sh install` для этой машины не нужен: модель, Python-окружение распознавания и Whisper здесь не устанавливаются.
+На хосте нужны Docker с Compose и Python 3 со стандартной библиотекой для генератора. Rust и компилятор устанавливаются только в build-образе. `tests/tooling/prepare-services.sh install` для этой машины не нужен: модель, Python-окружение распознавания и Whisper здесь не устанавливаются.
 
 Whisper и LLM-шлюз разворачиваются отдельно, на машине обработки. Их базовые URL и ключи вводятся в генераторе. Sync вызывает Whisper `/v1/transcribe`; для текста он обращается к внутреннему Python processor `/v2/process`, который вызывает LLM-шлюз `/v1/generate`. Промпты и проверка результата находятся в processor. Он автоматически включается в Compose, если указан LLM gateway URL; публичного порта у него нет.
 

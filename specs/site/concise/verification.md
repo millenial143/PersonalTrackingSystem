@@ -4,7 +4,7 @@
 
 Проверки MCP включают отдельный stdio-процесс клиента и службы. Для desktop также есть сценарий с настоящим окном, которому требуется графический сеанс и дополнительные системные зависимости. Инструкции и условия запуска находятся в [README проекта](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/README.md).
 
-Android `./mobile.sh check` запускает JVM-тесты и собирает instrumentation APK. `./mobile.sh emulator-check --offline` использует отдельный тестовый эмулятор. Сквозной сценарий с сервером описан в [README Android](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/apps/mobile/README.md). Приём аудио сервером и завершение обработки Whisper и LLM проверяются отдельно.
+Android `./scripts/mobile.sh check` запускает JVM-тесты и собирает instrumentation APK. `./scripts/mobile.sh emulator-check --offline` использует отдельный тестовый эмулятор. Сквозной сценарий с сервером описан в [README Android](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/apps/mobile/README.md). Приём аудио сервером и завершение обработки Whisper и LLM проверяются отдельно.
 
 Успех автоматических тестов не означает приёмку нативного окна, физического телефона или GPU. Проверка конфигурации Compose не подтверждает доступность между машинами, TLS и работу моделей. Для этих выводов нужны отдельные проверки в соответствующей среде.
 

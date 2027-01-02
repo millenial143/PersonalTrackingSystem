@@ -24,7 +24,7 @@ class ReleaseTests(unittest.TestCase):
         self.run_git("config", "user.email", "release@example.invalid")
         self.info = {"version": "0.1.0", "source_dir": "services/sync-server", "tag_prefix": "sync-server-v", "kind": "source"}
         self.manifest = {"schema_version": 1, "components": {"sync-server": self.info}}
-        self.write("releases.json", json.dumps(self.manifest))
+        self.write(releases.RELEASE_MANIFEST, json.dumps(self.manifest))
         self.write("services/sync-server/README.md", "Standalone\n")
         self.write("services/sync-server/.dockerignore", ".env\n")
         self.write("services/sync-server/processor/app.py", "print('processor')\n")
@@ -101,9 +101,22 @@ class ReleaseTests(unittest.TestCase):
         with zipfile.ZipFile(next(output.glob("*.zip"))) as archive:
             self.assertEqual(archive.read("pts-sync-server-0.1.0/README.md"), b"Standalone\n")
 
+    def test_explicit_ref_reads_historical_root_registry(self):
+        manifest = self.root / releases.RELEASE_MANIFEST
+        legacy = self.root / "releases.json"
+        manifest.rename(legacy)
+        self.commit()
+        old_commit = self.run_git("rev-parse", "HEAD").strip()
+        legacy.rename(manifest)
+        self.commit()
+
+        output = self.package(ref=old_commit)
+        metadata = json.loads((output / "release-manifest.json").read_text())
+        self.assertEqual(metadata["source_commit"], old_commit)
+
     def test_registry_must_match_ref_and_be_committed(self):
-        self.write("releases.json", json.dumps({**self.manifest, "extra": True}))
-        with self.assertRaisesRegex(releases.ReleaseError, "Commit releases.json"):
+        self.write(releases.RELEASE_MANIFEST, json.dumps({**self.manifest, "extra": True}))
+        with self.assertRaisesRegex(releases.ReleaseError, "Commit scripts/releases.json"):
             self.package()
         self.commit()
         with self.assertRaisesRegex(releases.ReleaseError, "differs"):
@@ -164,7 +177,7 @@ class ReleaseTests(unittest.TestCase):
     def test_existing_app_needs_acknowledgement_and_truthful_provenance(self):
         self.info.update(source_dir="apps/mobile", kind="apk", version="0.8.0")
         self.write("apps/mobile/build.gradle.kts", "versionName=0.8.0")
-        self.write("releases.json", json.dumps(self.manifest))
+        self.write(releases.RELEASE_MANIFEST, json.dumps(self.manifest))
         self.commit()
         apk = self.write("provided.apk", "binary fixture")
         with self.assertRaisesRegex(releases.ReleaseError, "allow-existing-apps"):

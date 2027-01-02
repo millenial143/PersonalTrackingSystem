@@ -143,7 +143,7 @@ class DeviceTests {
     }
 }
 
-/** Invoked before a genuine am force-stop by mobile.sh, in the isolated test AVD. */
+/** Invoked before a genuine am force-stop by scripts/mobile.sh, in the isolated test AVD. */
 @RunWith(AndroidJUnit4::class)
 class PersistenceSeedTest {
     @Test fun seed() {

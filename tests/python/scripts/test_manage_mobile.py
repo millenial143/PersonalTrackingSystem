@@ -51,7 +51,7 @@ class ManualLaunchTests(unittest.TestCase):
     def test_missing_apk_never_starts_adb_or_build(self):
         (self.artifacts / "PersonalTrackingSystem-debug.apk").unlink()
         with patch.object(MOBILE, "run") as command:
-            with self.assertRaisesRegex(RuntimeError, "mobile.sh build"):
+            with self.assertRaisesRegex(RuntimeError, "scripts/mobile.sh build"):
                 MOBILE.manual_emulator(argparse.Namespace(reverse_port=None))
         command.assert_not_called()
 

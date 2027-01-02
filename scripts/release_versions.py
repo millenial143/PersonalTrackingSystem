@@ -26,7 +26,9 @@ COMPONENTS = {
 }
 SEMVER = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 DESKTOP_PACKAGES = ("pts-desktop", "pts-domain", "pts-service", "pts-storage")
-# Files read by _native_values; releases.json is handled by load_manifest.
+RELEASE_MANIFEST = "scripts/releases.json"
+
+# Files read by _native_values; the release manifest is handled by load_manifest.
 NATIVE_VERSION_FILES = (
     "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
     "apps/desktop/src-tauri/tauri.conf.json", "apps/desktop/src-tauri/Cargo.toml",
@@ -36,7 +38,7 @@ NATIVE_VERSION_FILES = (
 
 
 def load_manifest(root: Path) -> dict:
-    value = json.loads((root / "releases.json").read_text())
+    value = json.loads((root / RELEASE_MANIFEST).read_text())
     if not isinstance(value, dict) or type(value.get("schema_version")) is not int or value["schema_version"] != 1:
         raise ValueError("releases.json: unsupported schema_version")
     components = value.get("components")
@@ -208,7 +210,7 @@ def set_version(root: Path, component: str, version: str) -> list[str]:
         change("services/sync-server/Cargo.lock", lambda text: _lock_replace(text, ("pts-sync-server",), version))
     changed_manifest = copy.deepcopy(manifest)
     changed_manifest["components"][component]["version"] = version
-    updates["releases.json"] = json.dumps(changed_manifest, indent=2, ensure_ascii=False) + "\n"
+    updates[RELEASE_MANIFEST] = json.dumps(changed_manifest, indent=2, ensure_ascii=False) + "\n"
     # Git diff HEAD includes both staged and unstaged edits, while new manifest is allowed.
     if (root / ".git").exists():
         result = subprocess.run(["git", "diff", "--name-only", "HEAD", "--", *updates], cwd=root, check=True, capture_output=True, text=True)
