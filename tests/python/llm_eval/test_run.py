@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import httpx
 
-from scripts.llm_eval import run
+import run
 
 
 class ConfigTest(unittest.TestCase):

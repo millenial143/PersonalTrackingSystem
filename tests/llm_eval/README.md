@@ -15,7 +15,7 @@
 Посмотреть матрицу и хеши входов без обращения к сервису:
 
 ```bash
-python3 scripts/llm_eval/run.py \
+python3 tests/llm_eval/run.py \
   --manifest artifacts/llm-eval/2026-12-25/manifest.json \
   --models phi4 --variants current --theme-modes known,none --plan
 ```
@@ -23,7 +23,7 @@ python3 scripts/llm_eval/run.py \
 Запустить первую комбинацию без сохранённого успешного результата:
 
 ```bash
-python3 scripts/llm_eval/run.py \
+python3 tests/llm_eval/run.py \
   --manifest artifacts/llm-eval/2026-12-25/manifest.json \
   --base-url http://127.0.0.1:11435 \
   --models phi4 --variants current --theme-modes known \
@@ -109,7 +109,7 @@ python3 tests/python/run.py --unittest llm_eval -p test_run.py -v
 сохраняется в `downloads.json` в каталоге артефактов.
 
 ```bash
-python3 scripts/llm_eval/download.py \
+python3 tests/llm_eval/download.py \
   --models-dir /path/to/ollama/models \
   --deadline 2026-12-25T16:20:44Z
 ```

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, (Path(__file__).resolve().parents[3] / "scripts").joinpath(name + ".py"))
+    spec = importlib.util.spec_from_file_location(name, (Path(__file__).resolve().parents[3] / "tests/tooling").joinpath(name + ".py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

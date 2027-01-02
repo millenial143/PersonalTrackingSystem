@@ -9,12 +9,12 @@ import shutil
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / ".cache/mobile-tools"
 UV = CACHE / "uv-bootstrap/bin/uv"
 PYTHON = CACHE / "services-venv/bin/python"
-REQUIREMENTS = ROOT / "tooling/requirements-services.txt"
-LOCK = ROOT / "tooling/requirements-services.lock"
+REQUIREMENTS = ROOT / "tests/tooling/requirements-services.txt"
+LOCK = ROOT / "tests/tooling/requirements-services.lock"
 RUST_MANIFEST = ROOT / "tests/tooling/server-smoke/Cargo.toml"
 UV_VERSION = "0.9.18"
 PYTHON_VERSION = "3.12.12"

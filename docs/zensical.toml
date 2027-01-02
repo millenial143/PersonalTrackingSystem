@@ -1,35 +1,22 @@
 [project]
 site_name = "Personal Tracking System"
-site_description = "Руководство пользователя и техническая документация PTS"
+site_description = "Руководство пользователя PTS"
 docs_dir = "site"
 site_dir = ".build-site"
 dev_addr = "127.0.0.1:8765"
 nav = [
   { "Главная" = "index.md" },
-  { "Сравнение моделей" = "diary-model-evaluation.md" },
   { "Кратко" = [
     { "Обзор" = "concise/index.md" },
-    { "Для пользователя" = [
-      { "Начало работы" = "concise/start.md" },
-      { "Работа с задачами" = "concise/usage.md" },
-      { "Сервер и устройства" = "concise/server.md" },
-    ] },
-    { "Техническая часть" = [
-      { "Архитектура" = "concise/architecture.md" },
-      { "Проверки" = "concise/verification.md" },
-    ] },
+    { "Начало работы" = "concise/start.md" },
+    { "Работа с задачами" = "concise/usage.md" },
+    { "Сервер и устройства" = "concise/server.md" },
   ] },
   { "Разговорно" = [
     { "Обзор" = "personal/index.md" },
-    { "Для пользователя" = [
-      { "Начало работы" = "personal/start.md" },
-      { "Работа с задачами" = "personal/usage.md" },
-      { "Сервер и устройства" = "personal/server.md" },
-    ] },
-    { "Техническая часть" = [
-      { "Архитектура" = "personal/architecture.md" },
-      { "Проверки" = "personal/verification.md" },
-    ] },
+    { "Начало работы" = "personal/start.md" },
+    { "Работа с задачами" = "personal/usage.md" },
+    { "Сервер и устройства" = "personal/server.md" },
   ] },
 ]
 

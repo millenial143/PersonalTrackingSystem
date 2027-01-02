@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
 
-from scripts.llm_eval import session
+import session
 
 
 class SessionTest(unittest.TestCase):
@@ -37,7 +37,7 @@ class SessionTest(unittest.TestCase):
         self.supervisor.request = self.http
 
     def replace(self, target, **kwargs):
-        patcher = patch(f"scripts.llm_eval.session.{target}", **kwargs)
+        patcher = patch(f"{session.__name__}.{target}", **kwargs)
         self.addCleanup(patcher.stop)
         return patcher.start()
 

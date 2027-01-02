@@ -56,7 +56,7 @@ class DocsCommandTest(unittest.TestCase):
         self.executable.rename(self.executable.with_name("zensical.saved"))
         result = self.call("build")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("docs/DOCUMENTATION.md", result.stderr)
+        self.assertIn("specs/DOCUMENTATION.md", result.stderr)
         self.assertFalse(self.executable.exists())
         self.assertEqual(self.sentinel.read_text(), "unchanged")
 

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
 
-from scripts.llm_eval import download
+import download
 
 
 class DownloadsTest(unittest.TestCase):

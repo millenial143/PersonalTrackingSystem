@@ -79,7 +79,7 @@ Project/Task проверяются общими Rust-моделями и вал
 
 ## Записи и обработка аудио
 
-Полный путь MP3, очереди, запросов к Whisper/LLM и диагностики описан в [RECORDING_PROCESSING.md](RECORDING_PROCESSING.md). Обработка начинается после загрузки без перезапуска сервера.
+Полный путь MP3, очереди, запросов к Whisper/LLM и диагностики описан в [RECORDING_PROCESSING.md](../docs/RECORDING_PROCESSING.md). Обработка начинается после загрузки без перезапуска сервера.
 
 `PUT /v1/recordings/{recordingUUID}?kind=task&project_id={projectUUID}` либо `?kind=diary`.
 

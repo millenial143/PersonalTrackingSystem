@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.llm_eval import summarize
+import summarize
 
 
 class CatalogueTest(unittest.TestCase):

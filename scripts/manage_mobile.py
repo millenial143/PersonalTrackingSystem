@@ -104,7 +104,7 @@ def manual_emulator(args: argparse.Namespace) -> None:
     required = [SDK / "emulator/emulator", SDK / "platform-tools/adb", SDK / "cmdline-tools/19.0/bin/avdmanager",
                 SDK / "system-images/android-36/google_apis/x86_64/system.img"]
     if any(not path.is_file() for path in required) or not os.access("/dev/kvm", os.R_OK | os.W_OK):
-        raise RuntimeError("Нужны подготовленный Android API36 emulator и доступ к /dev/kvm; см. docs/ANDROID_TOOLCHAIN.md")
+        raise RuntimeError("Нужны подготовленный Android API36 emulator и доступ к /dev/kvm; см. specs/ANDROID_TOOLCHAIN.md")
     env = environment()
     env.update({"ANDROID_ADB_SERVER_PORT": "15048", "ADB_SERVER_SOCKET": "tcp:localhost:15048", "QT_QPA_PLATFORM": "xcb"})
     avd_name = "pts_mobile_user_api36"

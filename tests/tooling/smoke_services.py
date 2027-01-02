@@ -14,7 +14,7 @@ CACHE = ROOT / ".cache/mobile-tools"
 def check() -> None:
     if sys.version_info[:2] != (3, 12):
         raise RuntimeError(f"Expected Python 3.12, got {sys.version}")
-    for line in (ROOT / "tooling/requirements-services.txt").read_text().splitlines():
+    for line in (ROOT / "tests/tooling/requirements-services.txt").read_text().splitlines():
         if not line or line.startswith("#"):
             continue
         package, expected = line.split("==")

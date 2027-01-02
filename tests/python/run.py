@@ -11,11 +11,11 @@ TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parents[1]
 SOURCES = {
     "scripts": ROOT / "scripts",
-    "llm_eval": ROOT / "scripts/llm_eval",
+    "llm_eval": ROOT / "tests/llm_eval",
     "dozzle": ROOT / "services/dozzle",
     "whisper": ROOT / "services/whisper",
     "llm_server": ROOT / "services/llm-server",
-    "mock_llm": ROOT / "services/mock-llm",
+    "mock_llm": ROOT / "tests/tooling/mock-llm",
     "sync_server": ROOT / "services/sync-server",
     "processor": ROOT / "services/sync-server/processor",
 }

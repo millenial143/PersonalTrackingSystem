@@ -8,7 +8,7 @@ if [[ ${1:-} == "-h" || ${1:-} == "--help" ]]; then
     printf '%s\n' "Использование: docs.sh build | serve" \
         "  build   Строгая сборка в docs/.build-site" \
         "  serve   Локальный просмотр на http://127.0.0.1:8765" \
-        "Подготовка окружения описана в docs/DOCUMENTATION.md."
+        "Подготовка окружения описана в specs/DOCUMENTATION.md."
     exit 0
 fi
 if [[ $# != 1 || ( $1 != build && $1 != serve ) ]]; then
@@ -17,7 +17,7 @@ if [[ $# != 1 || ( $1 != build && $1 != serve ) ]]; then
 fi
 if [[ ! -x "$zensical" ]]; then
     printf '%s\n' "Сначала создайте окружение документации по инструкции:" \
-        "$project_root/docs/DOCUMENTATION.md" >&2
+        "$project_root/specs/DOCUMENTATION.md" >&2
     exit 1
 fi
 

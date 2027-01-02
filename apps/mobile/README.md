@@ -1,10 +1,10 @@
 # Personal Tracking System для Android
 
-Нативный клиент первой версии: проекты, голосовые задачи, дневник и подключение к собственному серверу. Требуется Android 8.0 / API26 или новее. Точный контракт — [SYNC_API.md](../../docs/SYNC_API.md), сценарии — [MOBILE_SYNC_SPEC.md](../../docs/MOBILE_SYNC_SPEC.md).
+Нативный клиент первой версии: проекты, голосовые задачи, дневник и подключение к собственному серверу. Требуется Android 8.0 / API26 или новее. Точный контракт — [SYNC_API.md](../../specs/SYNC_API.md), сценарии — [MOBILE_SYNC_SPEC.md](../../specs/MOBILE_SYNC_SPEC.md).
 
 ## Сборка
 
-Из корня репозитория после подготовки [Android-окружения](../../docs/ANDROID_TOOLCHAIN.md):
+Из корня репозитория после подготовки [Android-окружения](../../specs/ANDROID_TOOLCHAIN.md):
 
 ```bash
 ./mobile.sh build
