@@ -31,7 +31,7 @@ GRADLE_SHA256 = "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed7
 CMDLINE = SDK / "cmdline-tools/19.0"
 PACKAGES = ["platform-tools", "platforms;android-36", "build-tools;35.0.0", "ndk;28.2.13676358", "cmake;3.22.1"]
 EMULATOR_PACKAGES = ["emulator", "system-images;android-36;google_apis;x86_64"]
-SMOKE = ROOT / "tooling/android-smoke"
+SMOKE = ROOT / "tests/tooling/android-smoke"
 LAME = TOOLS / "sources/lame-3.100"
 LAME_SHA256 = "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
 

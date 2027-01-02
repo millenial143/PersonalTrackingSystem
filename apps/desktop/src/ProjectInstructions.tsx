@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { FileText, X } from 'lucide-react';
-import type { InstructionBook, InstructionInspection, InstructionSettingsV2, InstructionValue } from '../../../packages/contracts';
+import type { InstructionBook, InstructionInspection, InstructionSettingsV2, InstructionValue } from './contracts';
 import { applyInstructions, getInstructions, getInstructionsStatus, normalizeError, previewInstructions, saveInstructions } from './bridge';
 import type { InstructionPublishRequest, InstructionSaveRequest } from './bridge';
 import styles from './App.module.css';

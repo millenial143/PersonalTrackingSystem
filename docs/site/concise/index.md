@@ -12,6 +12,6 @@ Desktop работает без сервера. Для обмена между �
 
 ## Если вы изучаете устройство проекта
 
-[Архитектура](architecture.md) описывает хранение, синхронизацию и обработку записей. На странице [проверок](verification.md) указано, что подтверждают тесты и какие сценарии требуют отдельной приёмки.
+[Архитектура](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/specs/site/concise/architecture.md) описывает хранение, синхронизацию и обработку записей. На странице [проверок](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/specs/site/concise/verification.md) указано, что подтверждают тесты и какие сценарии требуют отдельной приёмки.
 
-[Другой вариант документации](../personal/index.md) описывает те же возможности в другом стиле. Требования проекта собраны в [спецификации](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/SPECIFICATION.md), а результаты реализации и проверок записаны в [журнале реализации](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/docs/IMPLEMENTATION_STATUS.md).
+[Другой вариант документации](../personal/index.md) описывает те же возможности в другом стиле. Требования проекта собраны в [спецификации](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/specs/SPECIFICATION.md), а результаты реализации и проверок записаны в [журнале реализации](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/specs/IMPLEMENTATION_STATUS.md).

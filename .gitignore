@@ -32,3 +32,9 @@ rustc-ice-*.txt
 
 /docs/.cache/
 /docs/.build-site/
+
+# Local reports, examples, and runtime state.
+/.audit/
+/docs/notes_example/
+/services/gpu_lock/
+/site/.impeccable/live/config.json

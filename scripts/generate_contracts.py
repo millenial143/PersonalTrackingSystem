@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate TypeScript from checked-in schemars schemas; no manually copied DTOs.
-Run cargo run -p pts-domain --example generate first. --check detects drift.
+Run cargo run -p pts-domain --example generate from apps/desktop first. --check detects drift.
 """
 import argparse
 import json
@@ -39,7 +39,7 @@ for name,schema in schemas.items():
         all_types[subname] = value
     all_types[name] = ts(schema)
 text = '// Generated from Rust schemars JSON schemas. Do not edit.\n' + '\n'.join('export type ' + name + ' = ' + value + ';' for name,value in sorted(all_types.items())) + '\nexport type ProjectsListResult = ProjectsList;\nexport type TasksListResult = TasksList;\n'
-p = root / 'packages/contracts/index.ts'
+p = root / 'apps/desktop/src/contracts.ts'
 args = argparse.ArgumentParser(); args.add_argument('--check', action='store_true'); check = args.parse_args().check
 if check:
     if not p.exists() or p.read_text() != text: raise SystemExit('Generated contracts are stale')

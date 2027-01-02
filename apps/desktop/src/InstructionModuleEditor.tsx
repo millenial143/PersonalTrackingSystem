@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { BuiltinInstruction, InstructionBook, InstructionModule } from '../../../packages/contracts';
+import type { BuiltinInstruction, InstructionBook, InstructionModule } from './contracts';
 import styles from './App.module.css';
 import modules from './InstructionModules.module.css';
 

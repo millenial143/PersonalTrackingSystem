@@ -235,10 +235,10 @@ docker compose exec -T whisper python -c "import torch; print(torch.cuda.is_avai
 
 Whisper хранит MP3/декодированное аудио только временно в tmpfs для текущего запроса. Постоянные исходные записи и расшифровки хранятся на сервере синхронизации.
 
-Проверки конфигуратора без GPU/Docker:
+Проверки конфигуратора из корня полного репозитория:
 
 ```bash
-python3 test_configure.py
+python3 tests/python/run.py --unittest whisper -p test_configure.py -v
 ```
 
 Источники: [OpenAI Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Docker Compose GPU reservations](https://docs.docker.com/compose/how-tos/gpu-support/), [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), [Caddy internal TLS](https://caddyserver.com/docs/caddyfile/directives/tls#internal).

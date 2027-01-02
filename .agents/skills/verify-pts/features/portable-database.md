@@ -15,9 +15,9 @@ Run from the repository root:
 ```bash
 set -e -o pipefail
 proof=$(mktemp -d /tmp/pts-portable-proof.XXXXXX)
-cargo build --locked --offline -p pts-service --bin pts
+(cd apps/desktop && cargo build --locked --offline -p pts-service --bin pts)
 "$PWD/target/debug/pts" --pts-cli --version
-python3 scripts/verify_portable.py --app "$PWD/target/debug/pts" --project-base /tmp \
+python3 tests/python/scripts/verify_portable.py --app "$PWD/target/debug/pts" --project-base /tmp \
   | tee "$proof/portable.json"
 python3 - "$proof/portable.json" <<'PY'
 import json

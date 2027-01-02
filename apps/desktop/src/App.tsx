@@ -10,7 +10,7 @@ import { bootstrap, chooseProjectFolder, claimProjectActivation, connectProject,
 import { runProjectTerminalAction, syncRequest } from './bridge';
 import { useProjectActions } from './ProjectActionSettings';
 import type { ApiError, ProjectView, TaskView } from './bridge';
-import type { ProjectsListResult, ReorderTask } from '../../../packages/contracts';
+import type { ProjectsListResult, ReorderTask } from './contracts';
 import rows from './TaskRows.module.css';
 import styles from './App.module.css';
 import { AgentSettingsDialog } from './AgentSettings';
@@ -433,7 +433,7 @@ export function Tracker({ databaseSession }: { databaseSession?: DatabaseSession
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  if (!isDesktop) return <main className={styles.browserWarning}><h1>Откройте настольное приложение</h1><p>Задачи доступны в окне Tauri. Запустите приложение через <code>npm run tauri:dev</code>.</p></main>;
+  if (!isDesktop) return <main className={styles.browserWarning}><h1>Откройте настольное приложение</h1><p>Задачи доступны в окне Tauri. Запустите приложение через <code>npm --prefix apps/desktop run tauri:dev</code>.</p></main>;
 
   return <SyncExitGuard requestLeave={requestPageChange} pendingWrites={operationsPending} trayAvailable={tray.data === true}>
     {movePending && <p className={styles.moveProjectStatus} role="status">Переносим задачу…</p>}

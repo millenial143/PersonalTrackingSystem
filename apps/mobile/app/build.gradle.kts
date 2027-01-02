@@ -28,6 +28,11 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    sourceSets {
+        val testsDir = rootProject.file(providers.gradleProperty("ptsAndroidTestsDir").getOrElse("../../tests/android"))
+        getByName("test").java.setSrcDirs(listOf(testsDir.resolve("test/java")))
+        getByName("androidTest").java.setSrcDirs(listOf(testsDir.resolve("androidTest/java")))
+    }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 

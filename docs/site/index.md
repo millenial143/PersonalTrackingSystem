@@ -9,6 +9,6 @@ PTS помогает вести проекты и задачи в настоль
 
 В обеих версиях описаны установка, работа с задачами и подключение сервера. Выберите удобную подачу. Если вы впервые открываете PTS, начните со страницы [«Начало работы»](concise/start.md).
 
-Для знакомства с реализацией начните с [архитектуры](concise/architecture.md) и [проверок](concise/verification.md). Там описаны устройство приложения, проверенные сценарии и границы проверок.
+Для знакомства с реализацией начните с [архитектуры](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/specs/site/concise/architecture.md) и [проверок](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/specs/site/concise/verification.md). Там описаны устройство приложения, проверенные сценарии и границы проверок.
 
-Почему дневник использует Phi4 и как проверяли альтернативы, описано в [сравнении моделей](diary-model-evaluation.md).
+Почему дневник использует Phi4 и как проверяли альтернативы, описано в [сравнении моделей](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/specs/site/diary-model-evaluation.md).

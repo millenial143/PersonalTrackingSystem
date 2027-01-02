@@ -1,8 +1,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import type { AccessCreate, AccessList, AccessRevoke, AccessUpdate, ApiError, CreateTask, DatabaseInfo, Dashboard, DashboardQuery, InstructionBook, InstructionInspection, InstructionIntent, InstructionPreview, InstructionSettingsV2, PublishInstructionsV2, SaveInstructionsV2, ReorderTask, TaskOrderResult, TaskPatch, ProfileView, ProjectsListResult, ProjectView, TasksListResult, TaskView } from '../../../packages/contracts';
+import type { AccessCreate, AccessList, AccessRevoke, AccessUpdate, ApiError, CreateTask, DatabaseInfo, Dashboard, DashboardQuery, InstructionBook, InstructionInspection, InstructionIntent, InstructionPreview, InstructionSettingsV2, PublishInstructionsV2, SaveInstructionsV2, ReorderTask, TaskOrderResult, TaskPatch, ProfileView, ProjectsListResult, ProjectView, TasksListResult, TaskView } from './contracts';
 
-export type { ApiError, ProjectView, TaskView } from '../../../packages/contracts';
+export type { ApiError, ProjectView, TaskView } from './contracts';
 export const isDesktop = isTauri();
 
 export function normalizeError(cause: unknown): ApiError {

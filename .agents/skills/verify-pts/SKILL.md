@@ -5,11 +5,11 @@ description: Verify Personal Tracking System on Linux through its Tauri desktop 
 
 # Verify PTS
 
-Run commands from the repository root. Read the relevant [feature map](features/README.md) before choosing a harness. PTS uses a native Tauri window and a local Rust service over a Unix socket. A desktop check needs a graphical session with access to the actual test window. The portable CLI check uses the real local service without a window.
+Run commands from the repository root. Read the relevant [feature map](features/README.md) before choosing a harness. Find automated suites in [tests](../../../tests/README.md), user guides in [docs](../../../docs/site/index.md), product requirements in the [specification](../../../specs/SPECIFICATION.md), and recorded checks in the [implementation status](../../../specs/IMPLEMENTATION_STATUS.md). PTS uses a native Tauri window and a local Rust service over a Unix socket. A desktop check needs a graphical session with access to the actual test window. The portable CLI check uses the real local service without a window.
 
 ## Launch
 
-For a fresh CLI from the checkout, build with `cargo build --locked --offline -p pts-service --bin pts`. Use `target/debug/pts` in the portable checks. To verify a packaged build, use `artifacts/current.AppImage` and record its resolved path. The CLI harness starts and stops its own service.
+For a fresh CLI from the checkout, build with `(cd apps/desktop && cargo build --locked --offline -p pts-service --bin pts)` from the repository root. Use `target/debug/pts` in the portable checks. To verify a packaged build, use `artifacts/current.AppImage` and record its resolved path. The CLI harness starts and stops its own service.
 
 For a native window, build the checkout with the repository script and launch with a private data directory:
 
@@ -33,7 +33,7 @@ For the window, run:
 PTS_DATA_DIR="$data" "$repo/status.sh" | tee "$evidence/status.json"
 ```
 
-Check the returned `data_dir`, `service_pid`, and available AppImage against the launch. Verify the target window is the test instance before sending input. If the runtime cannot reach that window, report native UI coverage as unavailable. The historical `scripts/verify_stage2.py` task flow expects legacy `.tasks` files and older labels.
+Check the returned `data_dir`, `service_pid`, and available AppImage against the launch. Verify the target window is the test instance before sending input. If the runtime cannot reach that window, report native UI coverage as unavailable. The historical `tests/python/scripts/verify_stage2.py` task flow expects legacy `.tasks` files and older labels.
 
 ## Drive and collect evidence
 

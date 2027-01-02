@@ -5,14 +5,8 @@
   "identifier": "io.localtasktracker.stage2",
   "mainBinaryName": "pts-desktop",
   "build": {
-    "beforeDevCommand": {
-      "script": "npm run dev",
-      "cwd": "../.."
-    },
-    "beforeBuildCommand": {
-      "script": "npm run build",
-      "cwd": "../.."
-    },
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
     "devUrl": "http://127.0.0.1:1420",
     "frontendDist": "../dist"
   },

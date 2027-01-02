@@ -1,4 +1,4 @@
-import type { TaskPatch } from '../../../packages/contracts';
+import type { TaskPatch } from './contracts';
 import type { TaskView } from './bridge';
 import { fromAgent, requiresUser } from './userTask';
 import { taskActivity, type TaskActivity } from './taskActivity';

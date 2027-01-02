@@ -1,4 +1,4 @@
-import type { Task } from '../../../packages/contracts';
+import type { Task } from './contracts';
 import { Bot, Repeat, UserRound } from 'lucide-react';
 import styles from './App.module.css';
 import { recurrenceKey } from './recurrence';

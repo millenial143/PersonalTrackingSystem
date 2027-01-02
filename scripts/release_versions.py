@@ -26,9 +26,11 @@ COMPONENTS = {
 }
 SEMVER = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 DESKTOP_PACKAGES = ("pts-desktop", "pts-domain", "pts-service", "pts-storage")
-# Files read by _native_values; releases.json is handled by load_manifest.
+RELEASE_MANIFEST = "scripts/releases.json"
+
+# Files read by _native_values; the release manifest is handled by load_manifest.
 NATIVE_VERSION_FILES = (
-    "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
+    "apps/desktop/Cargo.toml", "apps/desktop/Cargo.lock", "apps/desktop/package.json", "apps/desktop/package-lock.json",
     "apps/desktop/src-tauri/tauri.conf.json", "apps/desktop/src-tauri/Cargo.toml",
     "apps/mobile/app/build.gradle.kts", "services/sync-server/Cargo.toml",
     "services/sync-server/Cargo.lock",
@@ -36,7 +38,7 @@ NATIVE_VERSION_FILES = (
 
 
 def load_manifest(root: Path) -> dict:
-    value = json.loads((root / "releases.json").read_text())
+    value = json.loads((root / RELEASE_MANIFEST).read_text())
     if not isinstance(value, dict) or type(value.get("schema_version")) is not int or value["schema_version"] != 1:
         raise ValueError("releases.json: unsupported schema_version")
     components = value.get("components")
@@ -122,14 +124,14 @@ def _lock_replace(text: str, names: tuple[str, ...], version: str) -> str:
 def _native_values(root: Path):
     def read(path):
         return (root / path).read_text()
-    yield "desktop", "Cargo.toml", tomllib.loads(read("Cargo.toml"))["workspace"]["package"]["version"]
-    for path in ("package.json", "apps/desktop/src-tauri/tauri.conf.json"):
+    yield "desktop", "apps/desktop/Cargo.toml", tomllib.loads(read("apps/desktop/Cargo.toml"))["workspace"]["package"]["version"]
+    for path in ("apps/desktop/package.json", "apps/desktop/src-tauri/tauri.conf.json"):
         yield "desktop", path, json.loads(read(path))["version"]
-    lock = json.loads(read("package-lock.json"))
-    yield "desktop", "package-lock.json root", lock["version"]
-    yield "desktop", "package-lock.json packages root", lock["packages"][""]["version"]
+    lock = json.loads(read("apps/desktop/package-lock.json"))
+    yield "desktop", "apps/desktop/package-lock.json root", lock["version"]
+    yield "desktop", "apps/desktop/package-lock.json packages root", lock["packages"][""]["version"]
     yield "desktop", "apps/desktop/src-tauri/Cargo.toml", tomllib.loads(read("apps/desktop/src-tauri/Cargo.toml"))["package"]["version"]
-    for component, path, names in (("desktop", "Cargo.lock", DESKTOP_PACKAGES), ("sync-server", "services/sync-server/Cargo.lock", ("pts-sync-server",))):
+    for component, path, names in (("desktop", "apps/desktop/Cargo.lock", DESKTOP_PACKAGES), ("sync-server", "services/sync-server/Cargo.lock", ("pts-sync-server",))):
         packages = tomllib.loads(read(path))["package"]
         for name in names:
             selected = [item for item in packages if item["name"] == name]
@@ -189,12 +191,12 @@ def set_version(root: Path, component: str, version: str) -> list[str]:
         updates[path] = transform((root / path).read_text())
 
     if component == "desktop":
-        change("Cargo.toml", lambda text: _section_replace(text, "workspace.package", "version", version))
+        change("apps/desktop/Cargo.toml", lambda text: _section_replace(text, "workspace.package", "version", version))
         change("apps/desktop/src-tauri/Cargo.toml", lambda text: _section_replace(text, "package", "version", version))
-        for path in ("package.json", "apps/desktop/src-tauri/tauri.conf.json"):
+        for path in ("apps/desktop/package.json", "apps/desktop/src-tauri/tauri.conf.json"):
             change(path, lambda text: _json_replace(text, ("version",), version))
-        change("package-lock.json", lambda text: _json_replace(_json_replace(text, ("version",), version), ("packages", "", "version"), version))
-        change("Cargo.lock", lambda text: _lock_replace(text, DESKTOP_PACKAGES, version))
+        change("apps/desktop/package-lock.json", lambda text: _json_replace(_json_replace(text, ("version",), version), ("packages", "", "version"), version))
+        change("apps/desktop/Cargo.lock", lambda text: _lock_replace(text, DESKTOP_PACKAGES, version))
     elif component == "android":
         def android(text):
             code = int(re.findall(r'(?m)^\s*versionCode\s*=\s*([0-9]+)\s*$', text)[0])
@@ -208,7 +210,7 @@ def set_version(root: Path, component: str, version: str) -> list[str]:
         change("services/sync-server/Cargo.lock", lambda text: _lock_replace(text, ("pts-sync-server",), version))
     changed_manifest = copy.deepcopy(manifest)
     changed_manifest["components"][component]["version"] = version
-    updates["releases.json"] = json.dumps(changed_manifest, indent=2, ensure_ascii=False) + "\n"
+    updates[RELEASE_MANIFEST] = json.dumps(changed_manifest, indent=2, ensure_ascii=False) + "\n"
     # Git diff HEAD includes both staged and unstaged edits, while new manifest is allowed.
     if (root / ".git").exists():
         result = subprocess.run(["git", "diff", "--name-only", "HEAD", "--", *updates], cwd=root, check=True, capture_output=True, text=True)

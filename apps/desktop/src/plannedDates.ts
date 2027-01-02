@@ -1,4 +1,4 @@
-import type { Task } from '../../../packages/contracts';
+import type { Task } from './contracts';
 
 export const plannedDatesKey = 'pts.planned_dates';
 export function plannedDates(task: Pick<Task, 'extensions' | 'planned_on'>): string[] {

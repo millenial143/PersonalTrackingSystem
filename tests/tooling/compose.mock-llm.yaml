@@ -1,0 +1,16 @@
+services:
+  mock-llm:
+    image: pts-mock-llm:dev
+    build:
+      context: ./mock-llm
+    environment:
+      MOCK_LLM_CONTENT: ${PTS_MOCK_CONTENT:-}
+      MOCK_LLM_TOKEN: ${PTS_MOCK_TOKEN-${LTT_MOCK_TOKEN:-pts-local-mock}}
+    ports:
+      - "127.0.0.1:18765:8000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    restart: "no"

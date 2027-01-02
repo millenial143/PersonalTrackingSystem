@@ -27,7 +27,7 @@ docker compose ps
 1. Выдайте отдельные ключи с ролями `desktop` и `mobile` по инструкции sync. Храните их в приватных файлах.
 2. В desktop откройте «Настройки приложения → Синхронизация». Укажите адрес сервера и ключ `desktop`. Для внутреннего TLS добавьте публичный CA сервера sync.
 3. Проверьте подключение и синхронизируйте базу desktop. После первой синхронизации проекты смогут появиться на телефоне.
-4. Подготовьте Android-инструменты, выполните `./mobile.sh build` и установите `artifacts/mobile/PersonalTrackingSystem-debug.apk`. В Android укажите адрес, ключ `mobile` и публичный CA sync. Нажмите «Сохранить и проверить», затем обновите проекты.
+4. Подготовьте Android-инструменты, выполните `./scripts/mobile.sh build` и установите `artifacts/mobile/PersonalTrackingSystem-debug.apk`. В Android укажите адрес, ключ `mobile` и публичный CA sync. Нажмите «Сохранить и проверить», затем обновите проекты.
 
 Сохраните `.cache/mobile-tools/mobile-app/debug.keystore` для последующих обновлений APK. Не удаляйте приложение с неотправленными записями ради смены подписи. [Инструкция Android](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/apps/mobile/README.md).
 

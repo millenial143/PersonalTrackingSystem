@@ -14,7 +14,7 @@ import sys
 import tempfile
 import zipfile
 
-from release_versions import load_manifest, set_version, validate_versions
+from release_versions import NATIVE_VERSION_FILES, RELEASE_MANIFEST, load_manifest, set_version, validate_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -65,16 +65,32 @@ def component_meta(component: str, info: dict, commit: str) -> dict:
             "tag": info["tag_prefix"] + info["version"]}
 
 
-def validate_snapshot_versions(root: Path, commit: str) -> None:
+def snapshot_manifest(root: Path, commit: str) -> bytes:
+    paths = git(root, "ls-tree", "--name-only", commit, "--", RELEASE_MANIFEST).splitlines()
+    name = RELEASE_MANIFEST if paths else "releases.json"
+    return git(root, "show", f"{commit}:{name}")
+
+
+def validate_snapshot_versions(root: Path, commit: str, manifest: bytes) -> None:
     # Validate the selected commit too: an older tree can have the same registry
     # while its native package metadata differs from the current checkout.
-    from release_versions import NATIVE_VERSION_FILES
+    legacy_desktop_files = {
+        "apps/desktop/Cargo.toml": "Cargo.toml",
+        "apps/desktop/Cargo.lock": "Cargo.lock",
+        "apps/desktop/package.json": "package.json",
+        "apps/desktop/package-lock.json": "package-lock.json",
+    }
+    committed = set(git(root, "ls-tree", "-r", "--name-only", commit, "--", *legacy_desktop_files).decode().splitlines())
     with tempfile.TemporaryDirectory(prefix="pts-release-metadata-") as temporary:
         snapshot = Path(temporary)
-        for name in ("releases.json", *NATIVE_VERSION_FILES):
+        target = snapshot / RELEASE_MANIFEST
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(manifest)
+        for name in NATIVE_VERSION_FILES:
             target = snapshot / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(git(root, "show", f"{commit}:{name}"))
+            source = name if name in committed else legacy_desktop_files.get(name, name)
+            target.write_bytes(git(root, "show", f"{commit}:{source}"))
         errors = validate_versions(snapshot)
         if errors:
             raise ReleaseError("Selected commit version check failed:\n" + "\n".join(errors))
@@ -124,7 +140,7 @@ def inspect_apk(root: Path, asset: Path, version: str) -> dict:
     candidates = sorted(sdk.glob("*/aapt2"), reverse=True)
     executable = str(candidates[0]) if candidates else shutil.which("aapt2")
     if not executable:
-        raise ReleaseError("APK version inspection requires prepared aapt2 (prepare-android.sh)")
+        raise ReleaseError("APK version inspection requires prepared aapt2 (scripts/prepare-android.sh)")
     result = subprocess.run([executable, "dump", "badging", str(asset)], capture_output=True, text=True, timeout=30)
     match = re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", result.stdout)
     if result.returncode or not match:
@@ -176,18 +192,15 @@ def package(root: Path, args: argparse.Namespace) -> Path:
     if errors:
         raise ReleaseError("Version check failed:\n" + "\n".join(errors))
     commit = git(root, "rev-parse", "--verify", "--end-of-options", args.ref + "^{commit}").decode().strip()
-    if git(root, "diff", "HEAD", "--", "releases.json"):
-        raise ReleaseError("Commit releases.json before packaging")
-    recorded = json.loads(git(root, "show", f"{commit}:releases.json"))
-    if recorded != manifest:
+    if not git(root, "ls-tree", "--name-only", "HEAD", "--", RELEASE_MANIFEST) or git(root, "diff", "HEAD", "--", RELEASE_MANIFEST):
+        raise ReleaseError(f"Commit {RELEASE_MANIFEST} before packaging")
+    recorded = snapshot_manifest(root, commit)
+    if json.loads(recorded) != manifest:
         raise ReleaseError("Selected commit releases.json differs from current release registry")
-    validate_snapshot_versions(root, commit)
+    validate_snapshot_versions(root, commit, recorded)
     for name in names:
         source = components[name]["source_dir"]
-        scope = [source]
-        if components[name]["kind"] == "appimage":
-            scope += ["crates", "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json"]
-        if git(root, "diff", "HEAD", "--", *scope):
+        if git(root, "diff", "HEAD", "--", source):
             raise ReleaseError(f"Commit tracked changes in {source} before packaging {name}")
     output = Path(args.output).expanduser().resolve() if args.output else root / "artifacts/release-packages" / commit[:12]
     if output.exists():

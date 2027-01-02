@@ -49,7 +49,7 @@ def environment() -> dict[str, str]:
 def prepare_stage() -> None:
     SETUP.check()
     if not (TOOLS / "sources/lame-3.100/include/lame.h").is_file():
-        raise RuntimeError("Run prepare-android.sh dependency-install first")
+        raise RuntimeError("Run scripts/prepare-android.sh dependency-install first")
     STAGE.mkdir(parents=True, exist_ok=True)
     manifest = STAGE / ".source-manifest.json"
     old = set(json.loads(manifest.read_text())) if manifest.exists() else set()
@@ -77,7 +77,10 @@ def prepare_stage() -> None:
 def build(offline: bool, tests: bool) -> None:
     prepare_stage()
     tasks = ["testDebugUnitTest", "assembleDebug", "assembleDebugAndroidTest"] if tests else ["assembleDebug"]
-    run([TOOLS / "gradle-8.13/bin/gradle", "--no-daemon", "--max-workers=2", "-p", STAGE, *( ["--offline"] if offline else []), *tasks], env=environment(), timeout=1800)
+    options = ["--offline"] if offline else []
+    if tests:
+        options.append(f"-PptsAndroidTestsDir={ROOT / 'tests/android'}")
+    run([TOOLS / "gradle-8.13/bin/gradle", "--no-daemon", "--max-workers=2", "-p", STAGE, *options, *tasks], env=environment(), timeout=1800)
     apk = STAGE / "app/build/outputs/apk/debug/app-debug.apk"
     run([SDK / "build-tools/35.0.0/apksigner", "verify", apk], env=environment())
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -95,13 +98,13 @@ def manual_emulator(args: argparse.Namespace) -> None:
     if not apk.is_file() and (ARTIFACTS / "PersonalTaskTracker-debug.apk").is_file():
         apk = ARTIFACTS / "PersonalTaskTracker-debug.apk"  # Retained pre-PTS build.
     if not apk.is_file():
-        raise RuntimeError("Готовый APK не найден. Сначала выполните mobile.sh build")
+        raise RuntimeError("Готовый APK не найден. Сначала выполните scripts/mobile.sh build")
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         raise RuntimeError("Для окна Android нужна графическая сессия Linux")
     required = [SDK / "emulator/emulator", SDK / "platform-tools/adb", SDK / "cmdline-tools/19.0/bin/avdmanager",
                 SDK / "system-images/android-36/google_apis/x86_64/system.img"]
     if any(not path.is_file() for path in required) or not os.access("/dev/kvm", os.R_OK | os.W_OK):
-        raise RuntimeError("Нужны подготовленный Android API36 emulator и доступ к /dev/kvm; см. docs/ANDROID_TOOLCHAIN.md")
+        raise RuntimeError("Нужны подготовленный Android API36 emulator и доступ к /dev/kvm; см. specs/ANDROID_TOOLCHAIN.md")
     env = environment()
     env.update({"ANDROID_ADB_SERVER_PORT": "15048", "ADB_SERVER_SOCKET": "tcp:localhost:15048", "QT_QPA_PLATFORM": "xcb"})
     avd_name = "pts_mobile_user_api36"

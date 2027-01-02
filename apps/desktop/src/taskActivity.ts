@@ -1,4 +1,4 @@
-import type { Task } from '../../../packages/contracts';
+import type { Task } from './contracts';
 
 export type TaskActivity = 'active' | 'inactive' | 'idea';
 export const activityNames: Record<TaskActivity, string> = { active: 'Активная', inactive: 'Неактивная', idea: 'Идея' };
