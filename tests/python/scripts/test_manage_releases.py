@@ -122,6 +122,26 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(releases.ReleaseError, "differs"):
             self.package()
 
+    def test_explicit_ref_reads_historical_root_desktop_metadata(self):
+        files = ("Cargo.toml", "Cargo.lock", "package.json", "package-lock.json")
+        for name in files:
+            (self.root / "apps/desktop" / name).rename(self.root / name)
+            self.write(name, f"legacy {name}\n")
+        self.commit()
+        old_commit = self.run_git("rev-parse", "HEAD").strip()
+        for name in files:
+            (self.root / name).rename(self.root / "apps/desktop" / name)
+        self.commit()
+
+        def verify(snapshot):
+            for name in files:
+                self.assertEqual((snapshot / "apps/desktop" / name).read_text(), f"legacy {name}\n")
+            return []
+
+        manifest = (self.root / releases.RELEASE_MANIFEST).read_bytes()
+        with patch.object(releases, "validate_versions", side_effect=verify):
+            releases.validate_snapshot_versions(self.root, old_commit, manifest)
+
     def test_selected_commit_metadata_is_validated(self):
         self.write("services/sync-server/Cargo.toml", "wrong old version\n")
         self.commit()

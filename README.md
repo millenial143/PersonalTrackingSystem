@@ -72,12 +72,12 @@
 
 ## Запуск из исходников
 
-Нужны Linux x86_64, Node.js 26.13.1, npm 12.2.2, Rust 1.100.0 и системные зависимости Tauri 2: компилятор C/C++, pkg-config, GTK 3, WebKitGTK 4.1. [Перечень для разных дистрибутивов](https://v2.tauri.app/start/prerequisites/). Версии Rust и Node закреплены в `rust-toolchain.toml` и `.node-version`, зависимости — в lock-файлах.
+Нужны Linux x86_64, Node.js 26.13.1, npm 12.2.2, Rust 1.100.0 и системные зависимости Tauri 2: компилятор C/C++, pkg-config, GTK 3, WebKitGTK 4.1. [Перечень для разных дистрибутивов](https://v2.tauri.app/start/prerequisites/). Версии Rust и Node закреплены в `apps/desktop/rust-toolchain.toml` и `apps/desktop/.node-version`. Lock-файлы Desktop также находятся в `apps/desktop/`.
 
 Из корня проекта:
 
 ```bash
-npm ci
+(cd apps/desktop && npm ci)
 ./dev.sh
 ```
 
@@ -98,9 +98,12 @@ PTS_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/pts-dev" ./stop.sh
 Подкоманда `status` показывает службу, а `request` вызывает реализованные методы локального API. Они требуют уже запущенную службу. Например:
 
 ```bash
-cargo run --locked -p pts-service --bin pts -- request \
-  --data-dir "${XDG_DATA_HOME:-$HOME/.local/share}/pts-dev" \
-  --method projects.list --params '{}'
+(
+  cd apps/desktop &&
+    cargo run --locked -p pts-service --bin pts -- request \
+      --data-dir "${XDG_DATA_HOME:-$HOME/.local/share}/pts-dev" \
+      --method projects.list --params '{}'
+)
 ```
 
 Методы P02: `projects.list/get/connect`, `tasks.list/get/create/update` (обновление заголовка и статуса). Создание требует `request_id` UUID; обновление также требует `expected_etag` из полученной задачи. При потерянном ответе повторяют тот же запрос с прежним `request_id`. Бинарник desktop и AppImage принимают `--pts-cli` перед командой и выполняют её без окна.
@@ -135,7 +138,7 @@ cargo run --locked -p pts-service --bin pts -- request \
 
 Окно может быть закрыто: MCP запускает службу автоматически. Открытый список задач обновляется примерно раз в две секунды, пока окно активно. «Отключить доступ сейчас» запрещает последующие запросы уже подключённого клиента. Проверка «Локальная служба» проверяет только службу, а не подключение внешнего агента.
 
-Транспорт — stdio на [официальном Rust SDK rmcp](https://github.com/modelcontextprotocol/rust-sdk), версия закреплена в Cargo.lock. stdout содержит только MCP-протокол. Профили проверяются самой службой на каждом запросе; секреты хранятся в приватной папке данных, не в проектах и не в конфигурации клиента. Эти права ограничивают API трекера и не являются песочницей для других файловых инструментов внешнего агента. MCP приложения не выполняет shell-команды и не читает содержимое исходников проекта.
+Транспорт — stdio на [официальном Rust SDK rmcp](https://github.com/modelcontextprotocol/rust-sdk), версия закреплена в `apps/desktop/Cargo.lock`. stdout содержит только MCP-протокол. Профили проверяются самой службой на каждом запросе; секреты хранятся в приватной папке данных, не в проектах и не в конфигурации клиента. Эти права ограничивают API трекера и не являются песочницей для других файловых инструментов внешнего агента. MCP приложения не выполняет shell-команды и не читает содержимое исходников проекта.
 
 ## Подпроекты и подзадачи
 
@@ -187,8 +190,11 @@ AppImage появляется в `target/release/bundle/appimage/`. Сборщи
 `tests/rust/service/integration/mcp_process.rs` запускает отдельный MCP-клиент официального SDK и проверяет настоящий stdio-процесс. Для проверки упакованного AppImage:
 
 ```bash
-PTS_MCP_TEST_APP="$PWD/target/release/bundle/appimage/Personal Tracking System_0.9.0_amd64.AppImage" \
-  cargo test --locked -p pts-service --test mcp_process -- --test-threads=1
+(
+  cd apps/desktop &&
+    PTS_MCP_TEST_APP="$PWD/../../target/release/bundle/appimage/Personal Tracking System_0.9.0_amd64.AppImage" \
+      cargo test --locked -p pts-service --test mcp_process -- --test-threads=1
+)
 ```
 
 Необязательная переменная `PTS_MCP_TEST_PROJECT_BASE` задаёт существующий каталог для временных тестовых проектов, например на HDD. Приватное хранилище теста при этом остаётся отдельно в системном временном каталоге. Не направляйте весь `TMPDIR` на файловую систему, игнорирующую права 0700/0600: она непригодна для хранения MCP credentials.
@@ -196,7 +202,7 @@ PTS_MCP_TEST_APP="$PWD/target/release/bundle/appimage/Personal Tracking System_0
 Контракты генерируются из Rust DTO, а не поддерживаются вручную:
 
 ```bash
-cargo run --locked -p pts-domain --example generate
+(cd apps/desktop && cargo run --locked -p pts-domain --example generate)
 python3 scripts/generate_contracts.py
 python3 scripts/generate_contracts.py --check
 ```

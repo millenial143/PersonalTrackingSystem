@@ -15,7 +15,7 @@ UV = CACHE / "uv-bootstrap/bin/uv"
 PYTHON = CACHE / "services-venv/bin/python"
 REQUIREMENTS = ROOT / "tests/tooling/requirements-services.txt"
 LOCK = ROOT / "tests/tooling/requirements-services.lock"
-RUST_MANIFEST = ROOT / "tests/tooling/server-smoke/Cargo.toml"
+RUST_FIXTURE = ROOT / "tests/tooling/server-smoke"
 UV_VERSION = "0.9.18"
 PYTHON_VERSION = "3.12.12"
 
@@ -38,10 +38,10 @@ def environment() -> dict[str, str]:
     return env
 
 
-def run(*args: object, timeout: int = 1800, quiet_stdout: bool = False) -> None:
+def run(*args: object, cwd: Path = ROOT, timeout: int = 1800, quiet_stdout: bool = False) -> None:
     command = [str(arg) for arg in args]
     print("+ " + " ".join(command), flush=True)
-    subprocess.run(command, cwd=ROOT, env=environment(), check=True, timeout=timeout,
+    subprocess.run(command, cwd=cwd, env=environment(), check=True, timeout=timeout,
                    stdout=subprocess.DEVNULL if quiet_stdout else None)
 
 
@@ -69,10 +69,10 @@ def install(source: Path | None) -> None:
     run(UV, "pip", "sync", "--python", PYTHON, "--require-hashes", LOCK)
     run(UV, "pip", "check", "--python", PYTHON)
     # First preparation creates the fixture lockfile. Subsequent installs retain it.
-    args = ["cargo", "+stable", "fetch", "--manifest-path", str(RUST_MANIFEST)]
-    if RUST_MANIFEST.with_name("Cargo.lock").exists():
+    args = ["cargo", "fetch"]
+    if (RUST_FIXTURE / "Cargo.lock").exists():
         args.append("--locked")
-    run(*args)
+    run(*args, cwd=RUST_FIXTURE)
     print("Services installed. Run ./tests/tooling/prepare-services.sh smoke to compile and exercise them.")
 
 
@@ -81,8 +81,8 @@ def check() -> None:
         raise RuntimeError("Services are not installed; run ./tests/tooling/prepare-services.sh install")
     run(PYTHON, ROOT / "tests/tooling/smoke_services.py", "check")
     run(UV, "pip", "check", "--python", PYTHON)
-    run("cargo", "+stable", "metadata", "--manifest-path", RUST_MANIFEST,
-        "--locked", "--offline", "--format-version", "1", "--no-deps", quiet_stdout=True)
+    run("cargo", "metadata", "--locked", "--offline", "--format-version", "1", "--no-deps",
+        cwd=RUST_FIXTURE, quiet_stdout=True)
     print("Rust fixture metadata and lockfile verified offline")
     print("Whisper model/GPU are checked separately in the services/whisper Docker deployment")
 
@@ -90,7 +90,7 @@ def check() -> None:
 def smoke() -> None:
     check()
     run(PYTHON, ROOT / "tests/tooling/smoke_services.py", "smoke")
-    run("cargo", "+stable", "test", "--manifest-path", RUST_MANIFEST, "--locked", "--offline")
+    run("cargo", "test", "--locked", "--offline", cwd=RUST_FIXTURE)
     print("Audio decoding and isolated Rust HTTP smoke passed; GPU inference was not run. No user data was used.")
 
 

@@ -10,7 +10,7 @@ import release_versions as versions
 
 ROOT = Path(__file__).resolve().parents[3]
 NATIVE = (
-    versions.RELEASE_MANIFEST, "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
+    versions.RELEASE_MANIFEST, "apps/desktop/Cargo.toml", "apps/desktop/Cargo.lock", "apps/desktop/package.json", "apps/desktop/package-lock.json",
     "apps/desktop/src-tauri/Cargo.toml", "apps/desktop/src-tauri/tauri.conf.json",
     "apps/mobile/app/build.gradle.kts", "services/sync-server/Cargo.toml",
     "services/sync-server/Cargo.lock", "services/sync-server/vendor/domain/Cargo.toml",
@@ -29,12 +29,12 @@ class ReleaseVersionTests(unittest.TestCase):
         }}
         fixtures = {
             versions.RELEASE_MANIFEST: json.dumps(manifest, indent=2) + "\n",
-            "Cargo.toml": '[workspace.package]\nversion = "0.8.0"\nedition = "2024"\n',
-            "Cargo.lock": 'version = 4\n\n' + ''.join(
+            "apps/desktop/Cargo.toml": '[workspace.package]\nversion = "0.8.0"\nedition = "2024"\n',
+            "apps/desktop/Cargo.lock": 'version = 4\n\n' + ''.join(
                 '[[package]]\nname = "' + name + '"\nversion = "0.8.0"\n\n'
                 for name in versions.DESKTOP_PACKAGES) + '[[package]]\nname = "unrelated"\nversion = "0.8.0"\n',
-            "package.json": '{\n  "name": "fixture",\n  "version": "0.8.0"\n}\n',
-            "package-lock.json": '{\n  "version": "0.8.0",\n  "packages": {\n    "": {"version": "0.8.0"},\n    "node_modules/other": {"version": "0.8.0"}\n  }\n}\n',
+            "apps/desktop/package.json": '{\n  "name": "fixture",\n  "version": "0.8.0"\n}\n',
+            "apps/desktop/package-lock.json": '{\n  "version": "0.8.0",\n  "packages": {\n    "": {"version": "0.8.0"},\n    "node_modules/other": {"version": "0.8.0"}\n  }\n}\n',
             "apps/desktop/src-tauri/Cargo.toml": '[package]\nname = "pts-desktop"\nversion = "0.8.0"\n',
             "apps/desktop/src-tauri/tauri.conf.json": '{\n  "version": "0.8.0",\n  "bundle": {"active": true}\n}\n',
             "apps/mobile/app/build.gradle.kts": 'android {\n  defaultConfig {\n    applicationId = "dev.ltt.mobile"\n    versionCode = 2\n    versionName = "0.8.0"\n  }\n}\n',
@@ -59,13 +59,13 @@ class ReleaseVersionTests(unittest.TestCase):
     def test_desktop_updates_only_own_native_versions(self):
         before = self.snapshot()
         changed = versions.set_version(self.root, "desktop", "0.9.0")
-        self.assertIn("Cargo.lock", changed)
+        self.assertIn("apps/desktop/Cargo.lock", changed)
         self.assertEqual(versions.validate_versions(self.root), [])
         for path in ("apps/mobile/app/build.gradle.kts", "services/sync-server/Cargo.toml", "services/sync-server/Cargo.lock", "services/sync-server/vendor/domain/Cargo.toml"):
             self.assertEqual((self.root / path).read_bytes(), before[path])
         # Preserve the entire lockfile aside from exactly its two root version tokens.
-        expected = before["package-lock.json"].decode().replace('"version": "0.8.0"', '"version": "0.9.0"', 2)
-        self.assertEqual((self.root / "package-lock.json").read_text(), expected)
+        expected = before["apps/desktop/package-lock.json"].decode().replace('"version": "0.8.0"', '"version": "0.9.0"', 2)
+        self.assertEqual((self.root / "apps/desktop/package-lock.json").read_text(), expected)
         self.assertEqual(versions.load_manifest(self.root)["components"]["sync-server"]["version"], "0.1.0")
 
     def test_android_increments_install_version_once(self):
@@ -76,14 +76,14 @@ class ReleaseVersionTests(unittest.TestCase):
         self.assertIn("versionCode = 3", gradle)
         self.assertIn('applicationId = "dev.ltt.mobile"', gradle)
         self.assertEqual(versions.set_version(self.root, "android", "0.8.1"), [])
-        self.assertEqual((self.root / "Cargo.toml").read_bytes(), before["Cargo.toml"])
+        self.assertEqual((self.root / "apps/desktop/Cargo.toml").read_bytes(), before["apps/desktop/Cargo.toml"])
 
     def test_sync_does_not_change_vendored_domain(self):
         before = self.snapshot()
         self.assertEqual(set(versions.set_version(self.root, "sync-server", "0.2.0")), {versions.RELEASE_MANIFEST, "services/sync-server/Cargo.toml", "services/sync-server/Cargo.lock"})
         self.assertEqual(versions.validate_versions(self.root), [])
         self.assertEqual((self.root / "services/sync-server/vendor/domain/Cargo.toml").read_bytes(), before["services/sync-server/vendor/domain/Cargo.toml"])
-        self.assertEqual((self.root / "Cargo.lock").read_bytes(), before["Cargo.lock"])
+        self.assertEqual((self.root / "apps/desktop/Cargo.lock").read_bytes(), before["apps/desktop/Cargo.lock"])
 
     def test_wrapper_service_changes_registry_only(self):
         before = self.snapshot()
@@ -121,7 +121,7 @@ class ReleaseVersionTests(unittest.TestCase):
     def test_dirty_tracked_files_are_refused(self):
         (self.root / ".git").mkdir()
         before = self.snapshot()
-        result = type("Result", (), {"stdout": "package.json\n"})()
+        result = type("Result", (), {"stdout": "apps/desktop/package.json\n"})()
         with patch.object(versions.subprocess, "run", return_value=result) as command:
             with self.assertRaisesRegex(ValueError, "locally modified"):
                 versions.set_version(self.root, "desktop", "0.9.0")

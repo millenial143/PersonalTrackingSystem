@@ -74,6 +74,13 @@ def snapshot_manifest(root: Path, commit: str) -> bytes:
 def validate_snapshot_versions(root: Path, commit: str, manifest: bytes) -> None:
     # Validate the selected commit too: an older tree can have the same registry
     # while its native package metadata differs from the current checkout.
+    legacy_desktop_files = {
+        "apps/desktop/Cargo.toml": "Cargo.toml",
+        "apps/desktop/Cargo.lock": "Cargo.lock",
+        "apps/desktop/package.json": "package.json",
+        "apps/desktop/package-lock.json": "package-lock.json",
+    }
+    committed = set(git(root, "ls-tree", "-r", "--name-only", commit, "--", *legacy_desktop_files).decode().splitlines())
     with tempfile.TemporaryDirectory(prefix="pts-release-metadata-") as temporary:
         snapshot = Path(temporary)
         target = snapshot / RELEASE_MANIFEST
@@ -82,7 +89,8 @@ def validate_snapshot_versions(root: Path, commit: str, manifest: bytes) -> None
         for name in NATIVE_VERSION_FILES:
             target = snapshot / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(git(root, "show", f"{commit}:{name}"))
+            source = name if name in committed else legacy_desktop_files.get(name, name)
+            target.write_bytes(git(root, "show", f"{commit}:{source}"))
         errors = validate_versions(snapshot)
         if errors:
             raise ReleaseError("Selected commit version check failed:\n" + "\n".join(errors))
@@ -192,10 +200,7 @@ def package(root: Path, args: argparse.Namespace) -> Path:
     validate_snapshot_versions(root, commit, recorded)
     for name in names:
         source = components[name]["source_dir"]
-        scope = [source]
-        if components[name]["kind"] == "appimage":
-            scope += ["crates", "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json"]
-        if git(root, "diff", "HEAD", "--", *scope):
+        if git(root, "diff", "HEAD", "--", source):
             raise ReleaseError(f"Commit tracked changes in {source} before packaging {name}")
     output = Path(args.output).expanduser().resolve() if args.output else root / "artifacts/release-packages" / commit[:12]
     if output.exists():

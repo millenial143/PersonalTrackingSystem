@@ -4,9 +4,9 @@
 
 | Раздел | Содержимое | Точка входа |
 | --- | --- | --- |
-| `desktop/frontend/` | Тесты интерфейса Desktop на Vitest | `npm run test:ui` |
+| `desktop/frontend/` | Тесты интерфейса Desktop на Vitest | `npm --prefix apps/desktop run test:ui` |
 | `android/` | Модульные и инструментальные проверки Android | `./scripts/mobile.sh check --offline` для локальных Gradle-тестов |
-| `rust/` | Модульные и интеграционные тесты Rust | `cargo test --workspace --locked --offline`, для Sync — `./tests/tooling/server.sh check` |
+| `rust/` | Модульные и интеграционные тесты Rust | `(cd apps/desktop && cargo test --workspace --locked --offline)`, для Sync — `./tests/tooling/server.sh check` |
 | `python/` | Тесты скриптов и Python-сервисов, инструменты проверки реального окна | `python3 tests/python/run.py --help` |
 | `tooling/` | Smoke-проекты для SDK Android и для Rust, Python и FFmpeg | `./scripts/prepare-android.sh smoke` и `./tests/tooling/prepare-services.sh smoke` |
 

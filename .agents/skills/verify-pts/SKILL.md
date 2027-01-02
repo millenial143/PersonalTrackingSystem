@@ -9,7 +9,7 @@ Run commands from the repository root. Read the relevant [feature map](features/
 
 ## Launch
 
-For a fresh CLI from the checkout, build with `cargo build --locked --offline -p pts-service --bin pts`. Use `target/debug/pts` in the portable checks. To verify a packaged build, use `artifacts/current.AppImage` and record its resolved path. The CLI harness starts and stops its own service.
+For a fresh CLI from the checkout, build with `(cd apps/desktop && cargo build --locked --offline -p pts-service --bin pts)` from the repository root. Use `target/debug/pts` in the portable checks. To verify a packaged build, use `artifacts/current.AppImage` and record its resolved path. The CLI harness starts and stops its own service.
 
 For a native window, build the checkout with the repository script and launch with a private data directory:
 

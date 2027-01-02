@@ -320,7 +320,7 @@ Git: приложение не выполняет commit, pull, reset и не м
 
 Выбор Tauri обусловлен локальной desktop-моделью: интерфейс в системном WebView, операции ОС в Rust. Он не устраняет необходимость системных зависимостей Linux. [Архитектура Tauri](https://v2.tauri.app/concept/architecture/), [Linux prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-Конкретные patch-версии зависимостей фиксируются при создании проекта после проверки совместимости. Агент записывает выбранный Rust toolchain в `rust-toolchain.toml`, Node в `.node-version`, сохраняет `Cargo.lock` и `package-lock.json` в репозитории. В CI и release не используют плавающие `latest`, git-ветки зависимостей или pre-release. Версии major из таблицы не заменяются без изменения этого документа. В P01 выбран установленный Node 26.13.1 LTS вместо ранее предложенного Node 24; это позволяет проверять сборку на фактическом окружении пользователя. Для libical фиксируется точная стабильная версия и checksum; сборка release включает библиотеку и её лицензию, не полагаясь на случайную библиотеку компьютера пользователя.
+Конкретные patch-версии зависимостей фиксируются при создании проекта после проверки совместимости. Версии инструментов Desktop хранятся в `apps/desktop/rust-toolchain.toml` и `apps/desktop/.node-version`. Файлы `Cargo.lock` и `package-lock.json` Desktop хранятся в том же каталоге. В CI и release не используют плавающие `latest`, git-ветки зависимостей или pre-release. Версии major из таблицы не заменяются без изменения этого документа. В P01 выбран установленный Node 26.13.1 LTS вместо ранее предложенного Node 24; это позволяет проверять сборку на фактическом окружении пользователя. Для libical фиксируется точная стабильная версия и checksum; сборка release включает библиотеку и её лицензию, не полагаясь на случайную библиотеку компьютера пользователя.
 
 Предлагаемая структура репозитория:
 
@@ -333,13 +333,13 @@ schemas/                      # сгенерированные JSON Schema
 apps/desktop/src/             # React UI
 apps/desktop/src/contracts.ts # сгенерированные типы TypeScript
 apps/desktop/src-tauri/        # Tauri shell и прокси к службе
-crates/domain/                # сущности, правила, валидация; без UI и IO
-crates/storage/               # JSON, блокировки, journal, SQLite, backups
-crates/service/               # операции, socket RPC, события, планировщик
-crates/calendar/              # адаптеры, нормализация, календарные правила
-crates/ical/                  # минимальная безопасная обёртка libical
-crates/mcp/                   # MCP tools и proxy к службе
-crates/cli/                   # pts
+apps/desktop/crates/domain/                # сущности, правила, валидация; без UI и IO
+apps/desktop/crates/storage/               # JSON, блокировки, journal, SQLite, backups
+apps/desktop/crates/service/               # операции, socket RPC, события, планировщик
+apps/desktop/crates/calendar/              # адаптеры, нормализация, календарные правила
+apps/desktop/crates/ical/                  # минимальная безопасная обёртка libical
+apps/desktop/crates/mcp/                   # MCP tools и proxy к службе
+apps/desktop/crates/cli/                   # pts
 tests/desktop/                # тесты интерфейса Desktop
 tests/android/                # модульные и инструментальные проверки Android
 tests/rust/                   # Rust-тесты и интеграционные сценарии

@@ -9,7 +9,7 @@
 Если сборки ещё нет, нужны Linux x86_64, Node.js, Rust и системные зависимости Tauri. Подготовьте их по [инструкции в README](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/README.md#запуск-из-исходников), затем выполните:
 
 ```sh
-npm ci
+npm --prefix apps/desktop ci
 ./build.sh
 ./run.sh
 ```

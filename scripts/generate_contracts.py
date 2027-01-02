@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate TypeScript from checked-in schemars schemas; no manually copied DTOs.
-Run cargo run -p pts-domain --example generate first. --check detects drift.
+Run cargo run -p pts-domain --example generate from apps/desktop first. --check detects drift.
 """
 import argparse
 import json

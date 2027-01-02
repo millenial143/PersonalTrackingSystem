@@ -1,0 +1,45 @@
+[package]
+name = "pts-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "pts_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pts"
+path = "src/main.rs"
+
+[dependencies]
+pts-domain = { path = "../domain" }
+pts-storage = { path = "../storage" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+clap = { version = "4.5", features = ["derive"] }
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+reqwest = { version = "=0.12.24", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rmcp = { version = "=3.12.0", default-features = false, features = ["server", "transport-io"] }
+schemars = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "io-std", "process", "time"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+tempfile = "3"
+
+[dev-dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+rmcp = { version = "=3.12.0", default-features = false, features = ["client", "transport-child-process"] }
+
+[[test]]
+name = "access_process"
+path = "../../../../tests/rust/service/integration/access_process.rs"
+
+[[test]]
+name = "mcp_process"
+path = "../../../../tests/rust/service/integration/mcp_process.rs"
+
+[[test]]
+name = "service_process"
+path = "../../../../tests/rust/service/integration/service_process.rs"

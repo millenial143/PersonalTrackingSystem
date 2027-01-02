@@ -13,7 +13,7 @@ Desktop предназначен для Linux. Готовая сборка ис�
 Если сборки нет, подготовьте зависимости, перечисленные в [README проекта](https://github.com/millenial143/PersonalTrackingSystem/blob/develop/README.md#запуск-из-исходников), затем выполните:
 
 ```sh
-npm ci
+npm --prefix apps/desktop ci
 ./build.sh
 ./run.sh
 ```

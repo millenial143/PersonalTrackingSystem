@@ -70,7 +70,12 @@ def main():
     elif args.command == "check":
         env = os.environ.copy()
         env.update(CARGO_BUILD_JOBS="2", CARGO_TARGET_DIR=str(ROOT / ".cache/mobile-tools/product-server-target"))
-        subprocess.run(["cargo", "+stable", "test", "--manifest-path", str(ROOT / "services/sync-server/Cargo.toml"), "--locked", "--offline"], cwd=ROOT, env=env, check=True)
+        subprocess.run(
+            ["cargo", "test", "--locked", "--offline"],
+            cwd=ROOT / "services/sync-server",
+            env=env,
+            check=True,
+        )
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ From the repository root:
 ```bash
 set -e -o pipefail
 proof=$(mktemp -d /tmp/pts-sync-proof.XXXXXX)
+cd apps/desktop
 cargo test --locked --offline -p pts-storage \
   sync_keeps_local_edits_made_after_capturing_an_unchanged_or_acknowledged_task \
   2>&1 | tee "$proof/local-edits.log"

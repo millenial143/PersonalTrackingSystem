@@ -418,7 +418,7 @@ fn links_readonly_oversize_and_invalid_utf8_do_not_overwrite_files() {
 
 #[test]
 fn hdd_publication_recovers_interrupted_link_without_duplicate_instructions() {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local-stage2");
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../.local-stage2");
     fs::create_dir_all(&base).unwrap();
     let root = tempfile::tempdir_in(base.canonicalize().unwrap()).unwrap();
     let (root, conn, id) = fixture_at(root);

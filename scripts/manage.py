@@ -41,6 +41,7 @@ class Process:
 class Manager:
     def __init__(self, root: Path = ROOT, environ=None):
         self.root = root.resolve()
+        self.desktop = self.root / "apps/desktop"
         self.env = dict(os.environ if environ is None else environ)
         self.env.setdefault("CARGO_BUILD_JOBS", "2")
         self.artifacts = self.root / "artifacts"
@@ -67,9 +68,9 @@ class Manager:
             raise CommandError("Папка данных должна быть абсолютной: PTS_DATA_DIR / XDG_DATA_HOME")
         return path.resolve()
 
-    def command(self, args, *, env=None):
+    def command(self, args, *, cwd, env=None):
         print("→ " + " ".join(str(arg) for arg in args), flush=True)
-        subprocess.run([str(arg) for arg in args], cwd=self.root, env=env or self.env, check=True)
+        subprocess.run([str(arg) for arg in args], cwd=cwd, env=env or self.env, check=True)
 
     def bundle_images(self):
         return [*self.bundle.glob(IMAGE_GLOB), *self.bundle.glob(LEGACY_IMAGE_GLOB)]
@@ -82,7 +83,7 @@ class Manager:
 
     def image_candidates(self):
         paths = [self.current, self.previous]
-        version = json.loads((self.root / "package.json").read_text())["version"]
+        version = json.loads((self.desktop / "package.json").read_text())["version"]
         paths.append(self.bundle / f"Personal Tracking System_{version}_amd64.AppImage")
         for directory, pattern in [(self.bundle, IMAGE_GLOB), (self.bundle, LEGACY_IMAGE_GLOB), (self.releases, "*.AppImage"), (self.artifacts, "*.AppImage")]:
             paths.extend(sorted(directory.glob(pattern), key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True))
@@ -258,10 +259,10 @@ class Manager:
                 runtime = self.appimage_runtime(prior) if prior and "LDAI_RUNTIME_FILE" not in self.env else None
                 if runtime:
                     print(f"Runtime AppImage из предыдущей сборки: {runtime}", flush=True)
-                    self.command([*command, "--", "--locked"], env=dict(self.env, LDAI_RUNTIME_FILE=str(runtime)))
+                    self.command([*command, "--", "--locked"], cwd=self.desktop, env=dict(self.env, LDAI_RUNTIME_FILE=str(runtime)))
                 else:
-                    self.command([*command, "--", "--locked"])
-                version = json.loads((self.root / "package.json").read_text())["version"]
+                    self.command([*command, "--", "--locked"], cwd=self.desktop)
+                version = json.loads((self.desktop / "package.json").read_text())["version"]
                 built = self.bundle / f"Personal Tracking System_{version}_amd64.AppImage"
                 if built.is_symlink() or not built.is_file() or built.stat().st_size == 0 or not os.access(built, os.X_OK):
                     raise CommandError("Сборщик не создал новый исполняемый AppImage")
@@ -580,20 +581,24 @@ class Manager:
 
     def check(self, quick=False):
         commands = [
-            [sys.executable, "tests/python/run.py", "--unittest", "scripts", "-p", "test_manage.py"],
-            ["npm", "run", "check"],
-            ["cargo", "fmt", "--all", "--", "--check"],
-            [sys.executable, "scripts/generate_contracts.py", "--check"],
+            (self.root, [sys.executable, "tests/python/run.py", "--unittest", "scripts", "-p", "test_manage.py"]),
+            (self.desktop, ["npm", "run", "check"]),
+            (self.desktop, ["cargo", "fmt", "--all", "--", "--check"]),
+            (self.root, [sys.executable, "scripts/generate_contracts.py", "--check"]),
         ]
         if not quick:
-            commands += [["npm", "run", "test:ui"], ["cargo", "test", "--workspace", "--locked", "--offline"], ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--offline", "--", "-D", "warnings"]]
-        for command in commands:
-            self.command(command)
+            commands += [
+                (self.desktop, ["npm", "run", "test:ui"]),
+                (self.desktop, ["cargo", "test", "--workspace", "--locked", "--offline"]),
+                (self.desktop, ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--offline", "--", "-D", "warnings"]),
+            ]
+        for cwd, command in commands:
+            self.command(command, cwd=cwd)
 
     def dev(self):
         data = self.data_dir(dev=True)
         print(f"Режим разработки. Отдельные данные: {data}\nCtrl+C завершает запуск разработки.", flush=True)
-        self.command(["npm", "run", "tauri:dev"], env=dict(self.env, PTS_DATA_DIR=str(data), LTT_DATA_DIR=str(data)))
+        self.command(["npm", "run", "tauri:dev"], cwd=self.desktop, env=dict(self.env, PTS_DATA_DIR=str(data), LTT_DATA_DIR=str(data)))
 
 
 def main(argv=None):

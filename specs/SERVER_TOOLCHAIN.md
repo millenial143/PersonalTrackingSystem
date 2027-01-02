@@ -20,9 +20,11 @@
 
 - `uv 0.9.18` в bootstrap-окружение; CPython `3.12.12` через управляемую установку uv.
 - `.cache/mobile-tools/services-venv`: FastAPI, Pydantic, Uvicorn, httpx, pytest и NumPy. Прямые версии — в `tests/tooling/requirements-services.txt`, зависимости с хешами — в `tests/tooling/requirements-services.lock`. Установка использует `uv pip sync`, поэтому старые ASR-пакеты в этом проектном окружении не сохраняются.
-- Rust fixture `tests/tooling/server-smoke` с собственным `Cargo.lock`; зависимости продукта не меняются.
+- Rust fixture `tests/tooling/server-smoke` с собственными `Cargo.lock` и `rust-toolchain.toml`.
 
-Кеши находятся в игнорируемой `.cache/mobile-tools/`. Глобальные Python, PATH, драйверы и конфигурация Docker не меняются. Нужны уже установленные `python3` с `venv`/`pip`, `cargo +stable`, C/C++ toolchain и FFmpeg с MP3 encoder. Скрипт не вызывает системный пакетный менеджер. Обновление Python lockfile выполняется сопровождающим явно; повторная установка использует закреплённый файл.
+Кеши находятся в игнорируемой `.cache/mobile-tools/`. Глобальные Python, PATH, драйверы и конфигурация Docker не меняются. Нужны `python3` с `venv`/`pip`, Cargo через rustup, компилятор C/C++ и FFmpeg с MP3 encoder. Перед офлайн-проверками установите версии Rust, указанные в `rust-toolchain.toml` нужного компонента. Скрипт не вызывает системный пакетный менеджер. Обновление Python lockfile выполняется сопровождающим явно; повторная установка использует закреплённый файл.
+
+`apps/desktop/rust-toolchain.toml` задаёт версию Rust для Desktop и его библиотек. Для Sync Server и тестового стенда команды запускают Cargo из каталогов с их собственными `rust-toolchain.toml`. При обновлении Rust у Sync Server укажите ту же версию в его `Dockerfile`.
 
 ## Что проверяет smoke
 

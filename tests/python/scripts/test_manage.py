@@ -18,8 +18,9 @@ class ManagerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="pts commands ")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        (self.root / "package.json").write_text(json.dumps({"version": "0.4.1"}))
         self.manager = manage.Manager(self.root, {"HOME": str(self.root / "home")})
+        self.manager.desktop.mkdir(parents=True)
+        (self.manager.desktop / "package.json").write_text(json.dumps({"version": "0.4.1"}))
         self.manager.bundle.mkdir(parents=True)
 
     def test_rebrand_data_and_binary_compatibility(self):
@@ -123,7 +124,8 @@ class ManagerTests(unittest.TestCase):
         return path
 
     def fake_build(self, content=b"new image", failure=False, verbose=False):
-        def execute(command, *, env=None):
+        def execute(command, *, cwd, env=None):
+            self.assertEqual(cwd, self.manager.desktop)
             expected = ["npm", "run", "tauri:build", "--"]
             if verbose:
                 expected.append("--verbose")
@@ -147,13 +149,13 @@ class ManagerTests(unittest.TestCase):
         old, runtime = self.type2_image()
         original = old.read_bytes()
         inode = old.stat().st_ino
-        def build(command, *, env=None):
+        def build(command, *, cwd, env=None):
             self.assertIsNotNone(env)
             cached = Path(env["LDAI_RUNTIME_FILE"])
             self.assertTrue(cached.is_relative_to(self.manager.artifacts))
             self.assertEqual(cached.read_bytes(), runtime)
             self.assertNotIn("LDAI_RUNTIME_FILE", self.manager.env)
-            self.fake_build()(command)
+            self.fake_build()(command, cwd=cwd)
         offset = subprocess.CompletedProcess([], 0, str(len(runtime)) + "\n", "")
         with patch.object(subprocess, "run", return_value=offset) as run, patch.object(self.manager, "command", side_effect=build):
             self.manager.build()
@@ -238,7 +240,8 @@ class ManagerTests(unittest.TestCase):
     def test_packager_cannot_write_through_old_output_symlink(self):
         old = self.image()
         inode = old.stat().st_ino
-        def direct_write(command):
+        def direct_write(command, *, cwd):
+            self.assertEqual(cwd, self.manager.desktop)
             self.assertFalse(old.exists())
             self.assertFalse(old.is_symlink())
             old.write_bytes(b"new image")
@@ -367,11 +370,15 @@ class ManagerTests(unittest.TestCase):
             self.manager.dev()
             call = command.call_args
             self.assertEqual(call.args[0], ["npm", "run", "tauri:dev"])
+            self.assertEqual(call.kwargs["cwd"], self.manager.desktop)
             self.assertEqual(call.kwargs["env"]["CARGO_BUILD_JOBS"], "4")
             self.assertEqual(call.kwargs["env"]["PTS_DATA_DIR"], str(self.manager.data_dir(dev=True)))
             command.reset_mock()
             self.manager.check(quick=True)
-            self.assertEqual(len(command.call_args_list), 4)
+            self.assertEqual(
+                [call.kwargs["cwd"] for call in command.call_args_list],
+                [self.root, self.manager.desktop, self.manager.desktop, self.root],
+            )
             self.assertFalse(any("test:ui" in call.args[0] for call in command.call_args_list))
 
     def fake_proc(self, *, args=None, environment=None, executable=None, started="123"):
